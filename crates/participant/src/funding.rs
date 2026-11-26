@@ -18,7 +18,7 @@ use miden_protocol::{
 use crate::{
     files::save,
     wallet::{
-        ParticipantWallet, decode_transaction, encode_transaction, published_note,
+        ParticipantWallet, decode_transaction, encode_transaction, policy_faucets, published_note,
         release_discarded_input, transaction_status, wait_for_transaction,
     },
 };
@@ -153,6 +153,7 @@ async fn execute(
 ) -> Result<Receipt> {
     let request = TransactionRequestBuilder::new()
         .expiration_delta(CLAIM_EXPIRATION_BLOCKS)
+        .foreign_accounts(policy_faucets(notes.iter().copied(), wallet.account)?)
         .build_consume_notes(notes.iter().map(|note| (*note).clone()).collect())?;
     let result = wallet
         .client

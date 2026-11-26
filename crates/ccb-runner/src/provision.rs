@@ -13,7 +13,7 @@ use drex_atomic_ccb::{
 };
 use drex_participant::{
     API_TOKEN_FILE,
-    bootstrap::{CCB_USER_FAUCET, load_or_create_account},
+    bootstrap::CCB_USER_FAUCET,
     config::{demo_api, role_api_url},
     http::HttpClient,
     peers::{ContactFile, exchanges_messages},
@@ -32,7 +32,7 @@ use tokio::time::{interval, timeout};
 
 use crate::{
     e2e::{Participant, Scenario},
-    files::{lock_directory, save, save_enrollment},
+    files::{lock_directory, save, save_enrollment, save_issuer_key},
     handoff::{
         CHAIN, CLAIM, CONTACTS, Chain, Funding, HANDOFF_TIMEOUT, ISSUER_FUNDING,
         ISSUER_REGISTRATION, IssuerRegistration, REGISTRATION, Registration, receive,
@@ -40,15 +40,19 @@ use crate::{
     ledger::Ledger,
     reserve::read_client,
     setup::{
-        FUND_BALANCE, claim_seed_notes, create_brl_faucet, distribute_fees, fee_faucet, payment,
+        FUND_BALANCE, claim_seed_notes, distribute_fees, fee_faucet, issuer_key_path,
+        load_or_create_brl_faucet, payment,
     },
 };
+
+const BRL_FAUCET: &str = "faucet-brl";
 
 pub async fn run(
     rpc: &str,
     state: &Path,
     enrollments: &Path,
     funding_account: &Path,
+    issuer_key: Option<&Path>,
 ) -> Result<()> {
     let _lock = lock_directory(state)?;
     let ledger = Ledger::connect(rpc, state).await?;
@@ -62,8 +66,12 @@ pub async fn run(
         save(&genesis, &ledger.genesis.to_bytes())?;
     }
 
-    let brl = load_or_create_account(state, "faucet-brl", create_brl_faucet)?;
+    let brl = load_or_create_brl_faucet(state, BRL_FAUCET)?;
     let brl_id = brl.account().id();
+    if let Some(path) = issuer_key {
+        // Hand the decryption key to the BRL issuer's own volume. No participant mounts it.
+        save_issuer_key(path, &fs::read(issuer_key_path(state, BRL_FAUCET))?)?;
+    }
     let chain: Chain = (ledger.genesis, brl_id);
     for role in Role::ALL {
         save_enrollment(
@@ -150,7 +158,7 @@ pub async fn run(
         state,
         &mut distributor,
         fee_faucet,
-        [("faucet-brl", brl_id), (CCB_USER_FAUCET, issuer)]
+        [(BRL_FAUCET, brl_id), (CCB_USER_FAUCET, issuer)]
             .into_iter()
             .chain(participants),
     )
@@ -166,7 +174,8 @@ pub async fn run(
         FungibleAsset::new(brl_id, FUND_BALANCE)?,
     )?;
     let mut brl_actor = ledger.actor(&wallets, &brl).await?;
-    claim_seed_notes(
+    // The mint seals the note with the BRL issuer's attachment. The FIDC claims that note.
+    let minted = claim_seed_notes(
         &ledger,
         "deploy-brl",
         &mut brl_actor,
@@ -174,6 +183,9 @@ pub async fn run(
         std::slice::from_ref(&brl_payment),
     )
     .await?;
+    let [brl_payment] = minted.as_slice() else {
+        unreachable!("the mint creates one note");
+    };
 
     for ((role, _), fees) in participants.into_iter().zip(participant_fees) {
         let brl = (role == "fidc").then(|| brl_payment.clone());

@@ -38,3 +38,6 @@ fidc-reserve.note
 # Next.js participant apps
 node_modules/
 .next/
+
+# BRL issuer decryption keys
+*.issuer.key

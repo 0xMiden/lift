@@ -1,6 +1,7 @@
 //! Read-only verification of a private FIDC reserve.
 use anyhow::{Context, Result, ensure};
 use drex_atomic_ccb::{
+    cash::check_cash_note,
     contracts::CcbContracts,
     loan::{FundOpening, LoanTerms},
 };
@@ -46,7 +47,9 @@ impl ReserveVerifier<'_> {
             reserve.assets().as_slice() == [terms.principal.into()],
             "deposited asset or principal differs"
         );
-        Ok(())
+        // The handoff is the reserve as the FIDC's transaction sealed it. Its ID covers the BRL
+        // issuer's attachment, and the settlement signature binds that ID.
+        check_cash_note(reserve, terms.principal.faucet_id())
     }
 
     /// Verify the publication, contents and availability at a fixed confirmed height.

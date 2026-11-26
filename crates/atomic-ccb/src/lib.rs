@@ -15,6 +15,7 @@
 //! Compile the on-chain programs with [`contracts::CcbContracts`]. Prepare the
 //! private notes, off-chain signatures and settlement arguments with [`loan`].
 
+pub mod cash;
 pub mod contracts;
 pub mod loan;
 pub mod messages;

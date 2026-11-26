@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use drex_atomic_ccb::{
+    cash::{fresh_seal_seed, same_details},
     contracts::CcbContracts,
     loan::{LoanTerms, open_reserve, private_brl_note},
     offer::{Offer, decode_message},
@@ -18,12 +19,13 @@ use drex_atomic_ccb::{
 use drex_borrower::verify_offer;
 use drex_ccb_runner::{
     files::{lock_directory, private_dir, save},
-    ledger::{Ledger, verify_credit},
+    ledger::{Ledger, sealed, verify_credit},
     reserve::{ReserveVerifier, read_client},
     setup,
     state::Agreement,
 };
 use drex_fidc::refund_principal;
+use drex_participant::wallet::policy_faucets;
 use drex_scd::settlement_request;
 use miden_client::transaction::TransactionRequestBuilder;
 use miden_objects::account_file::AccountFile;
@@ -97,6 +99,7 @@ async fn main() -> Result<()> {
         let input = ledger.input(&mut fund, &reserve).await?;
         let request = TransactionRequestBuilder::new()
             .explicit_input_notes([(input, None)])
+            .foreign_accounts(policy_faucets([&reserve], fund.id)?)
             .build()?;
         let refunded = ledger
             .transaction("refund", &mut fund, request, &[])
@@ -160,13 +163,28 @@ async fn main() -> Result<()> {
     // no debtor address or BRL payment destination. The fund can refund it after expiry.
     let reserve_opening = terms.reserve_recipient(&contracts, fund.id, &fund_opening)?;
     let deposit = private_brl_note(fund.id, reserve_opening.digest(), terms.principal)?;
-    let reserve = open_reserve(deposit.clone(), &reserve_opening)?;
-    save(&reserve_file, &reserve.to_bytes())?;
+    let prepared = open_reserve(deposit.clone(), &reserve_opening)?;
+    // Keep the opening before the BRL moves. A rerun must not replace a funded reserve.
+    match fs::read(&reserve_file) {
+        Ok(bytes) => ensure!(
+            same_details(&prepared, Note::read_from_bytes(&bytes)?.header()),
+            "the saved reserve belongs to a different agreement"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            save(&reserve_file, &prepared.to_bytes())?
+        }
+        Err(error) => return Err(error.into()),
+    }
     let send =
         SendNotesTransactionScript::new(&fund.account().await?.code_interface(), &[deposit])?;
+    // Sending BRL runs the BRL faucet's policy. It encrypts the reserve's details to the
+    // issuer, so it needs the faucet's state, the reserve's spending rules and a seed.
     let request = TransactionRequestBuilder::new()
         .custom_script(send.tx_script().clone())
         .script_arg(send.tx_script_args())
+        .expected_output_recipients([reserve_opening.clone()])
+        .foreign_accounts(policy_faucets([&prepared], fund.id)?)
+        .ies_seal_seed(fresh_seal_seed())
         .build()?;
     if !options.loan_dir.join("funding.transaction").exists() {
         ensure!(
@@ -174,17 +192,25 @@ async fn main() -> Result<()> {
             "too few blocks remain to fund the reserve and submit settlement before expiry"
         );
     }
+    let funding = ledger
+        .transaction(
+            "funding",
+            &mut fund,
+            request,
+            std::slice::from_ref(&prepared),
+        )
+        .await?;
+    // The issuer's attachment is part of the reserve's ID. The FIDC hands over the sealed note.
+    let reserve = sealed(&funding, &prepared)?;
+    save(&reserve_file, &reserve.to_bytes())?;
     println!(
-        "3. The FIDC funds private note {} with 1,000 BRL.",
+        "3. The FIDC funded private note {} with 1,000 BRL.",
         reserve.id()
     );
-    ledger
-        .transaction("funding", &mut fund, request, &[reserve.id()])
-        .await?;
 
-    let payment = terms.payment_receipt(debtor.id, &payout)?;
+    let agreed_payment = terms.payment_receipt(debtor.id, &payout)?;
     let ccb = terms.bond_receipt(&fund_opening)?;
-    let outputs = [payment.id(), ccb.id()];
+    let outputs = [agreed_payment.clone(), ccb.clone()];
     let settlement = if let Some(confirmed) = ledger
         .confirmed_settlement(&mut faucet, reserve.id(), &outputs)
         .await?
@@ -239,21 +265,18 @@ async fn main() -> Result<()> {
         let input = ledger.input(&mut faucet, &reserve).await?;
         let request = settlement_request(
             input,
-            &payment,
+            &agreed_payment,
             &ccb,
             (&debtor.account().await?).into(),
             scd_file.account().into(),
             (debtor_approval, scd_approval),
         )?;
         ledger
-            .transaction(
-                "settlement",
-                &mut faucet,
-                request,
-                &[payment.id(), ccb.id()],
-            )
+            .transaction("settlement", &mut faucet, request, &outputs)
             .await?
     };
+    // The debtor receives the payment as the settlement sealed it.
+    let payment = sealed(&settlement, &agreed_payment)?;
     println!(
         "Settlement {} created both notes:\n  Debtor BRL {}\n  FIDC CCB   {}",
         settlement.id(),
@@ -267,6 +290,7 @@ async fn main() -> Result<()> {
     let input = ledger.input(&mut debtor, &payment).await?;
     let request = TransactionRequestBuilder::new()
         .explicit_input_notes([(input, None)])
+        .foreign_accounts(policy_faucets([&payment], debtor.id)?)
         .build()?;
     let paid = ledger
         .transaction("debtor-claim", &mut debtor, request, &[])

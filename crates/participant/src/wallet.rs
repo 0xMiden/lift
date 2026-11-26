@@ -3,18 +3,21 @@
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_atomic_ccb::messages::Role;
+use drex_atomic_ccb::{cash::runs_transfer_policy, messages::Role};
 use miden_client::{
     Client,
     builder::{ClientBuilder, DEFAULT_GRPC_TIMEOUT_MS},
     keystore::FilesystemKeyStore,
     note::NoteFile,
-    rpc::{AccountStateAt, GrpcClient, NodeRpcClient, domain::account::GetAccountRequest},
+    rpc::{
+        AccountStateAt, GrpcClient, NodeRpcClient,
+        domain::account::{AccountFetch, GetAccountRequest},
+    },
     store::{
         InputNoteRecord, InputNoteState, Store, TransactionFilter,
         input_note_states::CommittedNoteState,
     },
-    transaction::{TransactionResult, TransactionStatus},
+    transaction::{ForeignAccount, TransactionResult, TransactionStatus},
 };
 use miden_client_sqlite_store::SqliteStore;
 use miden_protocol::{
@@ -144,6 +147,25 @@ pub(crate) async fn write_setting<T: Serializable>(
     value: &T,
 ) -> Result<()> {
     Ok(client.set_setting(key.into(), value.to_bytes()).await?)
+}
+
+/// Moving a token whose faucet has a transfer policy runs that policy against the faucet's
+/// public state. Name those faucets up front so the transaction loads them at its reference
+/// block. The BRL faucet is one: its policy encrypts each private BRL note to the issuer.
+pub fn policy_faucets<'a>(
+    notes: impl IntoIterator<Item = &'a Note>,
+    executor: AccountId,
+) -> Result<Vec<ForeignAccount>> {
+    let faucets: BTreeSet<_> = notes
+        .into_iter()
+        .flat_map(|note| note.assets().iter())
+        .map(|asset| asset.faucet_id())
+        .filter(|faucet| *faucet != executor && faucet.is_public() && runs_transfer_policy(*faucet))
+        .collect();
+    faucets
+        .into_iter()
+        .map(|faucet| Ok(ForeignAccount::public(faucet, AccountFetch::new())?))
+        .collect()
 }
 
 /// Journal an executed transaction in the SDK's protobuf encoding.

@@ -10,6 +10,7 @@ use axum::{
     routing::{get, post},
 };
 use drex_atomic_ccb::{
+    cash::{check_cash_note, same_details},
     messages::{MessageKind, Role},
     offer::{BorrowerAcceptance, Offer, SignedOffer, decode_message},
 };
@@ -218,6 +219,8 @@ impl Borrower {
         Ok((signed, different_terms))
     }
 
+    /// The SCD delivers the payment as its settlement sealed it. It must be the agreed
+    /// principal for this wallet, carrying only the BRL issuer's attachment.
     fn payment_note(&self, offer: &Offer) -> Result<Option<Note>> {
         let account = self.wallet.account;
         let commitment = offer.commitment();
@@ -225,13 +228,14 @@ impl Borrower {
             MessageKind::BorrowerClaim,
             commitment,
             |(loan, note): (Word, Note)| {
+                let agreed = offer
+                    .loan_terms()
+                    .payment_receipt(account, note.recipient())
+                    .ok()?;
                 (loan == commitment
-                    && offer
-                        .loan_terms()
-                        .payment_receipt(account, note.recipient())
-                        .ok()?
-                        == note)
-                    .then_some(note)
+                    && same_details(&agreed, note.header())
+                    && check_cash_note(&note, self.brl).is_ok())
+                .then_some(note)
             },
         )
     }

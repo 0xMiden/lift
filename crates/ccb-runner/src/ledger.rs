@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use drex_atomic_ccb::cash::{same_details, sealed_output};
 use drex_participant::wallet::{
     decode_transaction, encode_transaction, release_discarded_input, transaction_status,
 };
@@ -53,11 +54,24 @@ pub fn verify_credit(claim: &TransactionResult, principal: FungibleAsset) -> Res
     Ok(())
 }
 
+/// A private note as the transaction sealed it. A faucet's transfer policy can attach data
+/// when a note is sealed, and the attachment is part of the note's on-chain ID. The BRL faucet
+/// attaches the note's details encrypted to its issuer.
+pub fn sealed(result: &TransactionResult, note: &Note) -> Result<Note> {
+    sealed_output(
+        note,
+        result
+            .created_notes()
+            .iter()
+            .map(|output| (output.header(), output.attachments())),
+    )
+}
+
 fn verify_result(
     stage: &str,
     account: AccountId,
     inputs: &[NoteId],
-    expected: &[NoteId],
+    expected: &[Note],
     result: &TransactionResult,
 ) -> Result<()> {
     ensure!(
@@ -69,7 +83,7 @@ fn verify_result(
                 .eq(inputs.iter().copied()),
         "{stage} belongs to a different account or consumes different input notes"
     );
-    let mut outputs = BTreeSet::new();
+    let mut outputs = Vec::new();
     let mut has_fee = false;
     for output in result.created_notes().iter() {
         if let RawOutputNote::Full(note) = output
@@ -98,11 +112,22 @@ fn verify_result(
             );
             has_fee = true;
         } else {
-            outputs.insert(output.id());
+            outputs.push(output.header());
         }
     }
+    // Each private output is one agreed note, apart from what was attached at sealing.
+    let agreed: BTreeSet<_> = expected
+        .iter()
+        .filter_map(|note| sealed(result, note).ok())
+        .map(|note| note.id())
+        .collect();
     ensure!(
-        outputs == expected.iter().copied().collect(),
+        agreed.len() == expected.len()
+            && outputs.len() == expected.len()
+            && outputs.iter().all(|output| {
+                agreed.contains(&output.id())
+                    && expected.iter().any(|note| same_details(note, output))
+            }),
         "{stage} did not produce the exact private notes agreed by the parties"
     );
     Ok(())
@@ -184,7 +209,7 @@ impl Ledger {
         &self,
         faucet: &mut Actor,
         input: NoteId,
-        outputs: &[NoteId],
+        outputs: &[Note],
     ) -> Result<Option<TransactionResult>> {
         let bytes = match fs::read(self.journal.join("settlement.transaction")) {
             Ok(bytes) => bytes,
@@ -284,7 +309,7 @@ impl Ledger {
         stage: &str,
         actor: &mut Actor,
         request: TransactionRequest,
-        expected: &[NoteId],
+        expected: &[Note],
     ) -> Result<TransactionResult> {
         let path = self.journal.join(format!("{stage}.transaction"));
         let cached = match fs::read(&path) {

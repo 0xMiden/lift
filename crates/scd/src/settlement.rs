@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -9,6 +10,7 @@ use crate::{Scd, acceptance::signing_key};
 use anyhow::{Context, Result, bail, ensure};
 use axum::http::{Request, StatusCode, header::CONTENT_TYPE};
 use drex_atomic_ccb::{
+    cash::{check_cash_note, same_details, seal},
     loan::{Approval, FundOpening, private_payment_recipient},
     messages::{MessageKind, Role},
     offer::{Offer, SignedOffer, decode_message},
@@ -27,15 +29,15 @@ use drex_scd::{
 };
 use miden_client::{
     note::NoteFile,
-    rpc::{NodeRpcClient, RpcError},
+    rpc::NodeRpcClient,
     transaction::{TransactionResult, TransactionStatus},
 };
 use miden_protocol::{
     Word,
     account::{AccountId, PartialAccount, auth::Signature},
     block::BlockNumber,
-    note::{Note, NoteId, NoteRecipient},
-    transaction::{InputNote, TransactionHeader, TransactionId},
+    note::{Note, NoteHeader, NoteId, NoteRecipient},
+    transaction::{InputNote, OutputNote, TransactionHeader, TransactionId},
     utils::serde::Serializable,
 };
 
@@ -47,6 +49,7 @@ impl Scd {
     ) -> Result<(TransactionId, BlockNumber)> {
         let Authorization {
             reserve,
+            checked,
             payout,
             approvals,
             borrower,
@@ -63,13 +66,11 @@ impl Scd {
         };
         if let Err(reserve_error) = verifier.verify(self.rpc.as_ref(), &note).await {
             // A prior submission can commit between wallet sync and the reserve check.
-            let published = match self.rpc.get_note_by_id(payment.id()).await {
-                Ok(note) => note,
-                Err(RpcError::NoteNotFound(_)) => return Err(reserve_error),
-                Err(error) => return Err(error.into()),
+            let Some((id, height, _)) =
+                settled(self.rpc.as_ref(), &note, checked, &payment, &ccb).await?
+            else {
+                return Err(reserve_error);
             };
-            let height = published.inclusion_proof().location().block_num();
-            let id = confirmed_settlement(self.rpc.as_ref(), height, &note, &payment, &ccb).await?;
             let committed = wait_for_transaction(wallet, id).await?;
             ensure!(
                 committed == height,
@@ -103,8 +104,10 @@ impl Scd {
             None
         };
         let result = if let Some(result) = cached {
-            check_settlement(&result.executed_transaction().into(), &note, &payment, &ccb)
+            let header = result.executed_transaction().into();
+            let sealed = check_settlement(&header, &note, &payment, &ccb)
                 .context("the CCB faucet already has a different settlement pending")?;
+            sealed_payment(&result, sealed, &payment)?;
             result
         } else {
             let account = wallet
@@ -157,7 +160,9 @@ impl Scd {
             let request =
                 settlement_request(input, &payment, &ccb, borrower, (&scd).into(), approvals)?;
             let result = wallet.execute_transaction(self.issuer, request).await?;
-            check_settlement(&result.executed_transaction().into(), &note, &payment, &ccb)?;
+            let header = result.executed_transaction().into();
+            let sealed = check_settlement(&header, &note, &payment, &ccb)?;
+            sealed_payment(&result, sealed, &payment)?;
             result
         };
         let proof = wallet.prove_transaction(&result).await?;
@@ -231,19 +236,17 @@ impl Scd {
         offer: &Offer,
         fund: AccountId,
     ) -> Result<Option<ConfirmedSettlement>> {
-        let (reserve, _) = self.verified_reserve(offer)?;
+        let (reserve, checked) = self.verified_reserve(offer)?;
         let Some(payout) = saved_payout(&self.authorization_path(offer, reserve))? else {
             return Ok(None);
         };
         let note = self.reserve_note(offer, fund, reserve)?;
         let (payment, ccb) = settlement_notes(offer, &note, &payout)?;
-        let published = match self.rpc.get_note_by_id(payment.id()).await {
-            Ok(published) => published,
-            Err(RpcError::NoteNotFound(_)) => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let Some((id, height, payment)) =
+            settled(self.rpc.as_ref(), &note, checked, &payment, &ccb).await?
+        else {
+            return Ok(None);
         };
-        let height = published.inclusion_proof().location().block_num();
-        let id = confirmed_settlement(self.rpc.as_ref(), height, &note, &payment, &ccb).await?;
         Ok(Some(ConfirmedSettlement {
             id,
             height,
@@ -299,6 +302,7 @@ impl Scd {
         }
         Ok(Authorization {
             reserve,
+            checked,
             payout,
             approvals: (acceptance, approval),
             borrower: consent.witness,
@@ -336,6 +340,8 @@ pub(super) struct ConfirmedSettlement {
 
 struct Authorization {
     reserve: NoteId,
+    /// Height at which the SCD verified the reserve unspent.
+    checked: u32,
     payout: NoteRecipient,
     approvals: (Approval, Approval),
     borrower: PartialAccount,
@@ -352,6 +358,8 @@ pub(super) fn saved_payout(path: &Path) -> Result<Option<NoteRecipient>> {
     }
 }
 
+/// The payment and the CCB as agreed. The CCB faucet has no transfer policy, so the CCB note
+/// is final. The payment gains the BRL issuer's attachment when the settlement seals it.
 fn settlement_notes(offer: &Offer, reserve: &Note, payout: &NoteRecipient) -> Result<(Note, Note)> {
     let terms = offer.loan_terms();
     let fund = FundOpening::from_serial(reserve.serial_num())?;
@@ -361,12 +369,14 @@ fn settlement_notes(offer: &Offer, reserve: &Note, payout: &NoteRecipient) -> Re
     ))
 }
 
-fn check_settlement(
-    tx: &TransactionHeader,
+/// Check that the transaction spent the reserve and created the two agreed notes, and return
+/// the header of the payment as sealed.
+fn check_settlement<'a>(
+    tx: &'a TransactionHeader,
     reserve: &Note,
     payment: &Note,
     ccb: &Note,
-) -> Result<()> {
+) -> Result<&'a NoteHeader> {
     ensure!(
         tx.account_id() == ccb.metadata().sender()
             && tx
@@ -380,22 +390,70 @@ fn check_settlement(
         .output_notes()
         .iter()
         .filter(|note| note.metadata().is_private())
-        .map(|note| note.id())
         .collect();
+    let sealed = outputs
+        .iter()
+        .copied()
+        .find(|note| note.id() != ccb.id() && same_details(payment, note));
     ensure!(
-        outputs.len() == 2 && outputs.contains(&payment.id()) && outputs.contains(&ccb.id()),
+        outputs.len() == 2 && outputs.iter().any(|note| note.id() == ccb.id()),
         "settlement did not create both agreed private notes"
     );
-    Ok(())
+    sealed.context("settlement did not create both agreed private notes")
 }
 
+/// The payment as the executed settlement sealed it.
+fn sealed_payment(result: &TransactionResult, sealed: &NoteHeader, payment: &Note) -> Result<Note> {
+    let output = result
+        .created_notes()
+        .iter()
+        .find(|note| note.id() == sealed.id())
+        .context("settlement did not create the agreed payment")?;
+    checked_payment(payment, seal(payment, output.attachments()), sealed)
+}
+
+fn checked_payment(agreed: &Note, payment: Note, sealed: &NoteHeader) -> Result<Note> {
+    let [asset] = agreed.assets().as_slice() else {
+        bail!("the payment must contain exactly one asset");
+    };
+    ensure!(
+        payment.id() == sealed.id(),
+        "sealed payment differs from the settlement's output"
+    );
+    check_cash_note(&payment, asset.faucet_id())?;
+    Ok(payment)
+}
+
+/// Find the settlement on the chain by the reserve it spent. The payment's ID is fixed only
+/// when the settlement seals it, so the SCD reads the sealed payment from that block.
+/// Returns nothing while the reserve is unspent or after the FIDC refunded it.
+async fn settled(
+    rpc: &dyn NodeRpcClient,
+    reserve: &Note,
+    checked: u32,
+    payment: &Note,
+    ccb: &Note,
+) -> Result<Option<(TransactionId, BlockNumber, Note)>> {
+    let nullifier = reserve.nullifier();
+    // The reserve was unspent when the SCD verified it at this height.
+    let spends = rpc
+        .get_nullifier_commit_heights(BTreeSet::from([nullifier]), checked.into())
+        .await?;
+    let Some(height) = spends.get(&nullifier).copied().flatten() else {
+        return Ok(None);
+    };
+    let settlement = confirmed_settlement(rpc, height, reserve, payment, ccb).await?;
+    Ok(settlement.map(|(id, payment)| (id, height, payment)))
+}
+
+/// Read the transaction that spent the reserve. A refund by the FIDC is not a settlement.
 async fn confirmed_settlement(
     rpc: &dyn NodeRpcClient,
     height: BlockNumber,
     reserve: &Note,
     payment: &Note,
     ccb: &Note,
-) -> Result<TransactionId> {
+) -> Result<Option<(TransactionId, Note)>> {
     let (block, _) = rpc.get_block_by_number(height, false).await?;
     let transaction = block
         .body()
@@ -408,6 +466,19 @@ async fn confirmed_settlement(
                 .any(|input| input.nullifier() == reserve.nullifier())
         })
         .context("settlement block did not spend the verified reserve")?;
-    check_settlement(transaction, reserve, payment, ccb)?;
-    Ok(transaction.id())
+    if transaction.account_id() == reserve.metadata().sender() {
+        return Ok(None);
+    }
+    let sealed = check_settlement(transaction, reserve, payment, ccb)?;
+    // A block keeps a private note's header and attachments.
+    let attachments = block
+        .body()
+        .output_notes()
+        .find_map(|(_, note)| match note {
+            OutputNote::Private(note) if note.id() == sealed.id() => Some(note.attachments()),
+            _ => None,
+        })
+        .context("settlement block is missing the payment note")?;
+    let payment = checked_payment(payment, seal(payment, attachments), sealed)?;
+    Ok(Some((transaction.id(), payment)))
 }
