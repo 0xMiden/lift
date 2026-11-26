@@ -2656,6 +2656,7 @@ dependencies = [
 [[package]]
 name = "miden-client"
 version = "0.18.2"
+source = "git+https://github.com/0xMiden/miden-client?rev=272913bde45d5f7452d61991e6440496c2e3d1d6#272913bde45d5f7452d61991e6440496c2e3d1d6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2698,6 +2699,7 @@ dependencies = [
 [[package]]
 name = "miden-client-core"
 version = "0.18.2"
+source = "git+https://github.com/0xMiden/miden-client?rev=272913bde45d5f7452d61991e6440496c2e3d1d6#272913bde45d5f7452d61991e6440496c2e3d1d6"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2712,6 +2714,7 @@ dependencies = [
 [[package]]
 name = "miden-client-grpc"
 version = "0.18.2"
+source = "git+https://github.com/0xMiden/miden-client?rev=272913bde45d5f7452d61991e6440496c2e3d1d6#272913bde45d5f7452d61991e6440496c2e3d1d6"
 dependencies = [
  "async-trait",
  "futures",
@@ -2733,6 +2736,7 @@ dependencies = [
 [[package]]
 name = "miden-client-proto"
 version = "0.18.2"
+source = "git+https://github.com/0xMiden/miden-client?rev=272913bde45d5f7452d61991e6440496c2e3d1d6#272913bde45d5f7452d61991e6440496c2e3d1d6"
 dependencies = [
  "miden-client-core",
  "miden-objects",
@@ -2746,6 +2750,7 @@ dependencies = [
 [[package]]
 name = "miden-client-sqlite-store"
 version = "0.18.2"
+source = "git+https://github.com/0xMiden/miden-client?rev=272913bde45d5f7452d61991e6440496c2e3d1d6#272913bde45d5f7452d61991e6440496c2e3d1d6"
 dependencies = [
  "anyhow",
  "async-trait",
