@@ -244,6 +244,73 @@ Two things differ from the protocol test, each because of the real network.
 
 The stablecoin's send policy is the test's `stablecoin_send_policy`, compiled from the same source. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
 
+## Credit issuance web demo
+
+`make credit-web-up` serves the same flow as a web demo with one page per role. Nothing is scripted: the originator proposes loans with any terms, several loans can run side by side, and a role can act whenever it has seen what it needs on-chain or in a message. Every step that changes the chain is a real transaction on the network.
+
+```sh
+make credit-web-up     # network, drex-credit-api and the web app
+make credit-web-down
+```
+
+Open each desk in its own window. A desk shows only what its role knows and can do, and reloads itself, so a step taken at one desk appears at the others.
+
+| Desk | Local URL | What the role sees and does |
+| --- | --- | --- |
+| Index | [Desks](http://localhost:3110/) | Links to the desks. |
+| Originator | [Loan origination](http://localhost:3110/originator) | Proposes a loan (principal, interest, which fund) and issues the bond of a loan the borrower accepted. Sees how its faucet's public storage records each bond. |
+| Fund (creditor) | [Fund portfolio](http://localhost:3110/fund) | Its balance, the loans proposed to it and the bonds it holds. Funds a loan, accepts the repayment, offers a bond to the second investor. |
+| Second investor | [Investor portfolio](http://localhost:3110/investor) | The same as the fund. It learns of a loan only when it is named as creditor or offered the bond, and collects the repayment of a bond it bought. |
+| Borrower | [My credit](http://localhost:3110/borrower) | Its balance and the terms proposed to it. Accepts terms, takes the loan, repays. |
+| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply, each account's blocked, frozen and confiscated state, and the private notes of the blocks it read. Mints, blocks, confiscates, re-mints, unblocks, and decrypts on request: one note, one transaction's notes, or everything from a block on. It has no loan, no terms and no bond. |
+| Account holder | [Holder and recovery accounts](http://localhost:3110/holder) | The public account the authority seizes from, which tries to send, and the recovery account, which claims what was re-minted. |
+| Network | [Network and timeline](http://localhost:3110/network) | Public state, every executed step with its transaction and block, which desk sent which kind of message to which, the test's three scenarios as a guide, and the reset. |
+
+A scenario starts with the fund and the investor holding 1,000 stablecoins each, the borrower 50 and the holder 500 (`drex-credit-api --creditor-balance`, `--investor-balance`, `--borrower-balance`, `--holder-balance`). With those, the bond scenario of the test is: propose 1,000 at 5% to the fund, accept at the borrower's desk, issue, fund, take, repay, accept the repayment. The authority mints whatever else a walkthrough needs.
+
+**This is a demo. One backend process, `drex-credit-api`, plays every party and holds all of their keys, exactly as `drex-credit-e2e` does.** It has no authentication and no host port: only the web app reaches it, on the Compose network, and the app is published on loopback. The scenario lives in memory. A restart of the backend, like the reset at the Network desk, provisions a fresh scenario on the same chain, which takes about twenty transactions and a few minutes. One step runs at a time.
+
+### Roles and messages
+
+Each role is a struct in its own module that owns its wallet, its SDK store and what it knows. The desk that runs them reads no role's state. A role learns from a counterparty only through a message value handed from the sender to the recipient, and from the chain. These hand-overs are where the signed and encrypted peer messages of the LIFT roles go when each role runs in its own process. [Messages](crates/ccb-runner/src/credit/web/messages.rs) · [Desk and HTTP API](crates/ccb-runner/src/credit/web/mod.rs)
+
+| Message | From | To | Content |
+| --- | --- | --- | --- |
+| `terms` | Originator | Borrower and the fund named as creditor | The loan's terms, from which each party derives every note. |
+| `acceptance` | Borrower | Originator | The loan the borrower accepts. The originator issues only then. |
+| `sale-offer` | Fund holding a bond | The other fund | The terms, the price and salt of the sale, and the block from which to watch for the repayment. |
+| `payment` | Authority, or any payer | The account paid | The details of a note: a mint's public P2ID note, or a private payment, which the chain does not hold. |
+
+The authority receives no message. In this version an acceptance is a plain value, not a signature.
+
+### API
+
+`GET /state` returns, per role, what that role knows and which actions it can take now, with the reason for each one it cannot; the step that is running; how each finished step ended (`confirmed`, `rejected` by the chain's rules, or `failed`); the delivered messages; and the log of transactions with their blocks. `POST /actions/<name>?<parameters>` starts one step and answers `202`, or `400` with the reason if the step is not valid now or another one is running.
+
+| Action | Role | Parameters |
+| --- | --- | --- |
+| `propose-loan` | originator | `principal`, `interestPercent`, `creditor` (`creditor` or `investor`) |
+| `accept-terms`, `take-loan`, `repay` | borrower | `loan` |
+| `issue-bond` | originator | `loan` |
+| `fund-loan`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |
+| `offer-sale` | a fund | `actor`, `loan`, `price` |
+| `pay` | any account holder | `actor`, `amount`, `target` (without it, an account outside the demo) |
+| `claim` | any account holder | `actor` |
+| `mint` | authority | `target`, `amount` |
+| `block`, `unblock` | authority | `target` |
+| `confiscate` | authority | `target`, `amount` |
+| `remint` | authority | `amount` (default: everything confiscated and not re-minted) |
+| `decrypt` | authority | one of `note`, `transaction`, `from` (a block), or none for everything sealed |
+| `reset` | | |
+
+The **secondary sale** is not in the protocol's test. The seller puts the bond into a private SWAP note that asks for the price, with a private P2ID payback, and the buyer fills it. The repayment note fixes the BURN note's recipient and not its sender, so whoever holds the bond fills it. [Sale notes](crates/credit/src/sale.rs)
+
+[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's three scenarios and a secondary sale and checks balances, supply, restricted amounts, the burned bond and what the authority decrypted. The API has no host port, so run it inside the web app's container.
+
+```sh
+docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
+```
+
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.

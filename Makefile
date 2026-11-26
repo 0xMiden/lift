@@ -96,7 +96,7 @@ roles-down: $(ROLE_TOKEN)
 down ccb-down: $(TOKEN)
 	@$(NETWORK) down
 
-.PHONY: frontends-up frontends-down demo-loan
+.PHONY: frontends-up frontends-down demo-loan credit-web-up credit-web-down
 frontends-up: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash frontends/start.sh $(ROLE_COMPOSE)
 
@@ -107,3 +107,14 @@ demo-loan: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) -f frontends/compose.yaml run --rm --no-deps -T --entrypoint drex-provision-roles provision-roles \
 		demo-agreements --register /var/lib/lift/bootstrap/web-loan --rpc "$${LIFT_RPC_URL:-http://sequencer:57291}" \
 		--enrollments /var/lib/lift/enrollment --borrower-base-units 1000000000
+
+# The credit flow as a web demo on http://127.0.0.1:3110, one page per role.
+CREDIT_WEB = $(ROLE_NETWORK) -f frontends/compose.yaml
+credit-web-up: $(ROLE_TOKEN)
+	@$(CREDIT_WEB) --parallel 1 build credit-api credit-web
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(CREDIT_WEB) up --detach --no-build --no-deps --wait --wait-timeout 120 credit-api
+	@$(CREDIT_WEB) up --detach --no-build --no-deps credit-web
+
+credit-web-down: $(ROLE_TOKEN)
+	@$(CREDIT_WEB) rm --stop --force credit-web credit-api

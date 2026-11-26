@@ -50,7 +50,7 @@ FROM build AS build-credit
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
-    build-bins crates/ccb-runner --bin drex-credit-e2e
+    build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api
 
 FROM build AS build-issuer-api
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -123,3 +123,10 @@ RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit
 COPY --from=build-credit /out/bin/drex-credit-e2e /usr/local/bin/drex-credit-e2e
 USER 10001:11000
 ENTRYPOINT ["drex-credit-e2e"]
+
+FROM runtime AS credit-api
+# The service reads the genesis distributor file, which belongs to the node's UID.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit-web
+COPY --from=build-credit /out/bin/drex-credit-api /usr/local/bin/drex-credit-api
+USER 10001:11000
+ENTRYPOINT ["drex-credit-api"]

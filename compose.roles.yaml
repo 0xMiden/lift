@@ -225,6 +225,39 @@ services:
           --funding-account /distributor/distributor.genesis.mac \
           --state "/var/lib/lift/credit/$$(date -u +%Y%m%dT%H%M%SZ)" "$$CREDIT_SCENARIO"
 
+  # The credit flow as an HTTP service for its web demo, one step at a time. It plays every
+  # party and holds all of their keys, and it has no authentication: only the demo's frontend
+  # reaches it, on the Compose network.
+  credit-api:
+    <<: *runner
+    build:
+      <<: *build
+      target: credit-api
+    user: "10001:11000"
+    environment:
+      LIFT_RPC_URL: *rpc-url
+    volumes:
+      - credit-web-state:/var/lib/lift/credit-web
+      - type: volume
+        source: node-data
+        target: /distributor
+        read_only: true
+        volume:
+          subpath: usdcx
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        umask 077
+        exec drex-credit-api --rpc "$$LIFT_RPC_URL" \
+          --funding-account /distributor/distributor.genesis.mac \
+          --state /var/lib/lift/credit-web
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57331"]
+      interval: 2s
+      timeout: 2s
+      retries: 3
+      start_period: 1m
+
   launcher:
     <<: *runner
     user: "11004:11004"
@@ -243,3 +276,4 @@ volumes:
   borrower-enrollment:
   brl-issuer-state:
   credit-state:
+  credit-web-state:
