@@ -49,7 +49,10 @@ roles-up: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) stop $(PARTICIPANTS) $(ROLE_BOOTSTRAP)
 	@$(ROLE_NETWORK) up --detach --no-deps --no-build $(ROLE_BOOTSTRAP)
 	@$(ROLE_NETWORK) run --rm --no-deps -T provision-roles
-	@set -e; for service in $(ROLE_BOOTSTRAP); do $(ROLE_NETWORK) wait "$$service"; done
+	@set -e; for service in $(ROLE_BOOTSTRAP); do \
+		id=$$($(ROLE_NETWORK) ps --all --quiet "$$service"); \
+		test "$$(docker wait "$$id")" = 0; \
+	done
 	@$(ROLE_NETWORK) up --detach --no-deps --wait --wait-timeout 420 $(PARTICIPANTS)
 	@$(MAKE) roles-status
 

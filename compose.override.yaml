@@ -1,4 +1,8 @@
 services:
+  # Use the packaged storage key fixture instead of the live key ceremony.
+  bootstrap-validator:
+    environment:
+      MIDEN_VALIDATOR_USE_STORAGE_KEY_FIXTURE: "true"
   # Replace the upstream demo commands so the sequencer and builder use our operator credential.
   sequencer:
     ports: !override
@@ -25,7 +29,7 @@ services:
       - --data-directory=/data/ntx-builder
     environment:
       MIDEN_NODE_NTX_BUILDER_RPC_AUTH_HEADER_VALUE: ${LIFT_OPERATOR_TOKEN:?}
-  # The bundled 0.16 indexer calls RPC methods removed before node 0.18.
+  # Midenscan has no release for the `next` block format yet; these are the newest published images.
   explorer-indexer:
     image: docker.io/gatewayfm/midenscan-indexer:v0.18.1@sha256:83bbe18631af2528e7a50d6ebbf590b21f4df1487a7111778ee46eeaf9e958ca
   explorer-migration:
