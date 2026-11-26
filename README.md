@@ -212,6 +212,37 @@ cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- 
 
 An FIDC with an unspent reserve can reclaim it from the agreed block onward by adding `--refund --loan-dir <directory>`. It needs its own wallet, the saved `fidc-reserve.note` and access to the original network.
 
+## Credit issuance test flow on the network
+
+`drex-credit-e2e` runs the three scenarios of the protocol's credit issuance test ([protocol PR 4277](https://github.com/0xMiden/protocol/pull/4277)) against a running network instead of the in-process chain. It is separate from the atomic CCB flow above and shares only the chain and the USDCx distributor with it. Every scenario creates its own wallets and faucets, prints the transaction and block of each step and exits non-zero on the first mismatch.
+
+```sh
+make credit-e2e                               # all three, inside the roles Compose project
+make credit-e2e CREDIT_SCENARIO=confiscation  # bond, confiscation, tracking or all
+```
+
+Against a network that is already up, run the binary on the host with the distributor's account file and a fresh state directory.
+
+```sh
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-credit-e2e -- \
+  --rpc "http://127.0.0.1:$ROLE_RPC_PORT" --funding-account <distributor.genesis.mac> \
+  --state .drex/credit/run-001 all
+```
+
+| Scenario | Protocol test | What runs on the network |
+| --- | --- | --- |
+| `bond` | `credit_issuance_and_repayment` | The originator's MINT note makes its network NFT faucet mint the bond into a private SWAP note. The creditor fills it and the principal goes to the borrower in a private P2ID note. The borrower repays in a private SWAP note whose payback is a public BURN note, which the faucet consumes. |
+| `confiscation` | `stablecoin_confiscation_and_remint` | The issuer blocks a holder, confiscates 300 of its 500 stablecoins, re-mints them to a recovery account and unblocks the holder. The holder can then send 200 and no more, and the issuer decrypts that note. |
+| `tracking` | `issuer_tracks_private_stablecoin_transfers` | With its decryption key and the public RPC only, the issuer reads the principal and the repayment from the blocks and sees each note's nullifier spent. |
+
+The parties run in one process with a separate SDK store and key store each. The originator, creditor, borrower and issuer wallets are private, so the runner checks each one's own copy against the commitment in the block. Both faucets are network accounts that their owner deploys at runtime: the owner funds the new account with USDCx in a public P2ID note and the account's first transaction consumes it. From then on only the network transaction builder executes against them. [Runner](crates/ccb-runner/src/credit/mod.rs) · [Terms and derived notes](crates/credit/src/terms.rs)
+
+Three things differ from the protocol test, each because of the real network.
+
+- **The stablecoin faucet is a network account.** The issuer acts by sending MINT, blocklist and supply restriction notes from its wallet. Those notes are bound to the faucet, and a wallet creating one asks the faucet for the note's fee through the fee manager that only the network account component installs. The network supplies no encryption seed, so the faucet mints into public P2ID notes. Token, policies and manager components are the test's. [Faucets](crates/credit/src/faucets.rs)
+- **The bond scenario uses that stablecoin**, where the test uses an asset without a faucet. The loan note and the repayment note therefore carry the issuer's attachment, which is part of a note's ID. The borrower and the creditor derive each note from the terms, recognize it on-chain by its contents and accept it only if the derived details and the on-chain attachment reproduce the on-chain ID.
+- **`supply_restriction_policy::check_native_account` is a local stand-in.** The pinned protocol revision predates PR 4277, which adds it. The composed send policy reproduces it from public procedures in one file, to be replaced by the upstream procedure after the next protocol bump. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
+
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.

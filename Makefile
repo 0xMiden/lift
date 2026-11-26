@@ -16,7 +16,7 @@ PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
 
-.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down
+.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
 
 $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
@@ -83,6 +83,12 @@ roles-recovery-check: $(ROLE_TOKEN)
 roles-upgrade-check: $(ROLE_TOKEN)
 	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
 	@$(ROLE_ENV) COMPAT_REF="$(COMPAT_REF)" python3 verification/roles/check-resilience.py upgrade $(ROLE_COMPOSE)
+
+# CREDIT_SCENARIO selects bond, confiscation, tracking or all (the default).
+credit-e2e: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) build credit-e2e
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(ROLE_NETWORK) run --rm --no-deps -T credit-e2e
 
 roles-down: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) down

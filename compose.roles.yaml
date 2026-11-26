@@ -198,6 +198,33 @@ services:
     volumes:
       - brl-issuer-state:/var/lib/lift/issuers/brl:ro
 
+  # The protocol's credit issuance test flow on this network. It creates its own accounts and
+  # faucets and shares nothing with the LIFT roles except the chain and the USDCx distributor.
+  credit-e2e:
+    <<: *runner
+    build:
+      <<: *build
+      target: credit-e2e
+    user: "10001:11000"
+    environment:
+      LIFT_RPC_URL: *rpc-url
+      CREDIT_SCENARIO: ${CREDIT_SCENARIO:-all}
+    volumes:
+      - credit-state:/var/lib/lift/credit
+      - type: volume
+        source: node-data
+        target: /distributor
+        read_only: true
+        volume:
+          subpath: usdcx
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        umask 077
+        exec drex-credit-e2e --rpc "$$LIFT_RPC_URL" \
+          --funding-account /distributor/distributor.genesis.mac \
+          --state "/var/lib/lift/credit/$$(date -u +%Y%m%dT%H%M%SZ)" "$$CREDIT_SCENARIO"
+
   launcher:
     <<: *runner
     user: "11004:11004"
@@ -215,3 +242,4 @@ volumes:
   scd-enrollment:
   borrower-enrollment:
   brl-issuer-state:
+  credit-state:

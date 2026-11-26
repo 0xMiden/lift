@@ -46,6 +46,12 @@ RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing
       --bin drex-bootstrap-participant --bin drex-provision-roles \
       --bin drex-network-status --bin drex-ccb-runner
 
+FROM build AS build-credit
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/ccb-runner --bin drex-credit-e2e
+
 FROM build AS build-issuer-api
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
@@ -110,3 +116,10 @@ RUN install -d -m 2770 -o 10001 -g 11008 /var/lib/lift/issuers/brl
 COPY --from=build-issuer-api /out/bin/drex-issuer-api /usr/local/bin/drex-issuer-api
 USER 11007:11007
 ENTRYPOINT ["drex-issuer-api"]
+
+FROM runtime AS credit-e2e
+# The runner reads the genesis distributor file, which belongs to the node's UID.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit
+COPY --from=build-credit /out/bin/drex-credit-e2e /usr/local/bin/drex-credit-e2e
+USER 10001:11000
+ENTRYPOINT ["drex-credit-e2e"]
