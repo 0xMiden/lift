@@ -148,32 +148,24 @@ impl Tracker {
         let mut recorded = BTreeSet::new();
         for (_, note) in body.output_notes() {
             recorded.insert(note.id());
-            let (header, assets) = match note {
-                OutputNote::Public(note) => (note.header(), Some(note.assets().clone())),
-                OutputNote::Private(note) => (
-                    note.header(),
-                    EncryptedAssetsAttachment::decrypt_and_verify_note(
+            // A public note shows its assets. A private one shows them only to the issuer.
+            let (assets, nullifier) = match note {
+                OutputNote::Public(note) => (note.assets().clone(), note.as_note().nullifier()),
+                OutputNote::Private(note) => {
+                    let Some(details) = EncryptedAssetsAttachment::decrypt_and_verify_note(
                         note.header(),
                         note.attachments(),
                         key,
-                    )
-                    .map(|details| details.assets().clone()),
-                ),
+                    ) else {
+                        continue;
+                    };
+                    let nullifier = details.nullifier(note.metadata());
+                    (details.assets().clone(), nullifier)
+                }
             };
-            let Some(amount) = assets.and_then(|assets| self.amount(&assets)) else {
-                continue;
-            };
-            let nullifier = match note {
-                OutputNote::Public(note) => note.as_note().nullifier(),
-                OutputNote::Private(note) => EncryptedAssetsAttachment::decrypt_and_verify_note(
-                    note.header(),
-                    note.attachments(),
-                    key,
-                )
-                .expect("the note decrypted above")
-                .nullifier(header.metadata()),
-            };
-            self.created(height, header, nullifier, amount);
+            if let Some(amount) = self.amount(&assets) {
+                self.created(height, note.header(), nullifier, amount);
+            }
         }
 
         let spent: BTreeSet<_> = body.created_nullifiers().iter().copied().collect();
@@ -341,5 +333,404 @@ impl Deserializable for Tracker {
             });
         }
         Ok(tracker)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use miden_protocol::Word;
+    use miden_protocol::asset::{Asset, FungibleAsset};
+    use miden_protocol::block::code_tree::CodePatchCommitment;
+    use miden_protocol::crypto::ies::ecgfp5_eidos;
+    use miden_protocol::note::{
+        Note, NoteAttachment, NoteAttachmentContent, NoteAttachments, NoteType, PartialNoteMetadata,
+    };
+    use miden_protocol::testing::account_id::{
+        ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1, ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_WITH_CALLBACKS,
+    };
+    use miden_protocol::transaction::{
+        InputNoteCommitment, InputNotes, OrderedTransactionHeaders, PrivateOutputNote,
+        PublicOutputNote, PublicTransactionLogs, TransactionHeader,
+    };
+    use miden_protocol::utils::FeltSliceExt;
+    use miden_standards::note::P2idNoteStorage;
+
+    use super::*;
+
+    fn brl() -> AccountId {
+        ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_WITH_CALLBACKS
+            .try_into()
+            .unwrap()
+    }
+
+    fn other_token() -> AccountId {
+        ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET_1.try_into().unwrap()
+    }
+
+    fn key(byte: u8) -> SecretKey {
+        SecretKey::from_bytes(&[byte; 40]).unwrap()
+    }
+
+    fn holder(seed: u8) -> AccountId {
+        AccountId::mock_private(seed)
+    }
+
+    /// The attachment the BRL faucet's policy adds: the note's details sealed to `key`.
+    fn encrypted(note: &Note, key: &SecretKey) -> NoteAttachments {
+        let details = EncryptedAssetsAttachment::new(
+            note.serial_num(),
+            note.script().root(),
+            note.storage().commitment(),
+            note.assets().clone(),
+        );
+        let envelope = ecgfp5_eidos::seal_with_rng(
+            &key.public_key(),
+            &details.to_elements(),
+            &EncryptedAssetsAttachment::IES_CONTEXT,
+            &mut rand::rng(),
+        )
+        .unwrap();
+        let words = envelope.to_elements().to_words().unwrap();
+        NoteAttachments::new(vec![NoteAttachment::new(
+            EncryptedAssetsAttachment::ATTACHMENT_SCHEME,
+            NoteAttachmentContent::new(words).unwrap(),
+        )])
+        .unwrap()
+    }
+
+    /// A pay-to-account note of `amount` of `token`, sealed to `key` when it is private.
+    fn note(
+        sender: AccountId,
+        target: AccountId,
+        token: AccountId,
+        amount: u64,
+        kind: NoteType,
+        key: Option<&SecretKey>,
+    ) -> Note {
+        let asset: Asset = FungibleAsset::new(token, amount).unwrap().into();
+        let plain = Note::new(
+            NoteAssets::new(vec![asset]).unwrap(),
+            PartialNoteMetadata::new(sender, kind),
+            P2idNoteStorage::new(target).into_recipient(rand::random()),
+        );
+        match key {
+            Some(key) => with_attachments(&plain, encrypted(&plain, key)),
+            None => plain,
+        }
+    }
+
+    fn with_attachments(note: &Note, attachments: NoteAttachments) -> Note {
+        let (assets, metadata, recipient, _) = note.clone().into_parts();
+        Note::with_attachments(
+            assets,
+            metadata.into_partial_metadata(),
+            recipient,
+            attachments,
+        )
+    }
+
+    fn recorded(note: &Note) -> OutputNote {
+        if note.metadata().is_private() {
+            OutputNote::Private(
+                PrivateOutputNote::new(note.header().clone(), note.attachments().clone()).unwrap(),
+            )
+        } else {
+            OutputNote::Public(PublicOutputNote::new(note.clone()).unwrap())
+        }
+    }
+
+    /// What one transaction shows in a block: its account, the nullifiers it spent and the
+    /// headers of the notes it created.
+    struct Tx<'a> {
+        account: AccountId,
+        spends: Vec<&'a Note>,
+        creates: Vec<&'a Note>,
+    }
+
+    /// A block body. `dropped` notes were created and spent inside the block, so the block
+    /// records neither the note nor its nullifier.
+    fn block(txs: &[Tx<'_>], dropped: &[&Note]) -> BlockBody {
+        let is_dropped = |note: &Note| dropped.iter().any(|d| d.id() == note.id());
+        let mut outputs = Vec::new();
+        let mut nullifiers = Vec::new();
+        let mut headers = Vec::new();
+        for (index, tx) in txs.iter().enumerate() {
+            for note in &tx.creates {
+                if !is_dropped(note) {
+                    outputs.push((outputs.len(), recorded(note)));
+                }
+            }
+            for note in &tx.spends {
+                if !is_dropped(note) {
+                    nullifiers.push(note.nullifier());
+                }
+            }
+            headers.push(
+                TransactionHeader::new(
+                    tx.account,
+                    Word::from([index as u32; 4]),
+                    Word::from([index as u32 + 1; 4]),
+                    InputNotes::new_unchecked(
+                        tx.spends
+                            .iter()
+                            .map(|note| {
+                                InputNoteCommitment::from_parts_unchecked(note.nullifier(), None)
+                            })
+                            .collect(),
+                    ),
+                    tx.creates
+                        .iter()
+                        .map(|note| note.header().clone())
+                        .collect(),
+                    Word::default(),
+                    CodePatchCommitment::from_raw(Word::default()),
+                )
+                .unwrap(),
+            );
+        }
+        BlockBody::new_unchecked(
+            vec![],
+            vec![outputs],
+            nullifiers,
+            vec![OrderedTransactionHeaders::new_unchecked(headers)],
+            PublicTransactionLogs::default(),
+        )
+    }
+
+    fn read(tracker: &mut Tracker, key: &SecretKey, body: &BlockBody) {
+        tracker
+            .apply(key, tracker.next_block().into(), body)
+            .unwrap();
+    }
+
+    #[test]
+    fn mint_transfer_and_claims_move_balances_in_chain_order() {
+        let issuer = key(7);
+        let (a, b) = (holder(1), holder(2));
+        let mint = note(brl(), a, brl(), 500, NoteType::Private, Some(&issuer));
+        let transfer = note(a, b, brl(), 120, NoteType::Private, Some(&issuer));
+        let mut tracker = Tracker::new(brl(), 3);
+
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[Tx {
+                    account: brl(),
+                    spends: vec![],
+                    creates: vec![&mint],
+                }],
+                &[],
+            ),
+        );
+        assert_eq!(tracker.net_flow(brl()), -500);
+        assert_eq!(tracker.open_amount(), 500);
+        assert_eq!(tracker.circulating(), 500);
+        assert_eq!(tracker.balances().count(), 0);
+
+        // One block holds the claim of the mint and the transfer that spends from it.
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[Tx {
+                    account: a,
+                    spends: vec![&mint],
+                    creates: vec![&transfer],
+                }],
+                &[],
+            ),
+        );
+        assert_eq!(tracker.net_flow(a), 380);
+        assert_eq!(tracker.open_amount(), 120);
+        assert_eq!(tracker.circulating(), 500);
+
+        read(&mut tracker, &issuer, &block(&[], &[]));
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[Tx {
+                    account: b,
+                    spends: vec![&transfer],
+                    creates: vec![],
+                }],
+                &[],
+            ),
+        );
+        assert_eq!(tracker.net_flow(b), 120);
+        assert_eq!(tracker.open_amount(), 0);
+        assert_eq!(tracker.circulating(), 500);
+        assert_eq!(tracker.next_block(), 7);
+        let log: Vec<_> = tracker
+            .movements()
+            .iter()
+            .map(|m| (m.block, m.note, m.account, m.direction, m.amount))
+            .collect();
+        assert_eq!(
+            log,
+            [
+                (3, mint.id(), brl(), Direction::Sent, 500),
+                (4, transfer.id(), a, Direction::Sent, 120),
+                (4, mint.id(), a, Direction::Received, 500),
+                (6, transfer.id(), b, Direction::Received, 120),
+            ]
+        );
+        assert!(tracker.movements()[0].transaction.is_none());
+        assert!(tracker.movements()[3].transaction.is_some());
+        assert_eq!(
+            Tracker::read_from_bytes(&tracker.to_bytes()).unwrap(),
+            tracker
+        );
+
+        // A block cannot be read twice, skipped or replayed.
+        assert!(
+            tracker
+                .apply(&issuer, 6u32.into(), &block(&[], &[]))
+                .is_err()
+        );
+        assert!(
+            tracker
+                .apply(&issuer, 8u32.into(), &block(&[], &[]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn only_notes_of_this_token_that_this_key_opens_are_counted() {
+        let issuer = key(7);
+        let (a, b) = (holder(1), holder(2));
+        // Another issuer's key, another token sealed to this issuer's key, and no attachment.
+        let foreign_key = note(a, b, brl(), 10, NoteType::Private, Some(&key(9)));
+        let foreign_token = note(a, b, other_token(), 20, NoteType::Private, Some(&issuer));
+        let bare = note(a, b, brl(), 30, NoteType::Private, None);
+        // A valid attachment copied from a 1-unit note onto a note of 1,000 does not describe it.
+        let small = note(a, b, brl(), 1, NoteType::Private, Some(&issuer));
+        let large = note(a, b, brl(), 1000, NoteType::Private, None);
+        let replayed = with_attachments(&large, small.attachments().clone());
+        let counted = note(a, b, brl(), 40, NoteType::Private, Some(&issuer));
+
+        let mut tracker = Tracker::new(brl(), 0);
+        let notes = [&foreign_key, &foreign_token, &bare, &replayed, &counted];
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[Tx {
+                    account: a,
+                    spends: vec![],
+                    creates: notes.to_vec(),
+                }],
+                &[],
+            ),
+        );
+        assert_eq!(
+            tracker.open_notes().map(|n| n.id).collect::<Vec<_>>(),
+            [counted.id()]
+        );
+        assert_eq!(tracker.net_flow(a), -40);
+
+        // Spending the notes the issuer could not read changes nothing it tracks.
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[Tx {
+                    account: b,
+                    spends: notes.to_vec(),
+                    creates: vec![],
+                }],
+                &[],
+            ),
+        );
+        assert_eq!(tracker.net_flow(b), 40);
+        assert_eq!(tracker.movements().len(), 2);
+        assert!(tracker.unread().is_empty());
+    }
+
+    #[test]
+    fn public_notes_are_read_without_the_key_and_the_faucet_can_take_tokens_back() {
+        let stranger = key(1);
+        let a = holder(1);
+        let mint = note(brl(), a, brl(), 300, NoteType::Public, None);
+        let returned = note(a, brl(), brl(), 100, NoteType::Public, None);
+        let mut tracker = Tracker::new(brl(), 0);
+        for body in [
+            block(
+                &[Tx {
+                    account: brl(),
+                    spends: vec![],
+                    creates: vec![&mint],
+                }],
+                &[],
+            ),
+            block(
+                &[Tx {
+                    account: a,
+                    spends: vec![&mint],
+                    creates: vec![&returned],
+                }],
+                &[],
+            ),
+            block(
+                &[Tx {
+                    account: brl(),
+                    spends: vec![&returned],
+                    creates: vec![],
+                }],
+                &[],
+            ),
+        ] {
+            read(&mut tracker, &stranger, &body);
+        }
+        assert_eq!(tracker.net_flow(a), 200);
+        // What the faucet took back is no longer in circulation, burned or not.
+        assert_eq!(tracker.net_flow(brl()), -200);
+        assert_eq!(tracker.circulating(), 200);
+    }
+
+    #[test]
+    fn a_note_created_and_spent_inside_one_block_is_reported_as_unread() {
+        let issuer = key(7);
+        let (a, b) = (holder(1), holder(2));
+        let mint = note(brl(), a, brl(), 500, NoteType::Private, Some(&issuer));
+        let hidden = note(a, b, brl(), 200, NoteType::Private, Some(&issuer));
+        let mut tracker = Tracker::new(brl(), 0);
+        read(
+            &mut tracker,
+            &issuer,
+            &block(
+                &[
+                    Tx {
+                        account: brl(),
+                        spends: vec![],
+                        creates: vec![&mint],
+                    },
+                    Tx {
+                        account: a,
+                        spends: vec![],
+                        creates: vec![&hidden],
+                    },
+                    Tx {
+                        account: b,
+                        spends: vec![&hidden],
+                        creates: vec![],
+                    },
+                ],
+                &[&hidden],
+            ),
+        );
+        // The block holds neither the note nor its attachment, so the amount cannot be read.
+        assert_eq!(tracker.net_flow(a), 0);
+        assert_eq!(tracker.net_flow(b), 0);
+        assert_eq!(
+            tracker.unread(),
+            [UnreadNote {
+                block: 0,
+                note: hidden.id(),
+                sender: a
+            }]
+        );
+        assert_eq!(tracker.open_amount(), 500);
     }
 }

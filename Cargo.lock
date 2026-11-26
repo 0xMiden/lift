@@ -1242,6 +1242,7 @@ dependencies = [
  "miden-testing",
  "miden-tx",
  "rand 0.10.3",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
