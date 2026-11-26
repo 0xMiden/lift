@@ -6,6 +6,7 @@
 mod bond;
 mod confiscation;
 mod tracking;
+pub mod web;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
