@@ -500,3 +500,134 @@ details[open] summary svg {
     animation: none;
   }
 }
+/* Credit demo desks */
+.overview + .notice {
+  margin: 16px 0 0;
+}
+.desk-role {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+.lede {
+  color: var(--muted);
+  max-width: 720px;
+  margin: -12px 0 22px;
+}
+.running {
+  background: #eaf3ee;
+  color: #174f3d;
+  border-color: #c5ddd0;
+}
+.failed {
+  background: #fbecea;
+  color: #7c2f20;
+  border-color: #eac7c0;
+}
+.step input[type="number"],
+.step input[type="text"],
+.step select {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  width: 124px;
+}
+.step label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.step {
+  align-items: flex-end;
+}
+.hint {
+  font-size: 12px;
+  color: var(--muted);
+  align-self: center;
+}
+.panel {
+  border-radius: 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 20px 24px;
+}
+.panel > p {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.panel .operation + .operation {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.row-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.row-actions .step {
+  margin-top: 0;
+}
+.pill.warn {
+  background: #fbe7d6;
+  color: #7a4312;
+}
+.pill.sealed {
+  background: #e8ebf3;
+  color: #3d4868;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.desks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.desks a {
+  color: inherit;
+  text-decoration: none;
+}
+.desks a:hover .record {
+  border-color: #9dbfb0;
+}
+.desks p {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 10px;
+}
+footer {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 36px 44px;
+  color: var(--muted);
+  font-size: 12px;
+}
+ol.guide {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  footer {
+    padding-left: 19px;
+    padding-right: 19px;
+  }
+  .row-actions {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+}

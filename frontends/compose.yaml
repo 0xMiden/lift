@@ -76,3 +76,9 @@ services:
     build: {context: ./frontends, args: {APP: brl-issuer}}
     environment: {PARTICIPANT_API_URL: "http://brl-issuer:57331"}
     ports: ["127.0.0.1:3105:3000"]
+  # One app with a page per role of the credit demo. It reaches `credit-api` server-side.
+  credit-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: credit}}
+    environment: {PARTICIPANT_API_URL: "http://credit-api:57331"}
+    ports: ["127.0.0.1:3110:3000"]
