@@ -369,6 +369,16 @@ A step that is running when its backend stops is not resumed, and its transactio
 
 Different roles act at the same time. One step runs at a time per role.
 
+### Verification
+
+`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
+
+`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with decryption by note and by transaction, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan with decryption from a block on, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan and a seizure through the eight desks in headless Chrome.
+
+```sh
+node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
+```
+
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.
