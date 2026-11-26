@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use axum::{Json, Router, extract::State, routing::get};
 use clap::{Parser, ValueEnum};
 use drex_participant::{ApiError, config::rpc_endpoint};
-use miden_client::rpc::{GrpcClient, NodeRpcClient, VerifyingRpcClient};
+use miden_client::rpc::{GrpcClient, NodeRpcClient};
 use miden_protocol::{Word, account::AccountId};
 use miden_standards::account::faucets::FungibleFaucet;
 use serde_json::{Value, json};
@@ -32,13 +32,13 @@ struct Options {
 struct Service {
     issuer: Issuer,
     account: AccountId,
-    rpc: VerifyingRpcClient<GrpcClient>,
+    rpc: GrpcClient,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
-    let rpc = VerifyingRpcClient::new(GrpcClient::new(&rpc_endpoint()?, 10_000));
+    let rpc = GrpcClient::new(&rpc_endpoint()?, 10_000);
     rpc.set_genesis_commitment(Word::try_from(options.genesis.as_str())?)
         .await?;
     ensure!(

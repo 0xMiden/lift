@@ -13,14 +13,13 @@ use miden_protocol::{
     block::BlockNumber,
     note::Note,
     transaction::{ToInputNoteCommitments, TransactionId},
-    utils::serde::{Deserializable, Serializable},
 };
 
 use crate::{
     files::save,
     wallet::{
-        ParticipantWallet, published_note, release_discarded_input, transaction_status,
-        wait_for_transaction,
+        ParticipantWallet, decode_transaction, encode_transaction, published_note,
+        release_discarded_input, transaction_status, wait_for_transaction,
     },
 };
 
@@ -184,7 +183,7 @@ async fn execute(
 fn read_journal(journal: &Path) -> Result<Option<TransactionResult>> {
     match fs::read(journal) {
         Ok(bytes) => Ok(Some(
-            TransactionResult::read_from_bytes(&bytes).context("reading claim journal")?,
+            decode_transaction(&bytes).context("reading claim journal")?,
         )),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
@@ -251,7 +250,7 @@ async fn submit(
     let proof = wallet.client.prove_transaction(result).await?;
     if !pending {
         // The local patch must be recoverable even if the node admits the proof without replying.
-        save(journal, &result.to_bytes())?;
+        save(journal, &encode_transaction(&result))?;
         let tip = wallet.client.get_sync_height().await?;
         wallet.client.apply_transaction(result, tip).await?;
     }

@@ -29,7 +29,7 @@ use wire::{
     submission::{ProvenTransactionSubmission, SealedTransactionInputs},
 };
 
-const API_ACCEPT: &str = "application/vnd.miden; version=0.18.0";
+const API_ACCEPT: &str = "application/vnd.miden";
 pub const MAX_SUBMISSION_SIZE: usize = 16 * 1024 * 1024;
 
 /// Verify the validator's encryption key and prepare a submission for the relayer.

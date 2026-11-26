@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use drex_ccb_runner::confirm_transaction;
-use miden_client::rpc::{Endpoint, GrpcClient, NodeRpcClient, VerifyingRpcClient};
+use miden_client::rpc::{Endpoint, GrpcClient, NodeRpcClient};
 use miden_protocol::{Word, account::AccountId};
 use tokio::time::timeout;
 
@@ -34,13 +34,12 @@ async fn main() -> Result<()> {
     match options.command {
         Some(Command::Confirm { transaction, block }) => {
             let transaction = Word::try_from(transaction.as_str())?;
-            confirm_transaction(&VerifyingRpcClient::new(rpc), transaction, block).await?;
+            confirm_transaction(&rpc, transaction, block).await?;
             println!("confirmed {transaction} block {block}");
             return Ok(());
         }
         Some(Command::Transactions { account, after }) => {
             let account = AccountId::from_hex(&account)?;
-            let rpc = VerifyingRpcClient::new(rpc);
             let (tip, _) = rpc.get_block_header_by_number(None, false).await?;
             if tip.block_num().as_u32() > after {
                 for tx in rpc

@@ -25,14 +25,10 @@ use drex_participant::{
     files::{private_dir, save},
     http::HttpClient,
     run_operation, serve,
-    wallet::{BRL_FAUCET, CCB_ISSUER, ParticipantWallet, approval_key, open_wallet},
+    wallet::{BRL_FAUCET, CCB_ISSUER, ParticipantWallet, approval_key, open_wallet, read_setting},
 };
 use drex_scd::reserve::ReserveVerifier;
-use miden_client::{
-    Client,
-    keystore::FilesystemKeyStore,
-    rpc::{GrpcClient, VerifyingRpcClient},
-};
+use miden_client::{Client, keystore::FilesystemKeyStore, rpc::GrpcClient};
 use miden_client_sqlite_store::SqliteStore;
 use miden_protocol::{
     Word,
@@ -48,7 +44,7 @@ struct Scd {
     issuer_wallet: Client<FilesystemKeyStore>,
     issuer_store: Arc<SqliteStore>,
     settlement_journal: PathBuf,
-    rpc: Arc<VerifyingRpcClient<GrpcClient>>,
+    rpc: Arc<GrpcClient>,
     genesis: Word,
     account: AccountId,
     issuer: AccountId,
@@ -73,8 +69,7 @@ async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> 
         account,
         ..
     } = wallet;
-    let issuer: AccountId = wallet
-        .get_setting(CCB_ISSUER.into())
+    let issuer: AccountId = read_setting(&wallet, CCB_ISSUER)
         .await?
         .context("wallet has no CCB issuer")?;
     let issuer_dir = issuer_dir(&state, issuer);
@@ -86,8 +81,7 @@ async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> 
     approval_key(&issuer_state.client, issuer)
         .await
         .context("bootstrap the SCD wallet with its CCB faucet signing key")?;
-    let brl_faucet = wallet
-        .get_setting(BRL_FAUCET.into())
+    let brl_faucet = read_setting(&wallet, BRL_FAUCET)
         .await?
         .context("wallet has no BRL faucet")?;
     let contracts = CcbContracts::compile(brl_faucet)?;

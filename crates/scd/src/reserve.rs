@@ -4,13 +4,13 @@ use drex_atomic_ccb::{
     contracts::CcbContracts,
     loan::{FundOpening, LoanTerms},
 };
-use miden_client::rpc::{Endpoint, GrpcClient, NodeRpcClient, VerifyingRpcClient};
+use miden_client::rpc::{Endpoint, GrpcClient, NodeRpcClient};
 use miden_protocol::{Word, account::AccountId, block::BlockNumber, note::Note};
 
 /// A separate network client with no wallet or signing key.
 pub async fn read_client(url: &str, genesis: Word) -> Result<impl NodeRpcClient> {
     let endpoint = Endpoint::try_from(url).map_err(anyhow::Error::msg)?;
-    let rpc = VerifyingRpcClient::new(GrpcClient::new(&endpoint, 90_000));
+    let rpc = GrpcClient::new(&endpoint, 90_000);
     rpc.set_genesis_commitment(genesis).await?;
     Ok(rpc)
 }

@@ -255,10 +255,10 @@ async fn prior_consent(
 }
 
 pub(super) fn signing_key(acceptance: &BorrowerAcceptance) -> Result<PublicKey> {
-    let Signature::Falcon512Poseidon2(falcon) = &acceptance.signature else {
+    let Signature::Falcon512Eidos(falcon) = &acceptance.signature else {
         anyhow::bail!("consent requires the Falcon signing key");
     };
-    let key = PublicKey::Falcon512Poseidon2(falcon.public_key().clone());
+    let key = PublicKey::Falcon512Eidos(falcon.public_key().clone());
     let witness = &acceptance.witness;
     let slot = witness
         .storage()

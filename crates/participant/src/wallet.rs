@@ -9,15 +9,12 @@ use miden_client::{
     builder::{ClientBuilder, DEFAULT_GRPC_TIMEOUT_MS},
     keystore::FilesystemKeyStore,
     note::NoteFile,
-    rpc::{
-        AccountStateAt, GrpcClient, NodeRpcClient, VerifyingRpcClient,
-        domain::account::GetAccountRequest,
-    },
+    rpc::{AccountStateAt, GrpcClient, NodeRpcClient, domain::account::GetAccountRequest},
     store::{
-        InputNoteRecord, InputNoteState, SettingScope, Store, TransactionFilter,
+        InputNoteRecord, InputNoteState, Store, TransactionFilter,
         input_note_states::CommittedNoteState,
     },
-    transaction::TransactionStatus,
+    transaction::{TransactionResult, TransactionStatus},
 };
 use miden_client_sqlite_store::SqliteStore;
 use miden_protocol::{
@@ -26,7 +23,7 @@ use miden_protocol::{
     block::{BlockHeader, BlockNumber, account_tree::AccountIdKey},
     note::Note,
     transaction::TransactionId,
-    utils::serde::Deserializable,
+    utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::account::auth::AuthSingleSig;
 use tokio::time::{interval, timeout};
@@ -40,12 +37,12 @@ pub(crate) const PARTICIPANT_ROLE: &str = "lift.participant_role";
 pub(crate) const DATABASE: &str = "store.sqlite3";
 pub(crate) const KEYSTORE: &str = "keystore";
 
-pub(crate) type Rpc = VerifyingRpcClient<GrpcClient>;
+pub(crate) type Rpc = GrpcClient;
 
 pub struct ParticipantWallet {
     pub client: Client<FilesystemKeyStore>,
     pub store: Arc<SqliteStore>,
-    pub rpc: Arc<VerifyingRpcClient<GrpcClient>>,
+    pub rpc: Arc<GrpcClient>,
     pub account: AccountId,
     pub genesis: Word,
 }
@@ -109,15 +106,15 @@ pub(crate) async fn wallet_identity(store: &dyn Store) -> Result<(Word, AccountI
 }
 
 pub(crate) fn rpc_client() -> Result<Arc<Rpc>> {
-    Ok(Arc::new(VerifyingRpcClient::new(GrpcClient::new(
+    Ok(Arc::new(GrpcClient::new(
         &rpc_endpoint()?,
         DEFAULT_GRPC_TIMEOUT_MS,
-    ))))
+    )))
 }
 
 pub(crate) async fn check_role(store: &dyn Store, role: Role) -> Result<()> {
     let saved = store
-        .get_setting(SettingScope::User, PARTICIPANT_ROLE.into())
+        .get_setting(PARTICIPANT_ROLE.into())
         .await?
         .map(|bytes| String::read_from_bytes(&bytes))
         .transpose()?;
@@ -126,6 +123,36 @@ pub(crate) async fn check_role(store: &dyn Store, role: Role) -> Result<()> {
         "wallet was initialized for a different role"
     );
     Ok(())
+}
+
+/// The SDK stores user settings as bytes. LIFT settings use canonical Miden serialization.
+pub async fn read_setting<T: Deserializable>(
+    client: &Client<FilesystemKeyStore>,
+    key: &str,
+) -> Result<Option<T>> {
+    let Some(bytes) = client.get_setting(key.into()).await? else {
+        return Ok(None);
+    };
+    Ok(Some(T::read_from_bytes(&bytes).with_context(|| {
+        format!("decoding wallet setting {key}")
+    })?))
+}
+
+pub(crate) async fn write_setting<T: Serializable>(
+    client: &Client<FilesystemKeyStore>,
+    key: &str,
+    value: &T,
+) -> Result<()> {
+    Ok(client.set_setting(key.into(), value.to_bytes()).await?)
+}
+
+/// Journal an executed transaction in the SDK's protobuf encoding.
+pub fn encode_transaction(result: &TransactionResult) -> Vec<u8> {
+    miden_client_proto::encode(result)
+}
+
+pub fn decode_transaction(bytes: &[u8]) -> Result<TransactionResult> {
+    Ok(miden_client_proto::decode(bytes)?)
 }
 
 /// Read the key matching the account's single-signature component for LIFT approvals.

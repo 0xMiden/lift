@@ -28,7 +28,7 @@ use drex_participant::{
     deployment::Options,
     files::{private_dir, save},
     run_operation, serve,
-    wallet::{BRL_FAUCET, ParticipantWallet, claim_notes},
+    wallet::{BRL_FAUCET, ParticipantWallet, claim_notes, read_setting},
 };
 use miden_client::rpc::{NodeRpcClient, RpcError};
 use miden_protocol::{Word, note::Note, utils::serde::Serializable};
@@ -48,9 +48,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> {
-    let brl_faucet = wallet
-        .client
-        .get_setting(BRL_FAUCET.into())
+    let brl_faucet = read_setting(&wallet.client, BRL_FAUCET)
         .await?
         .context("wallet has no BRL faucet")?;
     let contracts = CcbContracts::compile(brl_faucet)?;

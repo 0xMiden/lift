@@ -19,7 +19,7 @@ use drex_participant::{
     deployment::Options,
     files::{private_dir, save},
     run_operation, serve,
-    wallet::{BRL_FAUCET, ParticipantWallet, approval_key, claim_notes},
+    wallet::{BRL_FAUCET, ParticipantWallet, approval_key, claim_notes, read_setting},
 };
 use miden_protocol::{
     Word,
@@ -42,9 +42,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> {
-    let brl = wallet
-        .client
-        .get_setting(BRL_FAUCET.into())
+    let brl = read_setting(&wallet.client, BRL_FAUCET)
         .await?
         .context("wallet has no BRL faucet")?;
     let messenger = Arc::new(Messenger::load(

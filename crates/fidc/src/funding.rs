@@ -2,8 +2,10 @@
 use std::{fs, io::ErrorKind, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use drex_atomic_ccb::offer::decode_message;
-use drex_participant::{files::save, wallet::wait_for_transaction};
+use drex_participant::{
+    files::save,
+    wallet::{decode_transaction, encode_transaction, wait_for_transaction},
+};
 use miden_client::{
     Client, ClientError,
     keystore::FilesystemKeyStore,
@@ -14,7 +16,6 @@ use miden_client::{
 use miden_protocol::{
     block::BlockNumber,
     note::{NoteId, NoteMetadata, PartialNote},
-    utils::serde::Serializable,
 };
 use miden_standards::tx_script::SendNotesTransactionScript;
 
@@ -38,7 +39,7 @@ pub(super) async fn inclusion(
 
 pub(super) fn saved_funding(journal: &Path) -> Result<Option<TransactionResult>> {
     match fs::read(journal) {
-        Ok(bytes) => Ok(Some(decode_message(&bytes)?)),
+        Ok(bytes) => Ok(Some(decode_transaction(&bytes)?)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -118,7 +119,7 @@ pub(super) async fn publish(
     let proof = wallet.prove_transaction(&result).await?;
     if !pending {
         // Record the exact transaction before admission so a retry submits the same payment.
-        save(journal, &result.to_bytes())?;
+        save(journal, &encode_transaction(&result))?;
         wallet.apply_transaction(&result, tip).await?;
     }
     match wallet.submit_proven_transaction(proof, &result).await {

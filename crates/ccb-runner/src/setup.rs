@@ -220,7 +220,7 @@ pub(crate) async fn claim_seed_notes<'a>(
 }
 
 pub(crate) fn create_brl_faucet() -> Result<AccountFile> {
-    let key = AuthSecretKey::new_falcon512_poseidon2();
+    let key = AuthSecretKey::new_falcon512_eidos();
     let faucet = FungibleFaucet::builder()
         .name(TokenName::new("Brazilian Real")?)
         .symbol("BRL".try_into()?)
@@ -266,7 +266,6 @@ pub(crate) fn payment(
                 .asset(asset)
                 .note_type(NoteType::Private)
                 .serial_number(rand::random())
-                .salt(rand::random())
                 .build()?
                 .into();
             save(path, &note.to_bytes())?;

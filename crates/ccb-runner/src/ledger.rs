@@ -8,12 +8,14 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_participant::wallet::{release_discarded_input, transaction_status};
+use drex_participant::wallet::{
+    decode_transaction, encode_transaction, release_discarded_input, transaction_status,
+};
 use miden_client::{
     Client,
     builder::ClientBuilder,
     keystore::FilesystemKeyStore,
-    rpc::{Endpoint, GrpcClient, NodeRpcClient, VerifyingRpcClient},
+    rpc::{Endpoint, GrpcClient, NodeRpcClient},
     transaction::{TransactionRequest, TransactionResult, TransactionStatus},
 };
 use miden_client_sqlite_store::SqliteStore;
@@ -25,7 +27,6 @@ use miden_protocol::{
     block::BlockNumber,
     note::{Note, NoteId},
     transaction::{InputNote, RawOutputNote, TransactionId},
-    utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::note::TxFeeNote;
 use tokio::time::{Instant, interval};
@@ -36,7 +37,7 @@ use crate::files::{private_dir, save};
 /// Both belong to this transaction, so even a later transfer cannot change the result.
 pub fn verify_credit(claim: &TransactionResult, principal: FungibleAsset) -> Result<()> {
     let inputs = claim.tx_inputs();
-    let before = inputs.read_vault_asset(inputs.account().vault().root(), principal.id())?;
+    let before = inputs.account().vault().get(principal.id())?;
     let expected = match before {
         Some(asset) => principal.add(asset.as_fungible().context("expected a cash balance")?)?,
         None => principal,
@@ -161,7 +162,7 @@ impl Actor {
 impl Ledger {
     pub async fn connect(url: &str, journal: &Path) -> Result<Self> {
         let endpoint = Endpoint::try_from(url).map_err(anyhow::Error::msg)?;
-        let rpc = Arc::new(VerifyingRpcClient::new(GrpcClient::new(&endpoint, 90_000)));
+        let rpc = Arc::new(GrpcClient::new(&endpoint, 90_000));
         let (header, _) = rpc
             .get_block_header_by_number(Some(BlockNumber::GENESIS), false)
             .await?;
@@ -190,7 +191,7 @@ impl Ledger {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.into()),
         };
-        let result = TransactionResult::read_from_bytes(&bytes)?;
+        let result = decode_transaction(&bytes)?;
         verify_result("settlement", faucet.id, &[input], outputs, &result)?;
         faucet.client.sync_state().await?;
         let status = transaction_status(&faucet.client, result.id()).await?;
@@ -287,7 +288,7 @@ impl Ledger {
     ) -> Result<TransactionResult> {
         let path = self.journal.join(format!("{stage}.transaction"));
         let cached = match fs::read(&path) {
-            Ok(bytes) => Some(TransactionResult::read_from_bytes(&bytes)?),
+            Ok(bytes) => Some(decode_transaction(&bytes)?),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(err.into()),
         };
@@ -352,7 +353,7 @@ impl Ledger {
         if !pending {
             // A wallet only scans new blocks. Record the exact pending payment before RPC
             // admission, so even an immediate inclusion is recognized after a restart.
-            save(&path, &result.to_bytes())?;
+            save(&path, &encode_transaction(&result))?;
             let tip = actor.client.get_sync_height().await?;
             actor.client.apply_transaction(&result, tip).await?;
         }

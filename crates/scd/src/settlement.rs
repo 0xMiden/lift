@@ -15,7 +15,10 @@ use drex_atomic_ccb::{
 };
 use drex_participant::{
     files::save,
-    wallet::{approval_key, release_discarded_input, transaction_status, wait_for_transaction},
+    wallet::{
+        approval_key, decode_transaction, encode_transaction, release_discarded_input,
+        transaction_status, wait_for_transaction,
+    },
 };
 use drex_scd::{
     reserve::ReserveVerifier,
@@ -33,7 +36,7 @@ use miden_protocol::{
     block::BlockNumber,
     note::{Note, NoteId, NoteRecipient},
     transaction::{InputNote, TransactionHeader, TransactionId},
-    utils::serde::{Deserializable, Serializable},
+    utils::serde::Serializable,
 };
 
 impl Scd {
@@ -79,7 +82,7 @@ impl Scd {
         let mut pending = false;
         // The SDK can re-encode a recorded transaction with different bytes.
         let cached: Option<TransactionResult> = match fs::read(&self.settlement_journal) {
-            Ok(bytes) => Some(TransactionResult::read_from_bytes(&bytes)?),
+            Ok(bytes) => Some(decode_transaction(&bytes)?),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
@@ -166,7 +169,7 @@ impl Scd {
         );
         if !pending {
             // Persist the private update before the relayer can publish the transaction.
-            save(&self.settlement_journal, &result.to_bytes())?;
+            save(&self.settlement_journal, &encode_transaction(&result))?;
             wallet.apply_transaction(&result, height).await?;
         }
         let request = Request::post(&self.relayer_url)
@@ -397,8 +400,8 @@ async fn confirmed_settlement(
     let transaction = block
         .body()
         .transactions()
-        .as_slice()
         .iter()
+        .flat_map(|batch| batch.as_slice())
         .find(|tx| {
             tx.input_notes()
                 .iter()
