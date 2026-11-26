@@ -327,6 +327,7 @@ make credit-roles-claim    # each account holder claims the starting balance the
 make credit-roles-check    # keys, storage, API and desk isolation
 make credit-roles-verify   # every scenario through the role APIs, with a restart and forged messages
 make credit-roles-down
+make credit-roles-reset    # discard every role's wallet and state; the next up enrols fresh roles
 ```
 
 | Desk | Local URL | Backend service | User |

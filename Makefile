@@ -124,7 +124,7 @@ CREDIT_PARTIES = originator creditor investor borrower authority holder recovery
 CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES)) credit-observer
 CREDIT_BOOTSTRAP = $(addprefix credit-bootstrap-,$(CREDIT_PARTIES))
 CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
-.PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down
+.PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down credit-roles-reset
 credit-roles-up: $(ROLE_TOKEN)
 	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
@@ -151,3 +151,9 @@ credit-roles-verify: $(ROLE_TOKEN)
 
 credit-roles-down: $(ROLE_TOKEN)
 	@$(CREDIT_ROLES) rm --stop --force $(addsuffix -web,$(CREDIT_BACKENDS)) $(CREDIT_BACKENDS) $(CREDIT_BOOTSTRAP)
+
+# Discard every role's wallet, keys and state, and nothing else: the chain and the other
+# services of the project stay. `credit-roles-up` then enrols a fresh set of roles.
+CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES) observer,$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
+credit-roles-reset: credit-roles-down
+	@docker volume rm --force $(CREDIT_VOLUMES)
