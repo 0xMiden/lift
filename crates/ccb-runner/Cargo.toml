@@ -1,0 +1,25 @@
+[package]
+name = "drex-ccb-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "drex-ccb-runner"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+drex-atomic-ccb = { path = "../atomic-ccb" }
+drex-borrower = { path = "../borrower" }
+drex-fidc = { path = "../fidc" }
+drex-participant = { path = "../participant" }
+drex-scd = { path = "../scd" }
+http = "1"
+miden-client.workspace = true
+miden-client-sqlite-store.workspace = true
+miden-objects.workspace = true
+miden-protocol.workspace = true
+miden-standards.workspace = true
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio.workspace = true

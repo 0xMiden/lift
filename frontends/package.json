@@ -1,0 +1,14 @@
+{
+  "name": "lift-frontends",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "ui"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}

@@ -1,0 +1,10 @@
+# Keep runtime data and Git metadata out of Docker build contexts.
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!crates/**
+!verification/
+!verification/atomic-ccb/
+!verification/atomic-ccb/**

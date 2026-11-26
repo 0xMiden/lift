@@ -1,0 +1,28 @@
+[package]
+name = "drex-scd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "drex-scd"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+drex-atomic-ccb = { path = "../atomic-ccb" }
+drex-participant = { path = "../participant" }
+miden-client.workspace = true
+miden-client-sqlite-store.workspace = true
+miden-objects.workspace = true
+miden-protocol.workspace = true
+miden-standards.workspace = true
+prost = "0.14"
+rand = "0.10"
+tokio.workspace = true
+tonic = { version = "0.14", features = ["tls-native-roots", "tls-ring"] }
+tonic-prost = "0.14"
+
+[build-dependencies]
+miden-node-proto-build = "=0.18.2"
+miden-objects.workspace = true
+tonic-prost-build = "0.14"

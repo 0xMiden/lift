@@ -1,0 +1,29 @@
+import "server-only";
+
+export async function participantApi(path, method = "GET") {
+  const base = process.env.PARTICIPANT_API_URL;
+  if (!base) throw new Error("Set PARTICIPANT_API_URL to connect this app to its backend.");
+  let response;
+  try {
+    const endpoint = new URL(path.slice(1), base.endsWith("/") ? base : base + "/");
+    response = await fetch(endpoint, {
+      method,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(method === "GET" ? 20_000 : 420_000),
+    });
+  } catch {
+    throw new Error(
+      method === "GET"
+        ? "The participant API could not be reached."
+        : "The API did not return a receipt. Refresh to check the operation before retrying.",
+    );
+  }
+  if (!response.ok) {
+    const reason = (await response.text()).trim().slice(0, 300);
+    throw new Error(
+      response.status === 400 && reason ? reason : "The participant API could not complete this request.",
+    );
+  }
+  return response;
+}

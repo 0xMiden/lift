@@ -1,0 +1,40 @@
+# Cargo build output and rustfmt backups
+/target/
+*.rs.bk
+
+# LIFT runtime data, including output in custom runner directories
+.drex/
+*.token
+message-identity.bin
+message-peers.bin
+peers.json
+**/loan/agreements/
+**/loan/inbox/
+**/loan/receipts/
+**/loan/reserves/
+*.mac
+accounts.tsv
+**/0x*/0x*/keys/
+wallet.sqlite3
+wallet.sqlite3-*
+store.sqlite3
+store.sqlite3-*
+keystore/
+runner.lock
+agreement
+fidc-reserve.note
+*.transaction
+
+# Local Docker Compose environment
+.env
+.env.*
+!.env*.example
+!.env*.sample
+!.env*.template
+
+# macOS metadata
+.DS_Store
+
+# Next.js participant apps
+node_modules/
+.next/

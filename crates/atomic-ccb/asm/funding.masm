@@ -1,0 +1,152 @@
+# The investment fund (FIDC) creates this reserve note with the deposited BRL.
+# Before the refund height, the CCB faucet can consume it and create two private
+# pay-to-account (P2ID) notes in one transaction. The debtor can claim the BRL,
+# and the FIDC can claim the newly minted CCB NFT.
+# At or after the refund height, the FIDC can reclaim the BRL if the reserve is unspent.
+
+use {NOTE_TYPE_PRIVATE} from miden::protocol::note
+use miden::core::crypto::hashes::poseidon2
+use miden::protocol::active_note
+use miden::protocol::asset
+use miden::protocol::native_account
+use miden::protocol::note as protocol_note
+use miden::protocol::tx
+use miden::standards::access::ownable2step
+use miden::standards::faucets::non_fungible
+use miden::standards::notes::p2id
+use miden::standards::wallets::basic as wallet
+
+# The note's storage records the agreed BRL asset and amount, the CCB to mint,
+# the first refundable block and the four-field digest of the signed offer. The deposited
+# BRL lives in the note's assets and is checked against these terms at settlement.
+const CASH_ID=0
+const CASH_VALUE=4
+const BOND=8
+const REFUND_HEIGHT=16
+const NUM_FIELDS=21
+
+# Append the receiving account to the 21 economic fields to verify the debtor's signature.
+const SIGNED_SUFFIX=21
+const SIGNED_PREFIX=22
+const CONSENT_DOMAIN=0x434342
+const CASH_RECIPIENT=24
+const DEBTOR_SUFFIX=32
+const DEBTOR_PREFIX=33
+const DEBTOR_MESSAGE=36
+const PRIVATE_CASH_SERIAL=40
+# The reserve's private serial holds the FIDC account suffix and prefix followed
+# by two salt elements. These four fields also form the CCB note's P2ID storage.
+const PRIVATE_FUND=44
+const FIDC_SUFFIX=PRIVATE_FUND
+const FIDC_PREFIX=PRIVATE_FUND+1
+
+proc build_payment_recipient
+    # The BRL output serial is the note argument. Use it to look up the debtor's
+    # account and salt in the advice map and compute the P2ID recipient digest.
+    # The debtor's approval covers the account. The SCD's covers the recipient digest.
+    padw mem_loadw_le.PRIVATE_CASH_SERIAL
+    adv.push_mapval dropw
+    padw adv_loadw mem_storew_le.DEBTOR_SUFFIX dropw
+    procref.p2id::main padw mem_loadw_le.PRIVATE_CASH_SERIAL
+    push.4 push.DEBTOR_SUFFIX exec.protocol_note::compute_and_store_recipient
+    mem_storew_le.CASH_RECIPIENT dropw
+end
+
+proc check_approvals
+    # The debtor signs the offer digest, exact CCB, BRL amount, refund block and receiving account.
+    # The asset IDs identify the issuing faucets. The fixed "CCB" domain marks loan consent.
+    mem_load.DEBTOR_SUFFIX mem_store.SIGNED_SUFFIX
+    mem_load.DEBTOR_PREFIX mem_store.SIGNED_PREFIX
+    padw padw padw
+    push.CONSENT_DOMAIN push.23 push.CASH_ID exec.poseidon2::hash_elements_in_domain
+    mem_storew_le.DEBTOR_MESSAGE
+    push.__APPROVAL_ROOT__
+    mem_load.DEBTOR_PREFIX mem_load.DEBTOR_SUFFIX
+    exec.tx::execute_foreign_procedure
+    dropw dropw dropw dropw
+
+    # The SCD signs H(H(debtor message, actual input note ID), private BRL destination).
+    # This binds the consent to this published deposit and the opening shared with the debtor.
+    padw padw padw padw mem_loadw_le.CASH_RECIPIENT
+    exec.active_note::get_note_id
+    padw mem_loadw_le.DEBTOR_MESSAGE exec.poseidon2::merge exec.poseidon2::merge
+    push.__APPROVAL_ROOT__
+    padw padw padw padw call.ownable2step::get_owner
+    # Recover the two owner ID elements from the 16-element call frame.
+    movdn.15 movdn.15 dropw dropw dropw drop drop
+    exec.tx::execute_foreign_procedure
+    dropw dropw dropw dropw
+end
+
+# FIDC's CCB note. Mint the agreed loan NFT directly into a private note that
+# only the named FIDC can claim. The faucet rejects a second mint of the same CCB.
+proc mint_to_fund
+    push.0.0
+    procref.p2id::main
+    # Derive a separate secret CCB serial from the fund's reserve opening.
+    push.1.1.1.1 padw mem_loadw_le.PRIVATE_FUND exec.poseidon2::merge
+    push.4 push.PRIVATE_FUND exec.protocol_note::compute_and_store_recipient
+    push.NOTE_TYPE_PRIVATE push.0
+    push.BOND exec.asset::load
+    call.non_fungible::mint_and_send
+    dropw dropw dropw dropw
+end
+
+# Debtor's payment note. Pay the full principal out of the BRL actually deposited.
+# A wrong token or amount here rolls back the preceding mint and leaves the reserve unspent.
+proc disburse_to_debtor
+    exec.active_note::get_initial_num_assets eq.1 assert.err="expected one funded asset"
+    push.0 exec.active_note::get_asset
+    dupw push.__CASH_ID__ assert_eqw.err="expected the configured BRL token"
+    padw mem_loadw_le.CASH_ID assert_eqw.err="funding uses a different asset"
+    padw mem_loadw_le.CASH_VALUE assert_eqw.err="funding amount differs from the agreement"
+    exec.wallet::move_note_assets_to_account
+    # Use the payment destination whose account authorized the loan. The debtor
+    # can claim this note later, independently of when the FIDC claims its NFT.
+    padw padw push.0.0
+    padw mem_loadw_le.CASH_RECIPIENT push.NOTE_TYPE_PRIVATE push.0
+    call.wallet::create_note
+    swapdw dropw dropw
+    push.CASH_ID exec.asset::load
+    call.wallet::move_asset_to_note
+    dropw dropw dropw dropw
+end
+
+@note_script
+pub proc main
+    # Read the BRL output serial from the note argument and the FIDC's
+    # account and loan terms from the reserve note itself.
+    mem_storew_le.PRIVATE_CASH_SERIAL dropw
+    exec.active_note::get_serial_number mem_storew_le.PRIVATE_FUND dropw
+    push.NUM_FIELDS push.0 exec.active_note::get_bounded_storage
+    eq.NUM_FIELDS assert.err="invalid funding terms"
+    # The FIDC named in the reserve must also be the account that created it.
+    exec.active_note::get_sender
+    mem_load.FIDC_SUFFIX assert_eq.err="unexpected fund"
+    mem_load.FIDC_PREFIX assert_eq.err="unexpected fund"
+    exec.native_account::get_id
+    mem_load.FIDC_SUFFIX eq swap mem_load.FIDC_PREFIX eq and
+    if.true
+        # Refund the assets still in this note to the FIDC's wallet. At or after the
+        # agreed height this path needs only the fund's authorization and reserve details.
+        exec.tx::get_reference_block_number mem_load.REFUND_HEIGHT u32gte
+        assert.err="funding is still reserved"
+        exec.wallet::move_note_assets_to_account
+    else
+        # Only the CCB's own faucet can settle. Check the reference block and cap
+        # transaction expiry at the refund height so the two spending paths stay separate.
+        padw mem_loadw_le.BOND exec.asset::id_into_faucet_id
+        exec.native_account::get_id
+        movup.2 assert_eq.err="unexpected CCB faucet"
+        assert_eq.err="unexpected CCB faucet"
+        exec.tx::get_reference_block_number mem_load.REFUND_HEIGHT u32lt
+        assert.err="funding has expired"
+        mem_load.REFUND_HEIGHT exec.tx::get_reference_block_number sub
+        exec.tx::update_expiration_block_delta
+        exec.build_payment_recipient
+        exec.check_approvals
+        # Both private output notes are created in this one faucet transaction.
+        exec.mint_to_fund
+        exec.disburse_to_debtor
+    end
+end

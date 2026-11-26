@@ -1,0 +1,97 @@
+COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo 'docker compose'; else echo 'docker-compose'; fi)
+.DEFAULT_GOAL := up
+LIFT_DIR ?= .drex/lift
+LIFT_RPC_PORT ?= 57393
+ROLE_PROJECT ?= lift-roles
+ROLE_DIR ?= .drex/roles
+ROLE_RPC_PORT ?= 57394
+COMPAT_REF ?= 8407ab1206436c2787ef5aa744f01803f3fd74a2
+TOKEN = $(LIFT_DIR)/operator.token
+ROLE_TOKEN = $(ROLE_DIR)/operator.token
+NETWORK = LIFT_OPERATOR_TOKEN="$$(cat "$(TOKEN)")" LIFT_RPC_PORT="$(LIFT_RPC_PORT)" $(COMPOSE) --profile explorer --profile note-transport
+ROLE_ENV = LIFT_OPERATOR_TOKEN="$$(cat "$(ROLE_TOKEN)")" LIFT_RPC_PORT="$(ROLE_RPC_PORT)"
+ROLE_COMPOSE = $(COMPOSE) --project-name "$(ROLE_PROJECT)" -f compose.yaml -f compose.override.yaml -f compose.roles.yaml
+ROLE_NETWORK = $(ROLE_ENV) $(ROLE_COMPOSE)
+PARTICIPANTS = fidc scd borrower
+ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
+SERVICES = ntx-builder
+
+.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down
+
+$(sort $(TOKEN) $(ROLE_TOKEN)):
+	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
+
+network-demo: SERVICES =
+up ccb-up network-demo: $(TOKEN)
+	@$(NETWORK) up --detach --wait --wait-timeout 420 $(SERVICES)
+
+demo: roles-up
+	@$(MAKE) roles-settlement-check
+
+setup: $(TOKEN)
+	@set -eu; umask 077; \
+		funding_file=$$(mktemp); \
+		trap 'rm -f "$$funding_file"' EXIT; \
+		$(NETWORK) exec -T sequencer cat /data/usdcx/distributor.genesis.mac > "$$funding_file"; \
+		cargo run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- setup \
+			--rpc "http://127.0.0.1:$(LIFT_RPC_PORT)" --accounts "$(LIFT_DIR)/accounts" \
+			--funding-account "$$funding_file"
+
+accounts:
+	@cat "$(LIFT_DIR)/accounts/accounts.tsv"
+
+status: $(TOKEN)
+	@$(NETWORK) ps --all
+
+roles-up: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) --parallel 1 build $(PARTICIPANTS) bootstrap-fidc provision-roles relayer launcher e2e
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder relayer
+	@$(ROLE_NETWORK) stop $(PARTICIPANTS) $(ROLE_BOOTSTRAP)
+	@$(ROLE_NETWORK) up --detach --no-deps --no-build $(ROLE_BOOTSTRAP)
+	@$(ROLE_NETWORK) run --rm --no-deps -T provision-roles
+	@set -e; for service in $(ROLE_BOOTSTRAP); do $(ROLE_NETWORK) wait "$$service"; done
+	@$(ROLE_NETWORK) up --detach --no-deps --wait --wait-timeout 420 $(PARTICIPANTS)
+	@$(MAKE) roles-status
+
+roles-status: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) ps $(PARTICIPANTS) relayer
+	@$(ROLE_NETWORK) run --rm --no-deps -T launcher
+
+roles-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/roles/check-isolation.sh $(ROLE_COMPOSE)
+
+roles-messages-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) bash verification/roles/check-messages.sh $(ROLE_COMPOSE)
+
+roles-settlement-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) bash verification/roles/check-settlement.sh $(ROLE_COMPOSE)
+
+roles-compat-check:
+	@bash verification/roles/check-compatibility.sh "$(COMPAT_REF)"
+
+roles-recovery-check: $(ROLE_TOKEN)
+	@cargo build --release --locked -p drex-atomic-ccb-verification --example rpc-fault-proxy
+	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
+	@$(ROLE_ENV) python3 verification/roles/check-resilience.py recovery $(ROLE_COMPOSE)
+
+roles-upgrade-check: $(ROLE_TOKEN)
+	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
+	@$(ROLE_ENV) COMPAT_REF="$(COMPAT_REF)" python3 verification/roles/check-resilience.py upgrade $(ROLE_COMPOSE)
+
+roles-down: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) down
+
+down ccb-down: $(TOKEN)
+	@$(NETWORK) down
+
+.PHONY: frontends-up frontends-down demo-loan
+frontends-up: $(ROLE_TOKEN)
+	@$(ROLE_ENV) bash frontends/start.sh $(ROLE_COMPOSE)
+
+frontends-down: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) -f frontends/compose.yaml rm --stop --force scd-web fidc-web debtor-web ccb-web brl-web ccb-issuer brl-issuer
+
+demo-loan: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) -f frontends/compose.yaml run --rm --no-deps -T --entrypoint drex-provision-roles provision-roles \
+		demo-agreements --register /var/lib/lift/bootstrap/web-loan --rpc "$${LIFT_RPC_URL:-http://sequencer:57291}" \
+		--enrollments /var/lib/lift/enrollment --borrower-base-units 1000000000

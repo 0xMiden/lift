@@ -1,0 +1,103 @@
+FROM rust:1.98.1-bookworm AS build
+ARG CARGO_BUILD_JOBS=1
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY verification/atomic-ccb ./verification/atomic-ccb
+# Keep dependency downloads and builds across targets. Each target installs only its binaries.
+ENV CARGO_TARGET_DIR=/src/target
+COPY --chmod=0755 <<'EOF' /usr/local/bin/build-bins
+#!/bin/sh
+set -eu
+# Cargo uses mtimes for path dependencies. An older checkout can reuse this target cache too.
+find crates -type f -exec touch {} +
+exec cargo install --locked --root /out --path "$@"
+EOF
+
+FROM build AS build-fidc
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/fidc --bin drex-fidc
+
+FROM build AS build-scd
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/scd --bin drex-scd
+
+FROM build AS build-borrower
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/borrower --bin drex-borrower
+
+FROM build AS build-relayer
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/scd --bin drex-relayer
+
+FROM build AS build-demo
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/ccb-runner \
+      --bin drex-bootstrap-participant --bin drex-provision-roles \
+      --bin drex-network-status --bin drex-ccb-runner
+
+FROM build AS build-issuer-api
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/participant --bin drex-issuer-api
+
+FROM debian:bookworm-slim AS runtime
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+FROM runtime AS enrollment
+RUN install -d -m 0770 -g 11000 \
+      /var/lib/lift/enrollment/fidc /var/lib/lift/enrollment/scd /var/lib/lift/enrollment/borrower && \
+    chmod g+s /var/lib/lift/enrollment/*
+
+FROM enrollment AS bootstrap
+RUN install -d -m 0700 -o 11001 -g 11000 /var/lib/lift/roles/fidc && \
+    install -d -m 0700 -o 11002 -g 11000 /var/lib/lift/roles/scd && \
+    install -d -m 0700 -o 11003 -g 11000 /var/lib/lift/roles/borrower
+COPY --from=build-demo /out/bin/drex-bootstrap-participant /usr/local/bin/drex-bootstrap-participant
+
+FROM runtime AS fidc
+RUN install -d -m 0700 -o 11001 -g 11000 /var/lib/lift/roles/fidc
+WORKDIR /var/lib/lift/roles/fidc
+COPY --from=build-fidc /out/bin/drex-fidc /usr/local/bin/drex-fidc
+USER 11001:11000
+ENTRYPOINT ["drex-fidc"]
+
+FROM runtime AS scd
+RUN install -d -m 0700 -o 11002 -g 11000 /var/lib/lift/roles/scd
+WORKDIR /var/lib/lift/roles/scd
+COPY --from=build-scd /out/bin/drex-scd /usr/local/bin/drex-scd
+USER 11002:11000
+ENTRYPOINT ["drex-scd"]
+
+FROM runtime AS borrower
+RUN install -d -m 0700 -o 11003 -g 11000 /var/lib/lift/roles/borrower
+WORKDIR /var/lib/lift/roles/borrower
+COPY --from=build-borrower /out/bin/drex-borrower /usr/local/bin/drex-borrower
+USER 11003:11000
+ENTRYPOINT ["drex-borrower"]
+
+FROM enrollment AS provision
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/bootstrap
+COPY --from=build-demo /out/bin/drex-provision-roles /usr/local/bin/drex-provision-roles
+
+FROM runtime AS launcher
+COPY --from=build-demo /out/bin/drex-network-status /usr/local/bin/drex-network-status
+ENTRYPOINT ["drex-network-status"]
+
+FROM runtime AS relayer
+COPY --from=build-relayer /out/bin/drex-relayer /usr/local/bin/drex-relayer
+ENTRYPOINT ["drex-relayer"]
+
+FROM runtime AS e2e
+COPY --from=build-demo /out/bin/drex-ccb-runner /usr/local/bin/drex-ccb-runner
+ENTRYPOINT ["drex-ccb-runner"]
+
+FROM runtime AS issuer-api
+COPY --from=build-issuer-api /out/bin/drex-issuer-api /usr/local/bin/drex-issuer-api
+USER 11007:11007
+ENTRYPOINT ["drex-issuer-api"]

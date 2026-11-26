@@ -1,0 +1,63 @@
+x-issuer: &issuer
+  build: {context: ., dockerfile: Dockerfile.roles, target: issuer-api}
+  image: ${COMPOSE_PROJECT_NAME}-issuer-api
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ports: ["127.0.0.1::57331"]
+
+x-web: &web
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+x-demo-api: &demo-api
+  environment:
+    LIFT_DEMO_API: "1"
+
+services:
+  fidc: *demo-api
+  scd: *demo-api
+  borrower: *demo-api
+  provision-roles: *demo-api
+
+  ccb-issuer:
+    <<: *issuer
+    user: "11007:11007"
+    command: [ccb, --account, "${CCB_ACCOUNT:-}", --genesis, "${ISSUER_GENESIS:-}"]
+    environment:
+      LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+  brl-issuer:
+    <<: *issuer
+    user: "11008:11008"
+    command: [brl, --account, "${BRL_ACCOUNT:-}", --genesis, "${ISSUER_GENESIS:-}"]
+    environment:
+      LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+
+  scd-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: scd}}
+    environment: {PARTICIPANT_API_URL: "http://scd:57331"}
+    ports: ["127.0.0.1:3101:3000"]
+  fidc-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: fidc}}
+    environment: {PARTICIPANT_API_URL: "http://fidc:57331"}
+    ports: ["127.0.0.1:3102:3000"]
+  debtor-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: debtor}}
+    environment: {PARTICIPANT_API_URL: "http://borrower:57331"}
+    ports: ["127.0.0.1:3103:3000"]
+  ccb-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: ccb-issuer}}
+    environment: {PARTICIPANT_API_URL: "http://ccb-issuer:57331"}
+    ports: ["127.0.0.1:3104:3000"]
+  brl-web:
+    <<: *web
+    build: {context: ./frontends, args: {APP: brl-issuer}}
+    environment: {PARTICIPANT_API_URL: "http://brl-issuer:57331"}
+    ports: ["127.0.0.1:3105:3000"]

@@ -1,0 +1,332 @@
+import { revalidatePath } from "next/cache";
+import {
+  Activity,
+  ArrowDownLeft,
+  Banknote,
+  Building2,
+  ChevronDown,
+  CircleAlert,
+  FileText,
+  Landmark,
+  Layers,
+  Wallet,
+} from "lucide-react";
+import { participantApi } from "./api";
+import { Operation, Refresh } from "./controls";
+
+const roles = {
+  scd: {
+    name: "SCD",
+    title: "Loan origination",
+    metric: "Agreed principal",
+    Icon: Landmark,
+    actions: ["verify", "settle", "deliver-claims"],
+  },
+  fidc: {
+    name: "FIDC",
+    title: "Fund portfolio",
+    metric: "Available BRL balance",
+    Icon: Layers,
+    actions: ["reserve", "claim", "refund"],
+  },
+  debtor: {
+    name: "Debtor",
+    title: "My credit",
+    metric: "Available BRL balance",
+    Icon: Wallet,
+    actions: ["accept", "claim"],
+  },
+  "ccb-issuer": {
+    name: "CCB Issuer",
+    title: "CCB issuance",
+    metric: "Recent issuer transactions",
+    Icon: FileText,
+    actions: [],
+  },
+  "brl-issuer": {
+    name: "BRL Issuer",
+    title: "BRL treasury",
+    metric: "BRL in circulation",
+    Icon: Banknote,
+    actions: [],
+  },
+};
+const steps = {
+  "await-reserve": "Awaiting reserve",
+  verify: "Reserve received",
+  "await-offer": "Awaiting offer",
+  accept: "Offer received",
+  "offer-prepared": "Awaiting acceptance",
+  settle: "Acceptance received",
+  "deliver-claims": "Settlement confirmed",
+  reserve: "Ready for funding",
+  "reserve-published": "Awaiting delivery",
+  "consent-saved": "Awaiting delivery",
+  "await-claim": "Awaiting delivery",
+  claim: "Ready to claim",
+  refund: "Ready to refund",
+  refunded: "Refunded",
+  "terms-differ": "Offer terms differ",
+  done: "Complete",
+  expired: "Expired",
+};
+const commands = {
+  verify: "Verify reserve & send offer",
+  settle: "Settle loan",
+  "deliver-claims": "Deliver claims",
+  reserve: "Fund reserve",
+  accept: "Accept offer",
+  refund: "Refund BRL",
+};
+const retries = {
+  "reserve-published": ["reserve", "Resend reserve"],
+  "offer-prepared": ["verify", "Resend offer"],
+  "consent-saved": ["accept", "Resend consent"],
+};
+const quantity = new Intl.NumberFormat("en-US");
+const moneyFormat = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+function money(units) {
+  // BRL has six base-unit decimals. Keep their full precision for fractional-cent agreements.
+  const value = BigInt(units);
+  const cents = (value % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
+  return moneyFormat
+    .formatToParts(value / 1_000_000n)
+    .map((part) => (part.type === "fraction" ? cents : part.value))
+    .join("");
+}
+function short(id) {
+  return id.length > 18 ? id.slice(0, 9) + "…" + id.slice(-6) : id;
+}
+
+function Fact({ label, children }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+function Identifier({ value }) {
+  return <code className="identifier">{value}</code>;
+}
+
+function Agreement({ loan, role, submit }) {
+  const { id, step } = loan;
+  const [command, retryLabel] = retries[step] ?? [step];
+  const canAct = roles[role].actions.includes(command);
+  const claimLabel = role === "fidc" ? "Claim CCB" : "Claim BRL payment";
+  const label = retryLabel ?? (command === "claim" ? claimLabel : commands[command]);
+  return (
+    <article className="record">
+      <div className="record-top">
+        <div className="record-name">
+          <span className="tile">
+            <FileText size={20} />
+          </span>
+          <div>
+            <h3>CCB agreement</h3>
+            <code>{short(id)}</code>
+          </div>
+        </div>
+        <span className={"pill " + (canAct ? "ready" : "")}>{steps[step]}</span>
+      </div>
+      <div className="record-main">
+        <div>
+          <span className="caption">Principal</span>
+          <strong>{money(loan.principal)}</strong>
+        </div>
+        {loan.maturity && (
+          <div>
+            <span className="caption">Maturity</span>
+            <b>
+              {new Date(loan.maturity * 1000).toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+                timeZone: "UTC",
+              })}
+            </b>
+          </div>
+        )}
+        {role === "fidc" && (
+          <div>
+            <span className="caption">Refund from block</span>
+            <b>{quantity.format(loan.refundBlock)}</b>
+          </div>
+        )}
+      </div>
+      <details>
+        <summary>
+          Agreement details <ChevronDown size={15} />
+        </summary>
+        <dl className="details">
+          <Fact label="CCB identifier">
+            <Identifier value={id} />
+          </Fact>
+          <Fact label="CCB issuer">
+            <Identifier value={loan.issuer} />
+          </Fact>
+          {loan.fund && (
+            <Fact label="FIDC account">
+              <Identifier value={loan.fund} />
+            </Fact>
+          )}
+          {loan.debtor && (
+            <Fact label="Debtor account">
+              <Identifier value={loan.debtor} />
+            </Fact>
+          )}
+          {loan.originator && (
+            <Fact label="SCD account">
+              <Identifier value={loan.originator} />
+            </Fact>
+          )}
+          {loan.installment && <Fact label="Single installment">{money(loan.installment)}</Fact>}
+          {loan.acceptBefore != null && (
+            <Fact label="Accept before block">{quantity.format(loan.acceptBefore)}</Fact>
+          )}
+          {loan.receipt && <Fact label="Latest receipt">{loan.receipt}</Fact>}
+        </dl>
+      </details>
+      <Operation submit={submit} id={id} command={command} label={canAct ? label : null} />
+    </article>
+  );
+}
+
+export default async function Desk({ role }) {
+  const { name, title, metric, Icon, actions } = roles[role];
+  const issuer = actions.length === 0;
+  let data, error;
+  try {
+    const result = await (await participantApi("/dashboard")).json();
+    if (result.role !== role) throw new Error("This app is connected to a different participant.");
+    data = result;
+  } catch (cause) {
+    error = cause.message;
+  }
+
+  async function submit(_, form) {
+    "use server";
+    const id = form.get("loan"),
+      command = form.get("command");
+    if (typeof id !== "string" || !/^0x[0-9a-f]{64}$/i.test(id) || !roles[role].actions.includes(command)) {
+      return { ok: false, message: "Unknown participant operation." };
+    }
+    try {
+      await participantApi(`/loans/${id}/${command}`, "POST");
+    } catch (cause) {
+      return { ok: false, message: cause.message };
+    }
+    revalidatePath("/");
+    return { ok: true, message: "Confirmed by your participant API." };
+  }
+
+  const records = data && (issuer ? data.transactions : data.loans);
+  let amount = "—";
+  if (data) {
+    if (role === "scd") amount = money(data.loans.reduce((sum, loan) => sum + BigInt(loan.principal), 0n));
+    else if (role === "ccb-issuer") amount = quantity.format(records.length);
+    else amount = money(data.balance);
+  }
+  return (
+    <>
+      <header>
+        <div className="bar">
+          <div className="brand">
+            <span className="mark" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            LIFT
+          </div>
+          <span className="divider" />
+          <span className="participant">{name}</span>
+          <span className={"connection " + (data ? "online" : "")}>
+            <i />
+            {data ? "Connected" : "Disconnected"}
+          </span>
+        </div>
+      </header>
+      <main>
+        <div className="page-heading">
+          <h1>{title}</h1>
+          <Refresh />
+        </div>
+        {error && (
+          <div className="notice" role="alert">
+            <CircleAlert size={17} />
+            {error}
+          </div>
+        )}
+        <section className="overview" aria-label="Account overview">
+          <div className="hero">
+            <span className="engraving" aria-hidden="true" />
+            <div className="hero-content">
+              <div className="hero-label">
+                <Icon size={18} />
+                {metric}
+              </div>
+              <div className="amount">{amount}</div>
+              <div className="hero-foot">
+                {data
+                  ? issuer
+                    ? `Activity from block ${quantity.format(data.fromBlock)}`
+                    : `${records.length} registered agreement${records.length === 1 ? "" : "s"}`
+                  : "Awaiting account data"}
+              </div>
+            </div>
+          </div>
+          <div className="account">
+            <h2>
+              <Building2 size={17} />
+              {issuer ? "Issuer details" : "Account details"}
+            </h2>
+            <dl>
+              <Fact label="Account ID">{data ? <Identifier value={data.account} /> : "—"}</Fact>
+              <Fact label="Confirmed block">{data ? quantity.format(data.block) : "—"}</Fact>
+              {data?.maxSupply && <Fact label="Supply limit">{money(data.maxSupply)}</Fact>}
+            </dl>
+          </div>
+        </section>
+        <section aria-label={issuer ? "Issuer activity" : "Agreements"}>
+          <div className="section-heading">
+            <h2>{issuer ? "Issuer activity" : "Agreements"}</h2>
+          </div>
+          {!records?.length ? (
+            <div className="empty">
+              <span className="tile">{issuer ? <Activity size={21} /> : <FileText size={21} />}</span>
+              <div>
+                <h3>
+                  {error ? "Data unavailable" : issuer ? "No recent transactions" : "No agreements yet"}
+                </h3>
+                {error && <p>Refresh when the participant API is available.</p>}
+              </div>
+            </div>
+          ) : issuer ? (
+            <div className="activity">
+              {records.map((tx) => (
+                <div className="activity-row" key={tx.id}>
+                  <span className="tile">
+                    <ArrowDownLeft size={18} />
+                  </span>
+                  <div>
+                    <h3>Issuer transaction</h3>
+                    <Identifier value={tx.id} />
+                  </div>
+                  <span className="block">Block {quantity.format(tx.block)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="records">
+              {records.map((loan) => (
+                <Agreement key={loan.id} loan={loan} role={role} submit={submit} />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+    </>
+  );
+}

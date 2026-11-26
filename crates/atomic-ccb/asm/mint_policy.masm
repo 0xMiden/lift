@@ -1,0 +1,10 @@
+use miden::protocol::active_note
+
+# The faucet may mint a CCB only while consuming a reserve note that runs funding.masm.
+# contracts.rs replaces __FUNDING_ROOT__ with the root of that compiled note script.
+# The standard MINT note has a different script root and fails this check.
+@account_procedure
+pub proc check_policy
+    exec.active_note::get_script_root
+    push.__FUNDING_ROOT__ assert_eqw.err="CCB issuance requires the funding script"
+end

@@ -1,0 +1,22 @@
+[workspace]
+members = [
+    "crates/atomic-ccb",
+    "crates/borrower",
+    "crates/ccb-runner",
+    "crates/fidc",
+    "crates/participant",
+    "crates/scd",
+    "verification/atomic-ccb",
+]
+resolver = "3"
+
+[workspace.dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+clap = { version = "4", features = ["derive"] }
+miden-client = { version = "=0.18.0", features = ["tonic"] }
+miden-client-sqlite-store = "=0.18.0"
+miden-objects = "=0.18.0"
+miden-protocol = "=0.18.0"
+miden-standards = "=0.18.0"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

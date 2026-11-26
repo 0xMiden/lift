@@ -1,0 +1,20 @@
+[package]
+name = "drex-atomic-ccb-verification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+drex-atomic-ccb = { path = "../../crates/atomic-ccb" }
+drex-borrower = { path = "../../crates/borrower" }
+anyhow.workspace = true
+miden-protocol = { workspace = true, features = ["testing"] }
+miden-standards.workspace = true
+miden-testing = { version = "=0.18.0", features = ["std"] }
+miden-tx = { version = "=0.18.0", features = ["concurrent"] }
+tokio = { version = "1", features = ["macros", "net", "rt"] }
+drex-ccb-runner = { path = "../../crates/ccb-runner" }
+miden-client = { version = "=0.18.0", features = ["testing"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http2"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http2", "tokio"] }

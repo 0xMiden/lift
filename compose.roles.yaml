@@ -1,0 +1,201 @@
+x-runner: &runner
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+x-build: &build
+  context: .
+  dockerfile: Dockerfile.roles
+
+x-rpc-url: &rpc-url ${LIFT_RPC_URL:-http://sequencer:57291}
+x-demo-network: &demo-network
+  LIFT_RPC_URL: *rpc-url
+  LIFT_FIDC_URL: ${LIFT_FIDC_URL:-http://fidc:57331}
+  LIFT_SCD_URL: ${LIFT_SCD_URL:-http://scd:57331}
+  LIFT_BORROWER_URL: ${LIFT_BORROWER_URL:-http://borrower:57331}
+
+x-participant: &participant
+  <<: *runner
+  environment: *demo-network
+  logging:
+    driver: none
+  ports: ["127.0.0.1::57331"]
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      umask 077
+      mkdir -p logs
+      exec >> logs/runtime.log 2>&1
+      rm -f ready
+      exec "drex-$$1"
+    - sh
+  healthcheck:
+    test: [CMD-SHELL, 'test -f ready']
+    interval: 2s
+    timeout: 3s
+    retries: 3
+    start_period: 7m
+
+x-bootstrap: &bootstrap
+  <<: *runner
+  build:
+    <<: *build
+    target: bootstrap
+  image: ${COMPOSE_PROJECT_NAME}-role-bootstrap
+  environment:
+    LIFT_RPC_URL: *rpc-url
+  logging:
+    driver: none
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      umask 077
+      mkdir -p logs
+      exec >> logs/runtime.log 2>&1
+      exec drex-bootstrap-participant "$$1"
+    - sh
+
+services:
+  sequencer:
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57291"]
+      interval: 2s
+      timeout: 2s
+      retries: 3
+      start_period: 7m
+
+  ntx-builder:
+    depends_on:
+      sequencer:
+        condition: service_healthy
+
+  fidc:
+    <<: *participant
+    build:
+      <<: *build
+      target: fidc
+    command: [fidc]
+    volumes:
+      - fidc-state:/var/lib/lift/roles/fidc
+
+  scd:
+    <<: *participant
+    build:
+      <<: *build
+      target: scd
+    command: [scd]
+    environment:
+      <<: *demo-network
+      LIFT_RELAYER_URL: ${LIFT_RELAYER_URL:-http://relayer:57332/submissions}
+    depends_on:
+      relayer:
+        condition: service_healthy
+    volumes:
+      - scd-state:/var/lib/lift/roles/scd
+
+  borrower:
+    <<: *participant
+    build:
+      <<: *build
+      target: borrower
+    command: [borrower]
+    volumes:
+      - borrower-state:/var/lib/lift/roles/borrower
+
+  bootstrap-fidc:
+    <<: *bootstrap
+    user: "11001:11000"
+    working_dir: /var/lib/lift/roles/fidc
+    command: [fidc]
+    volumes:
+      - fidc-state:/var/lib/lift/roles/fidc
+      - fidc-enrollment:/var/lib/lift/enrollment/fidc
+
+  bootstrap-scd:
+    <<: *bootstrap
+    user: "11002:11000"
+    working_dir: /var/lib/lift/roles/scd
+    command: [scd]
+    volumes:
+      - scd-state:/var/lib/lift/roles/scd
+      - scd-enrollment:/var/lib/lift/enrollment/scd
+
+  bootstrap-borrower:
+    <<: *bootstrap
+    user: "11003:11000"
+    working_dir: /var/lib/lift/roles/borrower
+    command: [borrower]
+    volumes:
+      - borrower-state:/var/lib/lift/roles/borrower
+      - borrower-enrollment:/var/lib/lift/enrollment/borrower
+
+  provision-roles:
+    <<: *runner
+    build:
+      <<: *build
+      target: provision
+    environment: *demo-network
+    # The genesis distributor file is readable by the node's UID.
+    user: "10001:11000"
+    volumes:
+      - bootstrap-state:/var/lib/lift/bootstrap
+      - fidc-enrollment:/var/lib/lift/enrollment/fidc
+      - scd-enrollment:/var/lib/lift/enrollment/scd
+      - borrower-enrollment:/var/lib/lift/enrollment/borrower
+      - type: volume
+        source: node-data
+        target: /distributor
+        read_only: true
+        volume:
+          subpath: usdcx
+    logging:
+      driver: none
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        umask 077
+        exec drex-provision-roles --rpc "$$LIFT_RPC_URL" \
+          --state /var/lib/lift/bootstrap --enrollments /var/lib/lift/enrollment \
+          --funding-account /distributor/distributor.genesis.mac \
+          >> /var/lib/lift/bootstrap/runtime.log 2>&1
+
+  relayer:
+    <<: *runner
+    build:
+      <<: *build
+      target: relayer
+    user: "11005:11005"
+    command: [--rpc, *rpc-url]
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57332"]
+      interval: 2s
+      timeout: 2s
+      retries: 3
+
+  e2e:
+    <<: *runner
+    build:
+      <<: *build
+      target: e2e
+    user: "11006:11006"
+    command: [--rpc, *rpc-url, e2e]
+
+  launcher:
+    <<: *runner
+    user: "11004:11004"
+    build:
+      <<: *build
+      target: launcher
+    command: [--rpc, *rpc-url]
+
+volumes:
+  bootstrap-state:
+  fidc-state:
+  scd-state:
+  borrower-state:
+  fidc-enrollment:
+  scd-enrollment:
+  borrower-enrollment:

@@ -1,0 +1,5 @@
+name: lift-drex
+
+# Published Miden local network from node v0.18.3.
+include:
+  - oci://ghcr.io/0xmiden/miden-local-network@sha256:d5a3bef31b61d2aa68d472e17e073887cbe7a4dbcc25ab942beaf02f91d918f9

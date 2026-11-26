@@ -1,0 +1,11 @@
+[package]
+name = "drex-atomic-ccb"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+miden-protocol.workspace = true
+miden-standards.workspace = true
+rand = "0.10"
