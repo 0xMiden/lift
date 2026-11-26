@@ -16,26 +16,31 @@ EOF
 
 FROM build AS build-fidc
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/fidc --bin drex-fidc
 
 FROM build AS build-scd
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/scd --bin drex-scd
 
 FROM build AS build-borrower
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/borrower --bin drex-borrower
 
 FROM build AS build-relayer
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/scd --bin drex-relayer
 
 FROM build AS build-demo
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/ccb-runner \
       --bin drex-bootstrap-participant --bin drex-provision-roles \
@@ -43,6 +48,7 @@ RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing
 
 FROM build AS build-issuer-api
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/participant --bin drex-issuer-api
 
