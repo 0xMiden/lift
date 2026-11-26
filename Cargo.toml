@@ -18,13 +18,13 @@ clap = { version = "4", features = ["derive"] }
 # Miden `next` line. Each crate names its repository revision once, here. The protocol and
 # node revisions must be the ones the client pins, so the graph holds one protocol version
 # and the relayer speaks the client's RPC schema.
-miden-client = { git = "https://github.com/0xMiden/miden-client", rev = "272913bde45d5f7452d61991e6440496c2e3d1d6", features = ["tonic"] }
-miden-client-proto = { git = "https://github.com/0xMiden/miden-client", rev = "272913bde45d5f7452d61991e6440496c2e3d1d6" }
-miden-client-sqlite-store = { git = "https://github.com/0xMiden/miden-client", rev = "272913bde45d5f7452d61991e6440496c2e3d1d6" }
-miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "173188bec1e0c9b01997f00f0b456e1aeaa6dcdc" }
-miden-objects = { git = "https://github.com/0xMiden/protocol", rev = "20a6bb42891f2081eb080bdb1eb6bf5bbcd04c42" }
-miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "20a6bb42891f2081eb080bdb1eb6bf5bbcd04c42" }
-miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "20a6bb42891f2081eb080bdb1eb6bf5bbcd04c42" }
-miden-testing = { git = "https://github.com/0xMiden/protocol", rev = "20a6bb42891f2081eb080bdb1eb6bf5bbcd04c42" }
-miden-tx = { git = "https://github.com/0xMiden/protocol", rev = "20a6bb42891f2081eb080bdb1eb6bf5bbcd04c42" }
+miden-client = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e", features = ["tonic"] }
+miden-client-proto = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
+miden-client-sqlite-store = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
+miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac" }
+miden-objects = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+miden-testing = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+miden-tx = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
