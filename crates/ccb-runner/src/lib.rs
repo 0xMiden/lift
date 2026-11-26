@@ -1,4 +1,5 @@
 //! Provisioning and coordination for the LIFT demo.
+pub mod credit;
 pub mod e2e;
 pub mod files;
 mod handoff;

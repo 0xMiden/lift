@@ -1,0 +1,820 @@
+//! Run the protocol's credit issuance flow against a running Miden network.
+//!
+//! Each scenario creates its own accounts and faucets and plays every party from one process.
+//! Each party still has its own SDK store and key store, and learns about the others only from
+//! what they hand over explicitly or from the chain.
+mod bond;
+mod confiscation;
+mod tracking;
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use drex_credit::{
+    faucets::create_stablecoin_faucet,
+    issuer::{decrypt_block, mint_note},
+    terms::{same_details, sealed},
+};
+use drex_participant::{
+    bootstrap::create_wallet,
+    wallet::{encode_transaction, transaction_status},
+};
+use miden_client::{
+    rpc::{NodeRpcClient, domain::account::AccountFetch, domain::status::NetworkNoteStatus},
+    transaction::{
+        ForeignAccount, TransactionRequest, TransactionRequestBuilder, TransactionResult,
+        TransactionStatus,
+    },
+};
+use miden_objects::account_file::AccountFile;
+use miden_protocol::{
+    account::{Account, AccountId, AccountType},
+    asset::{AssetAmount, AssetId, FungibleAsset},
+    block::{BlockNumber, SignedBlock},
+    crypto::ecdh::ecgfp5::SecretKey,
+    errors::MasmError,
+    note::{Note, NoteRecipient, NoteType, Nullifier},
+    transaction::{
+        IesSealSeed, InputNote, OutputNote, PrivateOutputNote, RawOutputNote, TransactionId,
+    },
+};
+use miden_standards::note::{
+    EncryptedAssetsAttachment, EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote,
+};
+use tokio::time::{Instant, sleep};
+
+use crate::{
+    files::{private_dir, save},
+    ledger::{Actor, Ledger},
+    setup::fee_faucet,
+};
+
+/// USDCx each wallet starts with, enough to pay for all of its transactions.
+const WALLET_FEES: u64 = 10_000_000;
+/// USDCx a network faucet starts with. The faucet pays for the transactions the network
+/// executes against it.
+const FAUCET_FEES: u64 = 4_000_000;
+/// How long to wait for a wallet's transaction to be included.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(240);
+/// How long to wait for the network transaction builder to execute a network note.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+const POLL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scenario {
+    /// `credit_issuance_and_repayment`
+    Bond,
+    /// `stablecoin_confiscation_and_remint`
+    Confiscation,
+    /// `issuer_tracks_private_stablecoin_transfers`
+    Tracking,
+}
+
+impl Scenario {
+    pub const ALL: [Self; 3] = [Self::Bond, Self::Confiscation, Self::Tracking];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Bond => "bond",
+            Self::Confiscation => "confiscation",
+            Self::Tracking => "tracking",
+        }
+    }
+}
+
+/// Run the scenarios in order. `state` receives one fresh directory per scenario with the
+/// parties' stores, account files and the journal of submitted transactions.
+pub async fn run(
+    rpc: &str,
+    state: &Path,
+    funding_account: &Path,
+    scenarios: &[Scenario],
+) -> Result<()> {
+    private_dir(state)?;
+    for scenario in scenarios {
+        let dir = state.join(scenario.name());
+        ensure!(
+            !dir.try_exists()?,
+            "{} already holds a run of this scenario. Choose a fresh state directory",
+            dir.display()
+        );
+        private_dir(&dir)?;
+        println!("== {} ==", scenario.name());
+        let mut net = Net::connect(rpc, &dir, funding_account).await?;
+        match scenario {
+            Scenario::Bond => bond::run(&mut net).await,
+            Scenario::Confiscation => confiscation::run(&mut net).await,
+            Scenario::Tracking => tracking::run(&mut net).await,
+        }
+        .with_context(|| format!("scenario {}", scenario.name()))?;
+        println!("== {} passed ==", scenario.name());
+    }
+    Ok(())
+}
+
+/// A confirmed transaction of one party.
+pub(crate) struct Receipt {
+    pub result: TransactionResult,
+    pub block: BlockNumber,
+}
+
+/// The chain and the files of one scenario run.
+pub(crate) struct Net {
+    pub ledger: Ledger,
+    dir: PathBuf,
+    pub fee_faucet: AccountId,
+    /// Taken out only while the distributor's own transaction runs.
+    distributor: Option<Actor>,
+    step: u32,
+}
+
+impl Net {
+    async fn connect(rpc: &str, dir: &Path, funding_account: &Path) -> Result<Self> {
+        let ledger = Ledger::connect(rpc, dir).await?;
+        let file = AccountFile::read(funding_account).context("loading the USDCx distributor")?;
+        // The file holds the distributor's genesis state. A store that starts from it cannot
+        // follow transactions another store submitted, so start from the chain's state.
+        let (account, keys) = file.into_parts();
+        let account = match ledger.rpc().get_account_details(account.id()).await? {
+            Some(current) => current,
+            None => account,
+        };
+        let file = AccountFile::new(account, keys);
+        let distributor = ledger.actor(&dir.join("wallets"), &file).await?;
+        let fee_faucet = fee_faucet(&distributor.client).await?;
+        Ok(Self {
+            ledger,
+            dir: dir.to_owned(),
+            fee_faucet,
+            distributor: Some(distributor),
+            step: 0,
+        })
+    }
+
+    pub fn rpc(&self) -> &dyn NodeRpcClient {
+        self.ledger.rpc()
+    }
+
+    pub async fn tip(&self) -> Result<BlockNumber> {
+        let (header, _) = self.rpc().get_block_header_by_number(None, false).await?;
+        Ok(header.block_num())
+    }
+
+    pub async fn block(&self, number: BlockNumber) -> Result<SignedBlock> {
+        let (block, _) = self.rpc().get_block_by_number(number, false).await?;
+        ensure!(
+            block.header().block_num() == number,
+            "node returned a different block"
+        );
+        Ok(block)
+    }
+
+    /// The store and key store of a party's account, in the party's own directory.
+    pub async fn party(&self, label: &str, file: &AccountFile) -> Result<Actor> {
+        save(&self.dir.join(format!("{label}.mac")), &file.to_bytes())?;
+        let actor = self.ledger.actor(&self.dir.join("wallets"), file).await?;
+        println!("account  {label}  {}", actor.id.to_hex());
+        Ok(actor)
+    }
+
+    /// A new wallet with its own signing key.
+    pub async fn wallet(&self, label: &str, kind: AccountType) -> Result<Actor> {
+        let file = create_wallet(rand::random(), kind, None)?;
+        self.party(label, &file).await
+    }
+
+    /// A network account. Nobody holds a key for it: its store only executes the transaction
+    /// that deploys it.
+    pub async fn network_account(&self, label: &str, account: Account) -> Result<Actor> {
+        self.party(label, &AccountFile::new(account, vec![])).await
+    }
+
+    /// Execute, prove and submit a party's transaction and wait until a block includes it.
+    pub async fn submit(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        request: TransactionRequest,
+    ) -> Result<Receipt> {
+        self.step += 1;
+        let step = format!("{:02}-{label}", self.step);
+        party.client.sync_state().await?;
+        let result = party
+            .client
+            .execute_transaction(party.id, request)
+            .await
+            .with_context(|| format!("executing {label}"))?;
+        let proof = party.client.prove_transaction(&result).await?;
+        // Record the transaction before the node admits it.
+        save(
+            &self.dir.join(format!("{step}.transaction")),
+            &encode_transaction(&result),
+        )?;
+        let tip = party.client.get_sync_height().await?;
+        party.client.apply_transaction(&result, tip).await?;
+        party
+            .client
+            .submit_proven_transaction(proof, &result)
+            .await
+            .with_context(|| format!("submitting {label}"))?;
+
+        let deadline = Instant::now() + COMMIT_TIMEOUT;
+        let block = loop {
+            party.client.sync_state().await?;
+            match transaction_status(&party.client, result.id()).await? {
+                Some(TransactionStatus::Committed { block_number, .. }) => break block_number,
+                Some(TransactionStatus::Discarded(reason)) => {
+                    bail!(
+                        "{label}: transaction {} was discarded: {reason:?}",
+                        result.id()
+                    )
+                }
+                Some(TransactionStatus::Pending) | None => {}
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "{label}: transaction {} is still pending after {COMMIT_TIMEOUT:?}",
+                result.id()
+            );
+            sleep(POLL).await;
+        };
+        crate::confirm_transaction(self.rpc(), result.id().as_word(), block.as_u32()).await?;
+        println!("{step}  tx {}  block {block}", result.id());
+        Ok(Receipt { result, block })
+    }
+
+    /// Execute a party's transaction that the chain's rules must reject, and return the
+    /// execution error.
+    pub async fn rejected(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        request: TransactionRequest,
+        expected: &str,
+    ) -> Result<()> {
+        self.step += 1;
+        party.client.sync_state().await?;
+        let error = match party.client.execute_transaction(party.id, request).await {
+            Ok(result) => bail!(
+                "{label}: transaction {} executed, expected the rejection `{expected}`",
+                result.id()
+            ),
+            Err(error) => anyhow::Error::from(error),
+        };
+        // The executor names an assertion by its message only if it knows the source of the
+        // failing code, which it does for the standards library and not for the stablecoin's
+        // own policy component. The error code is derived from the message and always there.
+        let code = MasmError::new(expected.to_owned())
+            .code()
+            .as_canonical_u64();
+        let text = format!("{error:#} {error:?}");
+        ensure!(
+            text.contains(expected) || text.contains(&format!("error code: {code}")),
+            "{label}: rejected for a different reason than `{expected}` (error code {code}): {text}"
+        );
+        println!(
+            "{:02}-{label}  rejected: {expected} (error code {code})",
+            self.step
+        );
+        Ok(())
+    }
+
+    /// Fund new wallets with the fee asset from the distributor, in private P2ID notes that
+    /// the distributor hands to each owner.
+    pub async fn fund(&mut self, targets: &[AccountId]) -> Result<Vec<Note>> {
+        let asset = FungibleAsset::new(self.fee_faucet, WALLET_FEES)?;
+        let mut distributor = self.distributor.take().context("distributor is in use")?;
+        let notes = targets
+            .iter()
+            .map(|target| p2id(distributor.id, *target, asset, NoteType::Private))
+            .collect::<Result<Vec<_>>>()?;
+        let receipt = match send_request(&notes, distributor.id, &[]) {
+            Ok(request) => self.submit("fund-wallets", &mut distributor, request).await,
+            Err(error) => Err(error),
+        };
+        self.distributor = Some(distributor);
+        let receipt = receipt?;
+        notes
+            .iter()
+            .map(|note| sealed_by(note, &receipt.result))
+            .collect()
+    }
+
+    /// A party claims notes whose details it holds. Claiming is the first transaction of a new
+    /// wallet, which deploys it.
+    pub async fn claim(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        notes: &[Note],
+    ) -> Result<Receipt> {
+        let mut inputs = Vec::new();
+        for note in notes {
+            inputs.push(self.input(party, note).await?);
+        }
+        let request = consume_request(inputs, notes, party.id, &[], vec![])?;
+        self.submit(label, party, request).await
+    }
+
+    /// The note with its inclusion proof from the node. The party supplies the details.
+    pub async fn input(&self, party: &mut Actor, note: &Note) -> Result<InputNote> {
+        self.ledger.input(party, note).await
+    }
+
+    /// Deploy a network account: its owner funds it with the fee asset in a public P2ID note,
+    /// and the account's first transaction consumes that note. The node accepts this one
+    /// transaction of a network account from a user. Afterwards only the network transaction
+    /// builder executes against it.
+    pub async fn deploy_network_account(
+        &mut self,
+        label: &str,
+        owner: &mut Actor,
+        account: Account,
+    ) -> Result<AccountId> {
+        let id = account.id();
+        let mut deployer = self.network_account(label, account).await?;
+        let funding = p2id(
+            owner.id,
+            id,
+            FungibleAsset::new(self.fee_faucet, FAUCET_FEES)?,
+            NoteType::Public,
+        )?;
+        let request = send_request(std::slice::from_ref(&funding), owner.id, &[])?;
+        self.submit(&format!("fund-{label}"), owner, request)
+            .await?;
+        self.claim(&format!("deploy-{label}"), &mut deployer, &[funding])
+            .await?;
+        let deployed = self
+            .rpc()
+            .get_account_details(id)
+            .await?
+            .with_context(|| format!("{label} is not on-chain after its deployment"))?;
+        ensure!(
+            deployed.is_public() && deployed.nonce().as_canonical_u64() == 1,
+            "{label} was not deployed as a public account"
+        );
+        Ok(id)
+    }
+
+    /// The current public state of an account, from the node.
+    pub async fn public_account(&self, id: AccountId) -> Result<Account> {
+        self.rpc()
+            .get_account_details(id)
+            .await?
+            .with_context(|| format!("account {} has no public state", id.to_hex()))
+    }
+
+    /// Wait until the network transaction builder has executed the network note against
+    /// `account`, and return that transaction and its block.
+    pub async fn network_transaction(
+        &mut self,
+        label: &str,
+        note: &Note,
+        account: AccountId,
+        from: BlockNumber,
+    ) -> Result<(TransactionId, BlockNumber)> {
+        ensure!(note.is_network_note(), "{label}: not a network note");
+        self.step += 1;
+        let nullifier = note.nullifier();
+        let deadline = Instant::now() + NETWORK_TIMEOUT;
+        let block = loop {
+            if let Some(block) = self.spent_at(nullifier, from).await? {
+                break block;
+            }
+            let status = self.rpc().get_network_note_status(note.id()).await;
+            let report = match &status {
+                Ok(info) => format!(
+                    "status {}, {} attempts, last error: {}",
+                    info.status,
+                    info.attempt_count,
+                    info.last_error.as_deref().unwrap_or("none")
+                ),
+                Err(error) => format!("status unavailable: {error}"),
+            };
+            ensure!(
+                !matches!(&status, Ok(info) if matches!(info.status, NetworkNoteStatus::Discarded)),
+                "{label}: the network discarded note {}: {report}",
+                note.id()
+            );
+            ensure!(
+                Instant::now() < deadline,
+                "{label}: the network did not execute note {} within {NETWORK_TIMEOUT:?}: {report}",
+                note.id()
+            );
+            sleep(POLL).await;
+        };
+        let body = self.block(block).await?;
+        let transaction = body
+            .body()
+            .transactions()
+            .iter()
+            .flat_map(|group| group.as_slice())
+            .find(|tx| {
+                tx.account_id() == account
+                    && tx
+                        .input_notes()
+                        .iter()
+                        .any(|input| input.nullifier() == nullifier)
+            })
+            .with_context(|| {
+                format!(
+                    "{label}: block {block} spends note {} outside {}",
+                    note.id(),
+                    account.to_hex()
+                )
+            })?
+            .id();
+        println!(
+            "{:02}-{label}  network tx {transaction}  block {block}",
+            self.step
+        );
+        Ok((transaction, block))
+    }
+
+    /// The block in which the nullifier was created, if any, searching from `from`.
+    pub async fn spent_at(
+        &self,
+        nullifier: Nullifier,
+        from: BlockNumber,
+    ) -> Result<Option<BlockNumber>> {
+        let heights = self
+            .rpc()
+            .get_nullifier_commit_heights(BTreeSet::from([nullifier]), from)
+            .await?;
+        Ok(heights.get(&nullifier).copied().flatten())
+    }
+
+    /// Watch the chain from block `from` for the private note a party derived, and return it
+    /// as the chain recorded it, with its block.
+    ///
+    /// A note that holds the stablecoin carries the issuer's attachment, which is part of its
+    /// ID, so the party cannot know the ID in advance. It recognizes the note by everything it
+    /// derived and accepts it only if the derived details and the on-chain attachments
+    /// reproduce the on-chain ID.
+    pub async fn watch_for(
+        &self,
+        label: &str,
+        expected: &Note,
+        from: BlockNumber,
+    ) -> Result<(Note, BlockNumber)> {
+        let deadline = Instant::now() + NETWORK_TIMEOUT;
+        let mut next = from.as_u32();
+        loop {
+            let tip = self.tip().await?.as_u32();
+            while next <= tip {
+                let block = self.block(next.into()).await?;
+                let mut found = None;
+                for (_, output) in block.body().output_notes() {
+                    let OutputNote::Private(output) = output else {
+                        continue;
+                    };
+                    if same_details(expected, output.header()) {
+                        ensure!(
+                            found.is_none(),
+                            "{label}: block {next} holds the derived note more than once"
+                        );
+                        let note = sealed(expected, output.attachments());
+                        ensure!(
+                            note.id() == output.id(),
+                            "{label}: the on-chain note differs from the derived one"
+                        );
+                        found = Some(note);
+                    }
+                }
+                if let Some(note) = found {
+                    println!("{label}  note {}  block {next}", note.id());
+                    return Ok((note, next.into()));
+                }
+                next += 1;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "{label}: the derived note is not on-chain after {NETWORK_TIMEOUT:?}"
+            );
+            sleep(POLL).await;
+        }
+    }
+
+    /// Check that the block holds only a commitment to the private account's new state, and
+    /// that it is the commitment to the state in the owner's store.
+    pub async fn verify_private_update(&self, party: &Actor, block: BlockNumber) -> Result<()> {
+        let account = party.account().await?;
+        let signed = self.block(block).await?;
+        let update = signed
+            .body()
+            .updated_accounts()
+            .iter()
+            .find(|update| update.account_id() == party.id)
+            .context("the block must update the account")?;
+        ensure!(
+            update.is_private(),
+            "the block must hold only the account's commitment"
+        );
+        ensure!(
+            update.final_state_commitment() == account.to_commitment(),
+            "the owner's copy of the account differs from the on-chain commitment"
+        );
+        Ok(())
+    }
+}
+
+/// The stablecoin of one scenario: the issuer's wallet, its decryption key and the faucet.
+pub(crate) struct Stablecoin {
+    pub issuer: Actor,
+    pub faucet_id: AccountId,
+    pub secret_key: SecretKey,
+}
+
+impl Stablecoin {
+    /// Create the issuer's private wallet and deploy the stablecoin faucet it controls.
+    /// `issuer_fees` is the issuer's funding note from the distributor.
+    pub async fn deploy(net: &mut Net, mut issuer: Actor, issuer_fees: Note) -> Result<Self> {
+        net.claim("issuer-claims-fees", &mut issuer, &[issuer_fees])
+            .await?;
+        let secret_key = SecretKey::with_rng(&mut rand::rng());
+        let faucet = create_stablecoin_faucet(
+            rand::random(),
+            issuer.id,
+            EncryptedAssetsIssuerKey::new(secret_key.public_key()),
+            net.fee_faucet,
+        )?;
+        let faucet_id = net
+            .deploy_network_account("stablecoin-faucet", &mut issuer, faucet)
+            .await?;
+        Ok(Self {
+            issuer,
+            faucet_id,
+            secret_key,
+        })
+    }
+
+    pub fn asset(&self, amount: u64) -> Result<FungibleAsset> {
+        Ok(FungibleAsset::new(self.faucet_id, amount)?)
+    }
+
+    pub fn asset_id(&self) -> AssetId {
+        AssetId::new_fungible(self.faucet_id)
+    }
+
+    /// The issuer sends a note to the faucet from its wallet, and the network executes it.
+    /// Creating the note asks the faucet for the note's fee, so the faucet is a foreign
+    /// account of the issuer's transaction.
+    pub async fn issuer_note(
+        &mut self,
+        net: &mut Net,
+        label: &str,
+        note: &Note,
+    ) -> Result<BlockNumber> {
+        let request = send_request(
+            std::slice::from_ref(note),
+            self.issuer.id,
+            &[self.faucet_id],
+        )?;
+        let receipt = net
+            .submit(&format!("issuer-sends-{label}"), &mut self.issuer, request)
+            .await?;
+        let (_, block) = net
+            .network_transaction(
+                &format!("faucet-executes-{label}"),
+                note,
+                self.faucet_id,
+                receipt.block,
+            )
+            .await?;
+        Ok(block)
+    }
+
+    /// The issuer has the faucet mint `amount` into a public P2ID note for `target`. Returns
+    /// the note once the chain holds exactly it.
+    pub async fn mint(
+        &mut self,
+        net: &mut Net,
+        label: &str,
+        target: AccountId,
+        amount: u64,
+    ) -> Result<Note> {
+        let (mint, p2id) = mint_note(
+            self.issuer.id,
+            self.faucet_id,
+            target,
+            AssetAmount::new(amount)?,
+            rand::random(),
+            rand::random(),
+        )?;
+        self.issuer_note(net, label, &mint).await?;
+        let minted = net
+            .rpc()
+            .get_note_by_id(p2id.id())
+            .await
+            .with_context(|| format!("{label}: the faucet did not create the P2ID note"))?;
+        ensure!(
+            minted.metadata() == p2id.metadata(),
+            "{label}: the minted note differs from the requested one"
+        );
+        Ok(p2id)
+    }
+
+    /// The faucet's public state.
+    pub async fn faucet(&self, net: &Net) -> Result<Account> {
+        net.public_account(self.faucet_id).await
+    }
+
+    /// A private P2ID note in which `sender` pays `amount` stablecoins to `target`.
+    pub fn payment(&self, sender: AccountId, target: AccountId, amount: u64) -> Result<Note> {
+        p2id(sender, target, self.asset(amount)?, NoteType::Private)
+    }
+}
+
+/// What the stablecoin issuer reads from the chain with nothing but its decryption key.
+pub(crate) struct IssuerView<'a> {
+    pub key: &'a SecretKey,
+    /// The first block the issuer has not read.
+    pub next: BlockNumber,
+}
+
+impl IssuerView<'_> {
+    /// Read every block up to `through` and return the single private note whose attachment
+    /// decrypts with the issuer's key, the block it is in and the details the issuer learns.
+    pub async fn single_new_note(
+        &mut self,
+        net: &Net,
+        through: BlockNumber,
+    ) -> Result<(BlockNumber, PrivateOutputNote, EncryptedAssetsAttachment)> {
+        let deadline = Instant::now() + COMMIT_TIMEOUT;
+        while net.tip().await? < through {
+            ensure!(
+                Instant::now() < deadline,
+                "the chain did not reach block {through}"
+            );
+            sleep(POLL).await;
+        }
+        let mut decrypted = Vec::new();
+        for number in self.next.as_u32()..=through.as_u32() {
+            let block = net.block(number.into()).await?;
+            for (note, details) in decrypt_block(block.body(), self.key) {
+                decrypted.push((BlockNumber::from(number), note, details));
+            }
+        }
+        self.next = through + 1;
+        let Ok([note]) = <[_; 1]>::try_from(decrypted) else {
+            bail!("the issuer must decrypt exactly one note in the blocks it read");
+        };
+        Ok(note)
+    }
+}
+
+pub(crate) fn p2id(
+    sender: AccountId,
+    target: AccountId,
+    asset: FungibleAsset,
+    note_type: NoteType,
+) -> Result<Note> {
+    Ok(P2idNote::builder()
+        .sender(sender)
+        .target(target)
+        .asset(asset)
+        .note_type(note_type)
+        .serial_number(rand::random())
+        .build()?
+        .into())
+}
+
+/// Public faucets whose state a transaction reads.
+fn foreign(accounts: impl IntoIterator<Item = AccountId>) -> Result<Vec<ForeignAccount>> {
+    accounts
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|id| Ok(ForeignAccount::public(id, AccountFetch::new())?))
+        .collect()
+}
+
+/// Faucets with a transfer policy among the assets of `notes`. Moving such a token runs the
+/// faucet's policy against its public state.
+fn policy_faucets<'a>(
+    notes: impl IntoIterator<Item = &'a Note>,
+    executor: AccountId,
+) -> impl Iterator<Item = AccountId> {
+    notes
+        .into_iter()
+        .flat_map(|note| note.assets().iter())
+        .map(|asset| asset.faucet_id())
+        .filter(move |faucet| {
+            *faucet != executor
+                && faucet.is_public()
+                && drex_atomic_ccb::cash::runs_transfer_policy(*faucet)
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+/// A fresh encryption seed if the transaction seals a private note that holds a token whose
+/// faucet runs a transfer policy.
+fn seal_seed<'a>(
+    sealed: impl IntoIterator<Item = &'a Note>,
+    executor: AccountId,
+) -> Option<IesSealSeed> {
+    let private: Vec<_> = sealed
+        .into_iter()
+        .filter(|note| note.metadata().is_private())
+        .collect();
+    policy_faucets(private, executor)
+        .next()
+        .map(|_| drex_atomic_ccb::cash::fresh_seal_seed())
+}
+
+/// A request that creates `notes`. `targets` are the network accounts the notes are sent to,
+/// which price them.
+pub(crate) fn send_request(
+    notes: &[Note],
+    sender: AccountId,
+    targets: &[AccountId],
+) -> Result<TransactionRequest> {
+    let faucets = policy_faucets(notes, sender).chain(targets.iter().copied());
+    let mut request = TransactionRequestBuilder::new()
+        .own_output_notes(notes.iter().cloned())
+        .foreign_accounts(foreign(faucets)?);
+    if let Some(seed) = seal_seed(notes, sender) {
+        request = request.ies_seal_seed(seed);
+    }
+    Ok(request.build()?)
+}
+
+/// A request that consumes `inputs`, the authenticated forms of `notes`. `created` are the
+/// notes the consumed notes' scripts create, such as the payback of a SWAP note: their
+/// recipients go into the advice, and a private one holding the stablecoin is sealed with a
+/// fresh seed. `targets` are the network accounts created notes are sent to.
+pub(crate) fn consume_request(
+    inputs: Vec<InputNote>,
+    notes: &[Note],
+    account: AccountId,
+    targets: &[AccountId],
+    created: Vec<Note>,
+) -> Result<TransactionRequest> {
+    let faucets =
+        policy_faucets(notes.iter().chain(&created), account).chain(targets.iter().copied());
+    let recipients: Vec<NoteRecipient> = created
+        .iter()
+        .map(|note| note.recipient().clone())
+        .collect();
+    let mut request = TransactionRequestBuilder::new()
+        .explicit_input_notes(inputs.into_iter().map(|input| (input, None)))
+        .foreign_accounts(foreign(faucets)?)
+        .expected_output_recipients(recipients);
+    if let Some(seed) = seal_seed(&created, account) {
+        request = request.ies_seal_seed(seed);
+    }
+    Ok(request.build()?)
+}
+
+/// The prepared `note` as the transaction sealed it.
+pub(crate) fn sealed_by(note: &Note, result: &TransactionResult) -> Result<Note> {
+    let mut matches = result
+        .created_notes()
+        .iter()
+        .filter(|output| same_details(note, output.header()));
+    let output = matches
+        .next()
+        .context("the transaction did not create the prepared note")?;
+    ensure!(
+        matches.next().is_none(),
+        "the transaction created the prepared note more than once"
+    );
+    let note = sealed(note, output.attachments());
+    ensure!(
+        note.id() == output.id(),
+        "sealed note differs from the note the transaction created"
+    );
+    Ok(note)
+}
+
+/// The notes a transaction created other than the note paying its fee.
+pub(crate) fn non_fee_outputs(result: &TransactionResult) -> Vec<&RawOutputNote> {
+    result
+        .created_notes()
+        .iter()
+        .filter(|note| note.metadata().tag() != miden_standards::note::TxFeeNote::TAG)
+        .collect()
+}
+
+/// The stablecoin balance in the owner's own copy of its account.
+pub(crate) async fn balance(party: &Actor, asset: AssetId) -> Result<AssetAmount> {
+    Ok(party.account().await?.vault().get_balance(asset)?)
+}
+
+pub(crate) fn check<T: PartialEq + std::fmt::Debug>(
+    what: &str,
+    actual: T,
+    expected: T,
+) -> Result<()> {
+    ensure!(
+        actual == expected,
+        "{what}: expected {expected:?}, found {actual:?}"
+    );
+    println!("check  {what}: {actual:?}");
+    Ok(())
+}
