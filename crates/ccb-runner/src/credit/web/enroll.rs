@@ -90,6 +90,13 @@ pub async fn bootstrap(
     net.scope = "bootstrap".into();
     // a wallet's first transaction deploys it
     if net.spent_at(funding.nullifier(), 0.into()).await?.is_none() {
+        // Every role is funded in the same block. Proving a transaction takes a few gigabytes
+        // of memory, so on a small host the roles take turns.
+        let turn = std::env::var("CREDIT_BOOTSTRAP_STAGGER_SECONDS")
+            .ok()
+            .and_then(|seconds| seconds.parse::<u64>().ok())
+            .unwrap_or(0);
+        tokio::time::sleep(std::time::Duration::from_secs(turn * role as u64)).await;
         net.claim("claims-fees", &mut actor, &[funding]).await?;
     }
 

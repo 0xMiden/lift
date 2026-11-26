@@ -14,7 +14,8 @@ for role in $parties; do
     tokens="$tokens\"$role\":\"$token\","
 done
 export CREDIT_TOKENS="${tokens%,}}"
-project=$("$@" config --format json | sed -n 's/^  *"name": "\(.*\)",$/\1/p' | head -n 1)
+project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' \
+    "$("$@" ps --quiet credit-originator)")
 
 # The driver runs on the backends' network, in the desk image, which has Node and no key.
 drive() {

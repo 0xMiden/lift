@@ -20,6 +20,10 @@ x-credit-runner: &credit-runner
 # role's enrolment volume.
 x-credit-bootstrap: &credit-bootstrap
   <<: *credit-runner
+  environment:
+    LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+    # The roles claim their funding one after the other, because each proof needs memory.
+    CREDIT_BOOTSTRAP_STAGGER_SECONDS: ${CREDIT_BOOTSTRAP_STAGGER_SECONDS:-15}
   entrypoint:
     - sh
     - -ec

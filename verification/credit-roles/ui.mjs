@@ -37,9 +37,13 @@ const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
 };
-// Click the enabled button with this label, after setting inputs of its form by name.
-const click = (label, values = {}) => js(`(() => {
-  const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled);
+// Click the enabled button with this label, after setting inputs of its form by name. `row`
+// picks the button inside the list row whose text contains it.
+const click = (label, values = {}, row = null) => js(`(() => {
+  const row = ${JSON.stringify(row)};
+  const button = [...document.querySelectorAll("button")].find((b) =>
+    b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled &&
+    (!row || b.closest(".activity-row")?.innerText.includes(row)));
   if (!button) return "no enabled button: " + ${JSON.stringify(label)};
   for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
     const input = button.form.querySelector('[name="' + name + '"]');
@@ -49,8 +53,31 @@ const click = (label, values = {}) => js(`(() => {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
   button.click();
-  return "clicked";
+  return "clicked " + ${JSON.stringify(label)};
 })()`);
+// Click once the button is there and enabled: a desk enables a step when its role has seen
+// what the step needs and no other step of the role is running.
+const press = async (label, values, row) => {
+  for (let i = 0; i < 240; i++) {
+    const done = await click(label, values, row);
+    if (done.startsWith("clicked")) {
+      console.log("     " + done);
+      // let the page send the step to its backend before anything navigates away
+      return sleep(2500);
+    }
+    await sleep(1000);
+  }
+  throw new Error("no enabled button: " + label + "\n" + (await text()).slice(0, 1200));
+};
+// The number under a hero label such as "Stablecoin balance".
+const amount = async () => Number((await js(`document.querySelector(".amount")?.innerText ?? ""`)).replace(/[^0-9]/g, ""));
+const untilAmount = async (what, wanted) => {
+  for (let i = 0; i < 240; i++) {
+    if ((await amount()) === wanted) return console.log("ok   " + what);
+    await sleep(1000);
+  }
+  throw new Error(`timed out: ${what}: the desk shows ${await amount()}, not ${wanted}`);
+};
 // Wait on the open page, which reloads itself, until its text matches.
 const until = async (what, pattern, seconds = 240) => {
   for (let i = 0; i < seconds; i++) {
@@ -72,7 +99,7 @@ try {
 
   await open("originator");
   const before = ((await text()).match(/Loan and bond/g) ?? []).length;
-  console.log(await click("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
+  await press("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" });
   await until("originator desk shows the proposed loan", /Proposed\. Waiting for the borrower to accept/);
   expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
   expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
@@ -85,35 +112,92 @@ try {
 
   await open("borrower");
   await until("borrower desk shows the proposal that the originator's backend sent", /Proposed by the originator\. Not accepted yet/);
-  console.log(await click("Accept the terms"));
+  await press("Accept the terms");
   await until("borrower desk shows the acceptance", /Accepted\. Watching the chain for the loan note/);
   await shot("borrower");
 
   await open("originator");
   await until("originator desk learnt of the acceptance from the borrower's backend", /Accepted by the borrower\. The bond is not issued/);
-  console.log(await click("Issue the bond"));
+  await press("Issue the bond");
   await until("originator desk shows its running step", /Running: Issue the bond/, 20);
   await open("investor");
   expect("another desk is not blocked by the originator's step", !/step is running/.test(await text()));
   await until("investor desk shows the issue note by itself", /The issue note is on-chain\. Filling it pays the principal/);
-  console.log(await click("Fund the loan"));
+  await press("Fund the loan");
   await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
   await shot("investor");
 
   await open("authority");
   await until("authority sees a sealed note", /Seen, not decrypted/);
-  console.log(await click("Decrypt everything not yet decrypted"));
+  await press("Decrypt everything not yet decrypted");
   await until("authority decrypted the loan note", /120 sent by Second investor/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority");
 
+  // the rest of the loan: the borrower needs the interest, which the authority mints
+  await press("Mint", { amount: "12", target: "borrower" });
+  await open("borrower");
+  await until("borrower desk shows the loan note and the minted note by itself", /The loan note is on-chain[\s\S]*not yet claimed/);
+  const own = await amount();
+  await press("Claim received notes");
+  await untilAmount("borrower claimed the interest", own + 12);
+  await press("Take the loan");
+  await until("borrower holds the principal", /Holds the principal\. The repayment is due/);
+  await press("Repay");
+  await until("borrower repaid", /Repaid principal plus interest/);
+  await open("investor");
+  await until("investor desk shows the repayment note by itself", /The repayment note is on-chain/);
+  await press("Accept the repayment");
+  await until("investor was repaid and the bond is burned", /Repaid with interest\. The bond is burned/);
+  await open("originator");
+  await until("originator desk shows the bond burned in its faucet", /The faucet records the bond as burned/);
+  await shot("originator-burned");
+
+  // a seizure: the authority gives the holder 100, blocks it, takes 60 and re-mints them
+  await open("recovery");
+  const recovered = await amount();
+  await open("holder");
+  const held = await amount();
+  await open("authority");
+  await press("Mint", { amount: "100", target: "holder" });
+  await open("holder");
+  await until("holder desk shows the minted note", /not yet claimed/);
+  await press("Claim received notes");
+  await untilAmount("holder's balance grew by 100", held + 100);
+  await open("authority");
+  await press("Block", {}, "Account holder");
+  await until("the holder is blocked", /Account holder\s*Blocked/);
+  await open("holder");
+  await press("Send in a private note", { amount: "40" });
+  await until("the blocked holder's transfer is rejected", /Send stablecoins: rejected[\s\S]*account is blocked/);
+  await open("authority");
+  await press("Confiscate", { amount: "60" }, "Account holder");
+  await until("the confiscation is confirmed", /Confiscate: confirmed/);
+  await press("Re-mint 60 to the recovery account");
+  await until("the re-mint is confirmed", /Re-mint to the recovery account: confirmed/);
+  await open("recovery");
+  await until("recovery desk shows the re-minted note", /not yet claimed/);
+  await press("Claim received notes");
+  await untilAmount("recovery account received 60", recovered + 60);
+  await shot("recovery");
+  await open("authority");
+  await press("Unblock", {}, "Account holder");
+  await until("the holder is unblocked", /Unblock: confirmed/);
+  await open("holder");
+  await press("Send in a private note", { amount: "40" });
+  await until("the unblocked holder sends 40", /Send stablecoins: confirmed/);
+  await shot("holder");
+  await open("authority");
+  await until("authority sees the holder's note", /Seen, not decrypted/);
+  await press("Decrypt everything not yet decrypted");
+  await until("authority decrypted the holder's note", /40 sent by Account holder/);
+  await shot("authority-seizure");
+
   await open("network");
   const network = await text();
-  expect("the network desk reads blocks with no key", /This desk has no key/.test(network) && /Public note \(MINT\)/.test(network) && /Private note/.test(network));
+  expect("the network desk reads blocks with no key", /This desk has no key/.test(network) && /Public note \((MINT|BURN)\)/.test(network) && /Private note/.test(network));
   expect("the network desk shows no message and no terms", !/terms|acceptance|Principal/i.test(network.replace(/Terms, amounts, recipients[^.]*\./, "")));
   await shot("network");
-  await open("holder");
-  await shot("holder");
   console.log("ui passed");
 } finally {
   ws.close(); chrome.kill();
