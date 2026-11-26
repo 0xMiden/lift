@@ -45,7 +45,7 @@ pub(super) struct Wallet {
 
 impl Wallet {
     fn new(seed: u8, kind: AccountType, approval: Option<&AccountComponent>) -> Result<Self> {
-        let key = AuthSecretKey::new_falcon512_poseidon2();
+        let key = AuthSecretKey::new_falcon512_eidos();
         let signer = Approver::new(key.public_key().to_commitment(), key.auth_scheme());
         let mut builder = Account::builder([seed; 32])
             .account_type(kind)
@@ -141,7 +141,7 @@ impl Market {
             .vault_mut()
             .add_asset(brl(2 * PRINCIPAL).into())?;
         let scd = Wallet::new(3, AccountType::Private, approval)?;
-        let faucet_key = AuthSecretKey::new_falcon512_poseidon2();
+        let faucet_key = AuthSecretKey::new_falcon512_eidos();
         let mut faucet = contracts.create_faucet(
             [4; 32],
             scd.account.id(),
