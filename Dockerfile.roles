@@ -88,7 +88,9 @@ USER 11003:11000
 ENTRYPOINT ["drex-borrower"]
 
 FROM enrollment AS provision
-RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/bootstrap
+# The provisioner hands the BRL issuer's decryption key to the issuer service's group.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/bootstrap && \
+    install -d -m 2770 -o 10001 -g 11008 /var/lib/lift/issuers/brl
 COPY --from=build-demo /out/bin/drex-provision-roles /usr/local/bin/drex-provision-roles
 
 FROM runtime AS launcher
@@ -104,6 +106,7 @@ COPY --from=build-demo /out/bin/drex-ccb-runner /usr/local/bin/drex-ccb-runner
 ENTRYPOINT ["drex-ccb-runner"]
 
 FROM runtime AS issuer-api
+RUN install -d -m 2770 -o 10001 -g 11008 /var/lib/lift/issuers/brl
 COPY --from=build-issuer-api /out/bin/drex-issuer-api /usr/local/bin/drex-issuer-api
 USER 11007:11007
 ENTRYPOINT ["drex-issuer-api"]

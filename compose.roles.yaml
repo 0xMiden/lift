@@ -145,6 +145,7 @@ services:
       - fidc-enrollment:/var/lib/lift/enrollment/fidc
       - scd-enrollment:/var/lib/lift/enrollment/scd
       - borrower-enrollment:/var/lib/lift/enrollment/borrower
+      - brl-issuer-state:/var/lib/lift/issuers/brl
       - type: volume
         source: node-data
         target: /distributor
@@ -160,6 +161,7 @@ services:
         exec drex-provision-roles --rpc "$$LIFT_RPC_URL" \
           --state /var/lib/lift/bootstrap --enrollments /var/lib/lift/enrollment \
           --funding-account /distributor/distributor.genesis.mac \
+          --issuer-key /var/lib/lift/issuers/brl/issuer.key \
           >> /var/lib/lift/bootstrap/runtime.log 2>&1
 
   relayer:
@@ -183,6 +185,19 @@ services:
     user: "11006:11006"
     command: [--rpc, *rpc-url, e2e]
 
+  # The BRL issuer's auditor. It holds the issuer's decryption key, read-only, and the public RPC.
+  authority-audit:
+    <<: *runner
+    build:
+      <<: *build
+      target: issuer-api
+    image: ${COMPOSE_PROJECT_NAME}-issuer-api
+    user: "11008:11008"
+    environment:
+      LIFT_RPC_URL: *rpc-url
+    volumes:
+      - brl-issuer-state:/var/lib/lift/issuers/brl:ro
+
   launcher:
     <<: *runner
     user: "11004:11004"
@@ -199,3 +214,4 @@ volumes:
   fidc-enrollment:
   scd-enrollment:
   borrower-enrollment:
+  brl-issuer-state:

@@ -16,7 +16,7 @@ PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
 
-.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down
+.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down
 
 $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
@@ -44,7 +44,7 @@ status: $(TOKEN)
 	@$(NETWORK) ps --all
 
 roles-up: $(ROLE_TOKEN)
-	@$(ROLE_NETWORK) --parallel 1 build $(PARTICIPANTS) bootstrap-fidc provision-roles relayer launcher e2e
+	@$(ROLE_NETWORK) --parallel 1 build $(PARTICIPANTS) bootstrap-fidc provision-roles relayer launcher e2e authority-audit
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder relayer
 	@$(ROLE_NETWORK) stop $(PARTICIPANTS) $(ROLE_BOOTSTRAP)
 	@$(ROLE_NETWORK) up --detach --no-deps --no-build $(ROLE_BOOTSTRAP)
@@ -68,6 +68,9 @@ roles-messages-check: $(ROLE_TOKEN)
 
 roles-settlement-check: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash verification/roles/check-settlement.sh $(ROLE_COMPOSE)
+
+roles-authority-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) python3 verification/roles/check-authority.py $(ROLE_COMPOSE)
 
 roles-compat-check:
 	@bash verification/roles/check-compatibility.sh "$(COMPAT_REF)"

@@ -32,9 +32,24 @@ services:
   brl-issuer:
     <<: *issuer
     user: "11008:11008"
-    command: [brl, --account, "${BRL_ACCOUNT:-}", --genesis, "${ISSUER_GENESIS:-}"]
+    # The issuer's decryption key opens every private BRL note. The service keeps its cursor
+    # and movement log next to the key. Like the participant APIs, the web demo serves it
+    # without a token.
+    command:
+      - brl
+      - --account
+      - "${BRL_ACCOUNT:-}"
+      - --genesis
+      - "${ISSUER_GENESIS:-}"
+      - --issuer-key
+      - /var/lib/lift/issuers/brl/issuer.key
+      - --state
+      - /var/lib/lift/issuers/brl/tracker
     environment:
       LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+      LIFT_DEMO_API: "1"
+    volumes:
+      - brl-issuer-state:/var/lib/lift/issuers/brl
 
   scd-web:
     <<: *web
