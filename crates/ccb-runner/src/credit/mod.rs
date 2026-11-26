@@ -8,8 +8,9 @@ mod confiscation;
 mod tracking;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -63,6 +64,8 @@ const COMMIT_TIMEOUT: Duration = Duration::from_secs(240);
 /// How long to wait for the network transaction builder to execute a network note.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_secs(2);
+/// How many recent blocks a run keeps in memory.
+const BLOCK_CACHE: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -116,6 +119,22 @@ pub async fn run(
     Ok(())
 }
 
+/// One executed step: a party's confirmed transaction, a transaction the network executed, or
+/// a transaction the chain's rules rejected.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Event {
+    pub step: u32,
+    /// What the step belongs to, such as the action a user started.
+    pub scope: String,
+    pub label: String,
+    /// `transaction`, `network` or `rejected`.
+    pub kind: &'static str,
+    pub account: String,
+    pub transaction: Option<String>,
+    pub block: Option<u32>,
+    pub detail: Option<String>,
+}
+
 /// A confirmed transaction of one party.
 pub(crate) struct Receipt {
     pub result: TransactionResult,
@@ -130,6 +149,10 @@ pub(crate) struct Net {
     /// Taken out only while the distributor's own transaction runs.
     distributor: Option<Actor>,
     step: u32,
+    /// Every step so far, in order. Shared so that an observer can follow a run.
+    pub events: Arc<Mutex<Vec<Event>>>,
+    pub scope: String,
+    blocks: Mutex<BTreeMap<u32, SignedBlock>>,
 }
 
 impl Net {
@@ -152,6 +175,9 @@ impl Net {
             fee_faucet,
             distributor: Some(distributor),
             step: 0,
+            events: Arc::default(),
+            scope: String::new(),
+            blocks: Mutex::default(),
         })
     }
 
@@ -159,17 +185,60 @@ impl Net {
         self.ledger.rpc()
     }
 
+    fn record(
+        &self,
+        label: &str,
+        kind: &'static str,
+        account: AccountId,
+        transaction: Option<TransactionId>,
+        block: Option<BlockNumber>,
+        detail: Option<String>,
+    ) {
+        self.events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(Event {
+                step: self.step,
+                scope: self.scope.clone(),
+                label: label.to_owned(),
+                kind,
+                account: account.to_hex(),
+                transaction: transaction.map(|id| id.to_string()),
+                block: block.map(|block| block.as_u32()),
+                detail,
+            });
+    }
+
     pub async fn tip(&self) -> Result<BlockNumber> {
         let (header, _) = self.rpc().get_block_header_by_number(None, false).await?;
         Ok(header.block_num())
     }
 
+    /// A committed block. Blocks do not change, so each one is requested once.
     pub async fn block(&self, number: BlockNumber) -> Result<SignedBlock> {
+        let cached = |blocks: &Mutex<BTreeMap<u32, SignedBlock>>| {
+            blocks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&number.as_u32())
+                .cloned()
+        };
+        if let Some(block) = cached(&self.blocks) {
+            return Ok(block);
+        }
         let (block, _) = self.rpc().get_block_by_number(number, false).await?;
         ensure!(
             block.header().block_num() == number,
             "node returned a different block"
         );
+        let mut blocks = self
+            .blocks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while blocks.len() >= BLOCK_CACHE {
+            blocks.pop_first();
+        }
+        blocks.insert(number.as_u32(), block.clone());
         Ok(block)
     }
 
@@ -200,15 +269,27 @@ impl Net {
         party: &mut Actor,
         request: TransactionRequest,
     ) -> Result<Receipt> {
+        self.attempt(label, party, request)
+            .await?
+            .with_context(|| format!("executing {label}"))
+    }
+
+    /// Like [`Self::submit`], but a transaction that does not execute is not a failure of the
+    /// run: the inner error is the executor's, for a caller that reports rejections.
+    pub async fn attempt(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        request: TransactionRequest,
+    ) -> Result<Result<Receipt, anyhow::Error>> {
         self.step += 1;
         let step = format!("{:02}-{label}", self.step);
         party.client.sync_state().await?;
         let started = Instant::now();
-        let result = party
-            .client
-            .execute_transaction(party.id, request)
-            .await
-            .with_context(|| format!("executing {label}"))?;
+        let result = match party.client.execute_transaction(party.id, request).await {
+            Ok(result) => result,
+            Err(error) => return Ok(Err(error.into())),
+        };
         let proof = party.client.prove_transaction(&result).await?;
         // Record the transaction before the node admits it.
         save(
@@ -253,7 +334,15 @@ impl Net {
         };
         crate::confirm_transaction(self.rpc(), result.id().as_word(), block.as_u32()).await?;
         println!("{step}  tx {}  block {block}", result.id());
-        Ok(Receipt { result, block })
+        self.record(
+            label,
+            "transaction",
+            party.id,
+            Some(result.id()),
+            Some(block),
+            None,
+        );
+        Ok(Ok(Receipt { result, block }))
     }
 
     /// Execute a party's transaction that the chain's rules must reject, and return the
@@ -274,20 +363,23 @@ impl Net {
             ),
             Err(error) => anyhow::Error::from(error),
         };
-        // The executor names an assertion by its message only if it knows the source of the
-        // failing code, which it does for the standards library and not for the stablecoin's
-        // own policy component. The error code is derived from the message and always there.
-        let code = MasmError::new(expected.to_owned())
-            .code()
-            .as_canonical_u64();
-        let text = format!("{error:#} {error:?}");
+        let code = error_code(expected);
         ensure!(
-            text.contains(expected) || text.contains(&format!("error code: {code}")),
-            "{label}: rejected for a different reason than `{expected}` (error code {code}): {text}"
+            is_rejection(&error, expected),
+            "{label}: rejected for a different reason than `{expected}` (error code {code}): \
+             {error:#} {error:?}"
         );
         println!(
             "{:02}-{label}  rejected: {expected} (error code {code})",
             self.step
+        );
+        self.record(
+            label,
+            "rejected",
+            party.id,
+            None,
+            None,
+            Some(expected.to_owned()),
         );
         Ok(())
     }
@@ -441,6 +533,14 @@ impl Net {
             "{:02}-{label}  network tx {transaction}  block {block}",
             self.step
         );
+        self.record(
+            label,
+            "network",
+            account,
+            Some(transaction),
+            Some(block),
+            None,
+        );
         Ok((transaction, block))
     }
 
@@ -474,31 +574,12 @@ impl Net {
         let mut next = from.as_u32();
         loop {
             let tip = self.tip().await?.as_u32();
-            while next <= tip {
-                let block = self.block(next.into()).await?;
-                let mut found = None;
-                for (_, output) in block.body().output_notes() {
-                    let OutputNote::Private(output) = output else {
-                        continue;
-                    };
-                    if same_details(expected, output.header()) {
-                        ensure!(
-                            found.is_none(),
-                            "{label}: block {next} holds the derived note more than once"
-                        );
-                        let note = sealed(expected, output.attachments());
-                        ensure!(
-                            note.id() == output.id(),
-                            "{label}: the on-chain note differs from the derived one"
-                        );
-                        found = Some(note);
-                    }
+            if next <= tip {
+                if let Some(found) = self.find(label, expected, next, tip).await? {
+                    println!("{label}  note {}  block {}", found.0.id(), found.1);
+                    return Ok(found);
                 }
-                if let Some(note) = found {
-                    println!("{label}  note {}  block {next}", note.id());
-                    return Ok((note, next.into()));
-                }
-                next += 1;
+                next = tip + 1;
             }
             ensure!(
                 Instant::now() < deadline,
@@ -506,6 +587,42 @@ impl Net {
             );
             sleep(POLL).await;
         }
+    }
+
+    /// Look in blocks `from..=through` for the private note a party derived, without waiting
+    /// for it. See [`Self::watch_for`].
+    pub async fn find(
+        &self,
+        label: &str,
+        expected: &Note,
+        from: u32,
+        through: u32,
+    ) -> Result<Option<(Note, BlockNumber)>> {
+        for number in from..=through {
+            let block = self.block(number.into()).await?;
+            let mut found = None;
+            for (_, output) in block.body().output_notes() {
+                let OutputNote::Private(output) = output else {
+                    continue;
+                };
+                if same_details(expected, output.header()) {
+                    ensure!(
+                        found.is_none(),
+                        "{label}: block {number} holds the derived note more than once"
+                    );
+                    let note = sealed(expected, output.attachments());
+                    ensure!(
+                        note.id() == output.id(),
+                        "{label}: the on-chain note differs from the derived one"
+                    );
+                    found = Some(note);
+                }
+            }
+            if let Some(note) = found {
+                return Ok(Some((note, number.into())));
+            }
+        }
+        Ok(None)
     }
 
     /// Check that the block holds only a commitment to the private account's new state, and
@@ -674,6 +791,20 @@ impl IssuerView<'_> {
         };
         Ok(note)
     }
+}
+
+fn error_code(message: &str) -> u64 {
+    MasmError::new(message.to_owned()).code().as_canonical_u64()
+}
+
+/// Whether the executor's `error` is the assertion with the message `expected`.
+///
+/// The executor names an assertion by its message only if it knows the source of the failing
+/// code, which it does for the standards library and not for the stablecoin's own policy
+/// component. The error code is derived from the message and always there.
+pub(crate) fn is_rejection(error: &anyhow::Error, expected: &str) -> bool {
+    let text = format!("{error:#} {error:?}");
+    text.contains(expected) || text.contains(&format!("error code: {}", error_code(expected)))
 }
 
 pub(crate) fn p2id(

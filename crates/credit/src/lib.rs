@@ -9,7 +9,9 @@
 //! [`terms`] derives every note of the flow from the agreed terms. [`faucets`] builds the two
 //! faucets, including the stablecoin's composed send policy. [`issuer`] is what the stablecoin
 //! issuer does: its administrative notes and what it reads from the chain with its key.
+//! [`sale`] is the sale of a bond to another investor, which the protocol's test does not have.
 
 pub mod faucets;
 pub mod issuer;
+pub mod sale;
 pub mod terms;

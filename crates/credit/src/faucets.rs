@@ -14,8 +14,8 @@ use miden_standards::account::faucets::{
 };
 use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 use miden_standards::account::policies::{
-    BasicBlocklist, BlocklistManager, BurnPolicy, MintPolicy, ReceivePolicy, SendPolicy,
-    SupplyRestrictionManager, SupplyRestrictionPolicy, SupplyRestrictionStorage,
+    BasicBlocklist, BlocklistManager, BlocklistStorage, BurnPolicy, MintPolicy, ReceivePolicy,
+    SendPolicy, SupplyRestrictionManager, SupplyRestrictionPolicy, SupplyRestrictionStorage,
     TokenPolicyManager,
 };
 use miden_standards::code_builder::CodeBuilder;
@@ -202,4 +202,29 @@ pub fn restricted_amounts(
         AssetAmount::try_from(restricted[0])?,
         AssetAmount::try_from(restricted[1])?,
     ))
+}
+
+/// Whether `holder_id` is on the stablecoin faucet's blocklist.
+pub fn is_blocked(stablecoin_faucet: &Account, holder_id: AccountId) -> Result<bool> {
+    let key = StorageMapKey::new(AccountIdKey::from(holder_id).as_word());
+    // a blocked account's entry is [1, 0, 0, 0], and an unset entry is the zero word
+    let entry = stablecoin_faucet
+        .storage()
+        .get_map_item(BlocklistStorage::blocked_accounts_slot(), key)?;
+    Ok(entry != miden_protocol::Word::empty())
+}
+
+/// How the faucet's public storage records the bond with this commitment: `not issued`,
+/// `issued` or `burned`.
+pub fn bond_status(
+    nft_faucet: &Account,
+    bond_commitment: miden_protocol::Word,
+) -> Result<&'static str> {
+    Ok(
+        match NonFungibleFaucet::get_asset_status(nft_faucet.storage(), bond_commitment)? {
+            AssetStatus::NotIssued => "not issued",
+            AssetStatus::Issued => "issued",
+            AssetStatus::Burned => "burned",
+        },
+    )
 }

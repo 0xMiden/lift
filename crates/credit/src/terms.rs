@@ -144,10 +144,17 @@ impl CreditTerms {
         Ok(mint_note.into())
     }
 
-    /// The public BURN note the bond holder creates when filling the repayment note.
+    /// The public BURN note the creditor creates when filling the repayment note.
     pub fn burn_note(&self) -> Result<Note> {
+        self.burn_note_by(self.creditor_id)
+    }
+
+    /// The public BURN note `holder_id` creates when filling the repayment note. The repayment
+    /// note fixes the BURN note's recipient, tag and attachments and not its sender, so whoever
+    /// holds the bond can fill it.
+    pub fn burn_note_by(&self, holder_id: AccountId) -> Result<Note> {
         let burn_note = BurnNote::builder()
-            .sender(self.creditor_id)
+            .sender(holder_id)
             .asset(self.bond())
             .serial_number(self.serial_number(CreditNote::Burn))
             .build()?;
