@@ -2,7 +2,7 @@
 pub mod credit;
 pub mod e2e;
 pub mod files;
-mod handoff;
+pub(crate) mod handoff;
 pub mod ledger;
 pub mod provision;
 pub mod setup;

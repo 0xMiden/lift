@@ -4,22 +4,31 @@
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{faucets::bond_status, terms::CreditTerms};
 use miden_protocol::{Word, account::AccountId, asset::AssetAmount, block::BlockNumber};
+use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Net, send_request},
+    codec::wire,
     messages::{Envelope, Message, Role},
     views::{LoanView, PartyView},
     wallet::Done,
 };
 use crate::ledger::Actor;
 
+#[derive(Deserialize, Serialize)]
 struct Loan {
+    #[serde(with = "wire")]
     terms: CreditTerms,
     accepted: bool,
     /// The block of the MINT note, once it is sent.
-    mint_block: Option<BlockNumber>,
+    mint_block: Option<u32>,
     /// How the faucet's public storage records the bond, as last read.
+    #[serde(skip, default = "not_issued")]
     bond_status: &'static str,
+}
+
+fn not_issued() -> &'static str {
+    "not issued"
 }
 
 pub(super) struct Originator {
@@ -44,6 +53,16 @@ impl Originator {
             .iter_mut()
             .find(|loan| loan.terms.bond_commitment() == id)
             .context("the originator has no such loan")
+    }
+
+    /// What the originator has to keep across a restart.
+    pub fn save(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(&self.loans)?)
+    }
+
+    pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
+        self.loans = serde_json::from_value(saved)?;
+        Ok(())
     }
 
     /// Propose a loan to the borrower and to the fund named as creditor. Nothing goes
@@ -116,9 +135,12 @@ impl Originator {
         ensure!(accepted, "the borrower has not accepted the terms");
         let issue_note = terms.issue_note()?;
         let mint_note = terms.mint_note(&issue_note)?;
-        let sent = match mint_block {
-            Some(block) => block,
-            None => {
+        let published = net.rpc().get_note_by_id(mint_note.id()).await.ok();
+        let sent = match (mint_block, published) {
+            (Some(block), _) => BlockNumber::from(block),
+            // sent before a restart that lost the record of it
+            (None, Some(note)) => note.inclusion_proof().location().block_num(),
+            (None, None) => {
                 let request = send_request(
                     std::slice::from_ref(&mint_note),
                     self.actor.id,
@@ -128,10 +150,10 @@ impl Originator {
                     .submit("originator-sends-mint-note", &mut self.actor, request)
                     .await?;
                 net.verify_private_update(&self.actor, sent.block).await?;
-                self.loan(id)?.mint_block = Some(sent.block);
                 sent.block
             }
         };
+        self.loan(id)?.mint_block = Some(sent.as_u32());
         let (_, minted_at) = net
             .network_transaction(
                 "faucet-mints-bond-into-issue-note",

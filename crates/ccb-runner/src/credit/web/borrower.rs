@@ -4,21 +4,26 @@
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::terms::CreditTerms;
 use miden_protocol::{Word, note::Note};
+use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Net, send_request},
+    codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::terms_view,
     views::{LoanView, PartyView},
     wallet::{Done, Wallet},
 };
 
+#[derive(Deserialize, Serialize)]
 struct Loan {
+    #[serde(with = "wire")]
     terms: CreditTerms,
     accepted: bool,
     /// The first block the borrower has not searched for the loan note.
     cursor: u32,
     /// The loan note as the chain recorded it, once the borrower found it.
+    #[serde(with = "wire_opt")]
     loan_note: Option<Note>,
     drawn: bool,
     repaid: bool,
@@ -44,6 +49,16 @@ impl Borrower {
             .context("the borrower has no such loan")
     }
 
+    /// What the borrower has to keep across a restart, apart from its wallet's notes.
+    pub fn save(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(&self.loans)?)
+    }
+
+    pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
+        self.loans = serde_json::from_value(saved)?;
+        Ok(())
+    }
+
     /// `tip` is the chain tip at the time of the message, from which the borrower watches.
     pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<()> {
         match (from, message) {
@@ -52,6 +67,10 @@ impl Borrower {
                     terms.borrower_id == self.wallet.id(),
                     "the terms name another borrower"
                 );
+                if self.loan(terms.bond_commitment()).is_ok() {
+                    // the same terms again
+                    return Ok(());
+                }
                 self.loans.push(Loan {
                     terms,
                     accepted: false,
@@ -63,7 +82,7 @@ impl Borrower {
                 Ok(())
             }
             (_, Message::Payment { note }) => {
-                self.wallet.inbox.push(note);
+                self.wallet.accept(note);
                 Ok(())
             }
             (_, message) => bail!("the borrower does not expect a {} message", message.kind()),
@@ -140,6 +159,11 @@ impl Borrower {
     /// note from the terms and recognizes it by its contents.
     pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<()> {
         for loan in &mut self.loans {
+            if let (Some(note), false) = (&loan.loan_note, loan.drawn) {
+                // The borrower's own transaction reveals the note's nullifier. Seeing it
+                // on-chain also recovers a loan taken just before a restart.
+                loan.drawn = net.spent_at(note.nullifier(), 0.into()).await?.is_some();
+            }
             if loan.loan_note.is_some() || loan.cursor > tip {
                 continue;
             }

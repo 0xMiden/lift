@@ -18,9 +18,11 @@ use miden_protocol::{
     transaction::{OutputNote, PrivateOutputNote},
 };
 use miden_standards::note::{EncryptedAssetsAttachment, config::BlocklistConfig};
+use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Net, Stablecoin},
+    codec::wire,
     messages::{Envelope, Message, Role},
     views::{AuthorityView, CustomerView, MintedView, NoteView},
     wallet::Done,
@@ -35,6 +37,7 @@ pub(super) enum Scope {
     Since(u32),
 }
 
+#[derive(Deserialize, Serialize)]
 enum Reading {
     /// Seen in a block and not decrypted.
     Sealed,
@@ -42,13 +45,16 @@ enum Reading {
     NotOurs,
     Decrypted {
         amount: u64,
+        #[serde(with = "wire")]
         nullifier: Nullifier,
         /// The block, account and transaction that revealed the nullifier.
         spent: Option<(u32, Option<String>, Option<String>)>,
     },
 }
 
+#[derive(Deserialize, Serialize)]
 struct Seen {
+    #[serde(with = "wire")]
     note: PrivateOutputNote,
     block: u32,
     transaction: Option<String>,
@@ -79,6 +85,25 @@ impl Authority {
             minted: Vec::new(),
             pending_remint: 0,
         }
+    }
+
+    /// What the issuer has to keep across a restart: how far it read, what it saw and
+    /// decrypted, and what it minted and confiscated.
+    pub fn save(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::json!({
+            "next": self.next,
+            "seen": self.seen,
+            "minted": self.minted,
+            "pendingRemint": self.pending_remint,
+        }))
+    }
+
+    pub fn restore(&mut self, mut saved: serde_json::Value) -> Result<()> {
+        self.next = serde_json::from_value(saved["next"].take())?;
+        self.seen = serde_json::from_value(saved["seen"].take())?;
+        self.minted = serde_json::from_value(saved["minted"].take())?;
+        self.pending_remint = serde_json::from_value(saved["pendingRemint"].take())?;
+        Ok(())
     }
 
     /// Have the faucet mint `amount` into a public note for an account, and tell its holder.

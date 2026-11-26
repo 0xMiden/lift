@@ -13,16 +13,20 @@ use miden_protocol::{
     transaction::RawOutputNote,
 };
 use miden_standards::note::NetworkNoteExt;
+use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Net, consume_request, non_fee_outputs, send_request},
+    codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::terms_view,
     views::{LoanView, PartyView, SaleView},
     wallet::{Done, Wallet},
 };
 
+#[derive(Deserialize, Serialize)]
 struct Sale {
+    #[serde(with = "wire")]
     sale: BondSale,
     /// The seller sent the sale note, or the buyer saw it on-chain.
     on_chain: bool,
@@ -32,7 +36,9 @@ struct Sale {
     cursor: u32,
 }
 
+#[derive(Deserialize, Serialize)]
 struct Loan {
+    #[serde(with = "wire")]
     terms: CreditTerms,
     /// The block from which the repayment can be on-chain.
     since: u32,
@@ -43,8 +49,9 @@ struct Loan {
     /// Whether the fund's own copy of its account holds the bond.
     holds: bool,
     /// The repayment note as the chain recorded it, once the fund found it.
+    #[serde(with = "wire_opt")]
     repayment: Option<Note>,
-    redeemed_block: Option<BlockNumber>,
+    redeemed_block: Option<u32>,
     burned: bool,
     selling: Option<Sale>,
     buying: Option<Sale>,
@@ -74,6 +81,16 @@ impl Fund {
             .context("the fund has no such loan")
     }
 
+    /// What the fund has to keep across a restart, apart from its wallet's notes.
+    pub fn save(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(&self.loans)?)
+    }
+
+    pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
+        self.loans = serde_json::from_value(saved)?;
+        Ok(())
+    }
+
     /// `tip` is the chain tip at the time of the message, from which the fund watches.
     pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<()> {
         let me = self.wallet.id();
@@ -93,7 +110,9 @@ impl Fund {
         match (from, message) {
             (Role::Originator, Message::Terms { terms }) => {
                 ensure!(terms.creditor_id == me, "the terms name another creditor");
-                self.loans.push(new(terms, tip));
+                if self.loan(terms.bond_commitment()).is_err() {
+                    self.loans.push(new(terms, tip));
+                }
                 Ok(())
             }
             (Role::Creditor | Role::Investor, Message::SaleOffer { terms, sale, since }) => {
@@ -114,7 +133,7 @@ impl Fund {
                 Ok(())
             }
             (_, Message::Payment { note }) => {
-                self.wallet.inbox.push(note);
+                self.wallet.accept(note);
                 Ok(())
             }
             (_, message) => bail!("a fund does not expect a {} message", message.kind()),
@@ -181,7 +200,7 @@ impl Fund {
         };
         let burn_note = terms.burn_note_by(me)?;
         let redeemed = match redeemed {
-            Some(block) => block,
+            Some(block) => BlockNumber::from(block),
             None => {
                 let repayment =
                     repayment.context("the fund has not found the repayment note on-chain")?;
@@ -207,7 +226,7 @@ impl Fund {
                     "the BURN note differs from the terms"
                 );
                 let loan = self.loan(id)?;
-                loan.redeemed_block = Some(redeemed.block);
+                loan.redeemed_block = Some(redeemed.block.as_u32());
                 loan.holds = false;
                 redeemed.block
             }
@@ -347,6 +366,8 @@ impl Fund {
                 .vault()
                 .get(Asset::from(terms.bond()).id())
                 .is_some();
+            // holding the bond shows that the fund filled the issue note, also after a restart
+            loan.funded |= loan.holds && terms.creditor_id == me;
             if terms.creditor_id == me && !loan.funded && !loan.issue_seen {
                 let id = terms.issue_note()?.id();
                 loan.issue_seen = net.rpc().get_note_by_id(id).await.is_ok();

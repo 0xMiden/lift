@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{messages::Role, wallet::Unclaimed};
 
@@ -92,7 +92,7 @@ pub(super) struct CustomerView {
 }
 
 /// A mint the issuer ordered.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct MintedView {
     pub account: String,
     pub amount: u64,

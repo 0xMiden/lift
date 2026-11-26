@@ -1,15 +1,18 @@
 //! What one role tells another off-chain.
 //!
 //! A role never reads another role's state. Everything it learns from a counterparty arrives
-//! as a [`Message`] in an [`Envelope`], which the desk hands from the sender's outbox to the
-//! recipient's `receive`. With the roles in one process the hand-over is a function call. With
-//! one process per role it is where the signed and encrypted peer messages go.
+//! as a [`Message`] in an [`Envelope`]. With the roles in one process, the desk hands it from
+//! the sender's outbox to the recipient's `receive`. With one process per role it travels as a
+//! signed and encrypted envelope over HTTP (see [`super::transport`]), and the recipient
+//! accepts it only from a role that may send that kind of message.
 
+use anyhow::{Context, Result, bail, ensure};
+use drex_atomic_ccb::offer::decode_message;
 use drex_credit::{sale::BondSale, terms::CreditTerms};
-use miden_protocol::{Word, block::BlockNumber, note::Note};
-use serde::Serialize;
+use miden_protocol::{Word, block::BlockNumber, note::Note, utils::serde::Serializable};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Role {
     /// Proposes loans and controls the network faucet of the bonds.
@@ -72,7 +75,83 @@ pub(super) enum Message {
     Payment { note: Note },
 }
 
+/// The kinds of message, as the envelope names them.
+const KINDS: [&str; 4] = ["terms", "acceptance", "sale-offer", "payment"];
+
 impl Message {
+    /// Whether `sender` may send this kind of message to `recipient`. A recipient rejects
+    /// every other envelope, whoever signed it.
+    pub fn allowed(kind: &str, sender: Role, recipient: Role) -> bool {
+        use Role::{Authority, Borrower, Creditor, Investor, Originator};
+        let holds_stablecoins = |role| !matches!(role, Originator | Authority);
+        match kind {
+            "terms" => sender == Originator && matches!(recipient, Borrower | Creditor | Investor),
+            "acceptance" => sender == Borrower && recipient == Originator,
+            "sale-offer" => matches!(
+                (sender, recipient),
+                (Creditor, Investor) | (Investor, Creditor)
+            ),
+            // a mint from the issuer, or a payment from another account holder
+            "payment" => {
+                holds_stablecoins(recipient)
+                    && sender != recipient
+                    && (sender == Authority || holds_stablecoins(sender))
+            }
+            _ => false,
+        }
+    }
+
+    /// The envelope's tag: the kind of message and the role that claims to send it. The
+    /// sender's signature covers the tag.
+    pub fn tag(&self, sender: Role) -> u8 {
+        let kind = KINDS.iter().position(|kind| *kind == self.kind());
+        (kind.unwrap_or(0) as u8) << 4 | sender as u8
+    }
+
+    /// The kind and the claimed sender in an envelope's tag.
+    pub fn read_tag(tag: u8) -> Result<(&'static str, Role)> {
+        let kind = KINDS
+            .get(usize::from(tag >> 4))
+            .context("unknown kind of credit message")?;
+        let sender = Role::ALL
+            .get(usize::from(tag & 0x0f))
+            .context("unknown sender role")?;
+        Ok((kind, *sender))
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Terms { terms } => terms.to_bytes(),
+            Self::Acceptance { loan } => loan.to_bytes(),
+            Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
+            Self::Payment { note } => note.to_bytes(),
+        }
+    }
+
+    pub fn from_bytes(kind: &str, bytes: &[u8]) -> Result<Self> {
+        Ok(match kind {
+            "terms" => Self::Terms {
+                terms: decode_message(bytes)?,
+            },
+            "acceptance" => Self::Acceptance {
+                loan: decode_message(bytes)?,
+            },
+            "sale-offer" => {
+                let (terms, (sale, since)): (CreditTerms, (BondSale, u32)) = decode_message(bytes)?;
+                ensure!(sale.bond == terms.bond(), "the sale is of another bond");
+                Self::SaleOffer {
+                    terms,
+                    sale,
+                    since: since.into(),
+                }
+            }
+            "payment" => Self::Payment {
+                note: decode_message(bytes)?,
+            },
+            other => bail!("unknown kind of credit message `{other}`"),
+        })
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Terms { .. } => "terms",

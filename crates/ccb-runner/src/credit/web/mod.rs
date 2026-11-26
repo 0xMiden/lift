@@ -21,9 +21,14 @@
 
 mod authority;
 mod borrower;
+mod codec;
+mod enroll;
 mod fund;
 mod messages;
+mod observer;
 mod originator;
+mod role;
+mod transport;
 mod views;
 mod wallet;
 
@@ -62,6 +67,11 @@ use self::{
     originator::Originator,
     views::{AuthorityView, PartyView, Phase, Snapshot, SyncView},
     wallet::{Done, Wallet},
+};
+pub use self::{
+    enroll::{bootstrap, provision},
+    observer::observe,
+    role::{check_forgery, serve},
 };
 use super::{Event, Net, Stablecoin};
 use crate::files::private_dir;
@@ -694,8 +704,8 @@ impl Desk {
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
                 (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
                 (Role::Investor, message) => self.investor.receive(from, message, tip)?,
-                (Role::Holder, Message::Payment { note }) => self.holder.inbox.push(note),
-                (Role::Recovery, Message::Payment { note }) => self.recovery.inbox.push(note),
+                (Role::Holder, Message::Payment { note }) => self.holder.accept(note),
+                (Role::Recovery, Message::Payment { note }) => self.recovery.accept(note),
                 (to, message) => {
                     bail!(
                         "the {} does not expect a {} message",
@@ -996,7 +1006,7 @@ impl Service {
                     started_at: now(),
                 });
             }
-            let mut desk = match provision(&config, events).await {
+            let mut desk = match provision_desk(&config, events).await {
                 Ok((desk, snapshot)) => {
                     self.finish(
                         "confirmed",
@@ -1062,7 +1072,10 @@ impl Service {
     }
 }
 
-async fn provision(config: &Config, events: Arc<Mutex<Vec<Event>>>) -> Result<(Desk, Snapshot)> {
+async fn provision_desk(
+    config: &Config,
+    events: Arc<Mutex<Vec<Event>>>,
+) -> Result<(Desk, Snapshot)> {
     private_dir(&config.state)?;
     // Scenarios of earlier runs cannot be resumed. Their accounts stay on the chain.
     for entry in fs::read_dir(&config.state)? {
@@ -1185,20 +1198,20 @@ fn presets() -> Value {
     ])
 }
 
-/// The state as each role knows it.
-fn view(inner: &Inner, log: &[Event]) -> Value {
-    let snapshot = &inner.snapshot;
-    let ready = snapshot.phase == Phase::Ready && inner.running.is_none();
+/// One role's part of the state: what it knows, the actions it can take now and why not the
+/// others, and how current it is. `busy` is whether a step that blocks it is running.
+fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
+    let ready = snapshot.phase == Phase::Ready && !busy;
     let allowed = |action: Action, params: &Params| -> Result<(), String> {
-        match (&inner.running, action) {
+        if busy {
             // a desk does not learn which step another desk runs
-            (Some(_), _) => Err("A step is running.".to_owned()),
-            _ => action.request(snapshot, params).map(|_| ()),
+            return Err("A step is running.".to_owned());
         }
+        action.request(snapshot, params).map(|_| ())
     };
-    // The actions a role can take that are not about one loan, with why not if not. An action
-    // that needs parameters is judged with those the page would send by default.
-    let actions = |role: Role, defaults: &Params| -> Vec<Value> {
+    // The actions the role can take that are not about one loan, with why not if not. An
+    // action that needs parameters is judged with those the page would send by default.
+    let actions = |defaults: &Params| -> Vec<Value> {
         Action::ALL
             .into_iter()
             .filter(|action| !action.on_loan() && action.actors().contains(&role))
@@ -1218,85 +1231,92 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
             })
             .collect()
     };
-    let party = |role: Role, defaults: &Params| -> Value {
-        let Some(party) = snapshot.party(role) else {
-            return Value::Null;
-        };
-        let mut party = party.clone();
-        for loan in &mut party.loans {
-            loan.actions = Action::ALL
-                .into_iter()
-                .filter(|action| action.on_loan() && action.actors().contains(&role))
-                .filter(|action| {
-                    let params = Params {
-                        actor: Some(role.name().into()),
-                        loan: Some(loan.id.clone()),
-                        ..Params::default()
-                    };
-                    ready && allowed(*action, &params).is_ok()
-                })
-                .map(Action::name)
-                .collect();
-        }
-        let mut value = json!(party);
-        value["role"] = json!(role);
-        value["sync"] = json!(snapshot.sync.get(&role));
-        value["actions"] = json!(actions(role, defaults));
-        value
-    };
-    let balance = |role: Role| snapshot.party(role).and_then(|party| party.balance);
-    let pay = |role: Role| Params {
-        amount: balance(role).filter(|balance| *balance > 0),
-        ..Params::default()
-    };
-    let propose = Params {
-        principal: Some(1000),
-        interest_percent: Some(5),
-        creditor: Some("creditor".into()),
-        ..Params::default()
-    };
 
-    let authority = &snapshot.authority;
-    let customers: Vec<Value> = authority
-        .customers
-        .iter()
-        .map(|customer| {
-            let mut value = json!(customer);
-            value["actions"] = [Action::Block, Action::Unblock, Action::Confiscate]
-                .into_iter()
-                .filter(|action| {
-                    let params = Params {
-                        target: Some(customer.role.name().into()),
-                        amount: Some(1),
-                        ..Params::default()
-                    };
-                    ready && allowed(*action, &params).is_ok()
-                })
-                .map(Action::name)
-                .collect();
-            value
-        })
-        .collect();
-    let mut authority_view = json!(authority);
-    authority_view["role"] = json!(Role::Authority);
-    authority_view["sync"] = json!(snapshot.sync.get(&Role::Authority));
-    authority_view["customers"] = json!(customers);
-    // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and no
-    // note of the NFT faucet, and no role sends it a message.
-    authority_view["loans"] = Value::Null;
-    authority_view["actions"] = json!(actions(
-        Role::Authority,
-        &Params {
+    if role == Role::Authority {
+        let authority = &snapshot.authority;
+        let customers: Vec<Value> = authority
+            .customers
+            .iter()
+            .map(|customer| {
+                let mut value = json!(customer);
+                value["actions"] = [Action::Block, Action::Unblock, Action::Confiscate]
+                    .into_iter()
+                    .filter(|action| {
+                        let params = Params {
+                            target: Some(customer.role.name().into()),
+                            amount: Some(1),
+                            ..Params::default()
+                        };
+                        ready && allowed(*action, &params).is_ok()
+                    })
+                    .map(Action::name)
+                    .collect();
+                value
+            })
+            .collect();
+        let mut view = json!(authority);
+        view["role"] = json!(role);
+        view["sync"] = json!(snapshot.sync.get(&role));
+        view["customers"] = json!(customers);
+        // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and
+        // no note of the NFT faucet, and no role sends it a message.
+        view["loans"] = Value::Null;
+        view["actions"] = json!(actions(&Params {
             target: Some("holder".into()),
             amount: Some(1),
             ..Params::default()
-        }
-    ));
+        }));
+        return view;
+    }
 
+    let Some(party) = snapshot.party(role) else {
+        return Value::Null;
+    };
+    let mut party = party.clone();
+    for loan in &mut party.loans {
+        loan.actions = Action::ALL
+            .into_iter()
+            .filter(|action| action.on_loan() && action.actors().contains(&role))
+            .filter(|action| {
+                let params = Params {
+                    actor: Some(role.name().into()),
+                    loan: Some(loan.id.clone()),
+                    ..Params::default()
+                };
+                ready && allowed(*action, &params).is_ok()
+            })
+            .map(Action::name)
+            .collect();
+    }
+    let defaults = match role {
+        Role::Originator => Params {
+            principal: Some(1000),
+            interest_percent: Some(5),
+            creditor: Some("creditor".into()),
+            ..Params::default()
+        },
+        _ => Params {
+            amount: party.balance.filter(|balance| *balance > 0),
+            ..Params::default()
+        },
+    };
+    let mut value = json!(party);
+    value["role"] = json!(role);
+    value["sync"] = json!(snapshot.sync.get(&role));
+    value["actions"] = json!(actions(&defaults));
+    if role == Role::Originator {
+        value["nftFaucet"] = json!(snapshot.nft_faucet);
+        value["stablecoin"] = json!(snapshot.authority.faucet);
+    }
+    value
+}
+
+/// The state as each role knows it.
+fn view(inner: &Inner, log: &[Event]) -> Value {
+    let snapshot = &inner.snapshot;
+    let busy = inner.running.is_some();
+    let authority = &snapshot.authority;
     let roles = if snapshot.phase == Phase::Ready {
-        let mut originator = party(Role::Originator, &propose);
-        originator["nftFaucet"] = json!(snapshot.nft_faucet);
-        originator["stablecoin"] = json!(authority.faucet);
         let accounts = |roles: &[Role]| -> Vec<Value> {
             roles
                 .iter()
@@ -1307,14 +1327,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
                 })
                 .collect()
         };
-        json!({
-            "originator": originator,
-            "creditor": party(Role::Creditor, &pay(Role::Creditor)),
-            "investor": party(Role::Investor, &pay(Role::Investor)),
-            "borrower": party(Role::Borrower, &pay(Role::Borrower)),
-            "holder": party(Role::Holder, &pay(Role::Holder)),
-            "recovery": party(Role::Recovery, &pay(Role::Recovery)),
-            "authority": authority_view,
+        let mut roles = json!({
             // what anyone reads from the chain
             "network": {
                 "block": snapshot.tip,
@@ -1328,11 +1341,15 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
                     Role::Borrower,
                 ]),
             },
-        })
+        });
+        for role in Role::ALL {
+            roles[role.name()] = role_json(snapshot, role, busy);
+        }
+        roles
     } else {
         Value::Null
     };
-    let reset = allowed(Action::Reset, &Params::default()).err();
+    let reset = busy.then(|| "A step is running.".to_owned());
     json!({
         "service": "credit-demo",
         "scenario": inner.scenario,

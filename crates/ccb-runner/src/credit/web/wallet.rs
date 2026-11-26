@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use super::{
     super::{Net, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
+    codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
 };
 use crate::ledger::Actor;
@@ -141,6 +142,41 @@ impl Wallet {
 
     pub fn unclaimed(&self) -> Vec<Unclaimed> {
         unclaimed(&self.inbox, self.stablecoin)
+    }
+
+    /// The notes the wallet was told about and has not consumed, to keep across a restart.
+    pub fn save(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(
+            self.inbox.iter().map(to_hex).collect::<Vec<_>>(),
+        )?)
+    }
+
+    pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
+        self.inbox = serde_json::from_value::<Vec<String>>(saved)?
+            .iter()
+            .map(|note| from_hex(note))
+            .collect::<Result<_>>()?;
+        Ok(())
+    }
+
+    /// Take a note the wallet was told about, once.
+    pub fn accept(&mut self, note: Note) {
+        if self.inbox.iter().all(|known| known.id() != note.id()) {
+            self.inbox.push(note);
+        }
+    }
+
+    /// Forget the notes whose nullifiers are on-chain: the wallet consumed them, possibly
+    /// just before a restart.
+    pub async fn prune(&mut self, net: &Net) -> Result<()> {
+        let mut unspent = Vec::new();
+        for note in std::mem::take(&mut self.inbox) {
+            if net.spent_at(note.nullifier(), 0.into()).await?.is_none() {
+                unspent.push(note);
+            }
+        }
+        self.inbox = unspent;
+        Ok(())
     }
 
     /// Pay `amount` to `target` in a private note, and tell the recipient its details if the

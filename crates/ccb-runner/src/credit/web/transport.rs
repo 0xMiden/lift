@@ -1,0 +1,450 @@
+//! Messages between role backends: signed by the sender, encrypted to the recipient, sent over
+//! HTTP to the recipient's `POST /messages`.
+//!
+//! The envelope is the one the LIFT participants use ([`drex_atomic_ccb::messages::Identity`]),
+//! under its own domain. Its tag names the kind of message and the role that claims to send
+//! it. A recipient opens an envelope only if that role may send that kind to it and the
+//! signature verifies under the key enrolled for that role. The signature covers the chain,
+//! the tag, the recipient's key and the payload.
+//!
+//! A role seals a message into its outbox before sending it, and resends it until the
+//! recipient acknowledges it, so a peer that is down or busy only delays a message.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, ensure};
+use axum::{body::Bytes, http::StatusCode};
+use drex_atomic_ccb::messages::{Contact, Identity};
+use drex_participant::{
+    files::{private_dir, save},
+    http::HttpClient,
+};
+use miden_protocol::{
+    Hasher, Word,
+    account::AccountId,
+    crypto::dsa::eddsa_25519_sha512::PublicKey,
+    utils::{hex_to_bytes, serde::Deserializable},
+};
+use serde::{Deserialize, Serialize};
+
+use super::messages::{Envelope, Message, Role};
+
+const DOMAIN: &[u8] = b"LIFT_CREDIT_MESSAGE_V1";
+const IDENTITY: &str = "message-identity.bin";
+pub(super) const PEER_FILE: &str = "peers.json";
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A role's public contact: its account, its message keys and where its backend listens.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ContactFile {
+    pub(super) role: Role,
+    pub(super) account: String,
+    signing_key: String,
+    encryption_key: String,
+    url: String,
+}
+
+/// What every enrolled role knows about the others and about the chain they share.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DirectoryFile {
+    pub(super) genesis: String,
+    /// The stablecoin's faucet, a public account.
+    pub(super) stablecoin: String,
+    /// A block before the stablecoin faucet's deployment, from which its issuer reads.
+    pub(super) first_block: u32,
+    pub(super) peers: Vec<ContactFile>,
+}
+
+pub(super) struct Peer {
+    pub role: Role,
+    pub account: AccountId,
+    keys: Contact,
+    url: String,
+}
+
+pub(super) struct Directory {
+    pub genesis: Word,
+    pub stablecoin: AccountId,
+    pub first_block: u32,
+    peers: Vec<Peer>,
+}
+
+impl ContactFile {
+    pub(super) fn new(role: Role, account: AccountId, keys: &Contact, url: &str) -> Self {
+        Self {
+            role,
+            account: account.to_hex(),
+            signing_key: keys.0.to_string(),
+            encryption_key: keys.1.to_string(),
+            url: url.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    fn peer(&self) -> Result<Peer> {
+        let key = |hex: &str| -> Result<PublicKey> {
+            Ok(PublicKey::read_from_bytes(&hex_to_bytes::<32>(hex)?)?)
+        };
+        ensure!(
+            self.url.starts_with("http://") && !self.url.contains(['?', '#', '@']),
+            "the {}'s address is not a plain HTTP base URL",
+            self.role.name()
+        );
+        Ok(Peer {
+            role: self.role,
+            account: AccountId::from_hex(&self.account)?,
+            keys: (key(&self.signing_key)?, key(&self.encryption_key)?),
+            url: self.url.clone(),
+        })
+    }
+}
+
+impl DirectoryFile {
+    /// Check that the directory names every role once, with distinct accounts and keys.
+    pub(super) fn validate(&self) -> Result<Directory> {
+        let peers = self
+            .peers
+            .iter()
+            .map(ContactFile::peer)
+            .collect::<Result<Vec<_>>>()?;
+        for role in Role::ALL {
+            ensure!(
+                peers.iter().filter(|peer| peer.role == role).count() == 1,
+                "the directory must name the {} exactly once",
+                role.name()
+            );
+        }
+        for (index, peer) in peers.iter().enumerate() {
+            ensure!(
+                peers[..index].iter().all(|other| {
+                    other.account != peer.account
+                        && other.keys.0 != peer.keys.0
+                        && other.keys.1 != peer.keys.1
+                }),
+                "enrolled roles must have distinct accounts and message keys"
+            );
+            // the issuer reads the balances of the two public accounts from the chain
+            let public = matches!(peer.role, Role::Holder | Role::Recovery);
+            ensure!(
+                peer.account.is_public() == public,
+                "the {}'s account has the wrong visibility",
+                peer.role.name()
+            );
+        }
+        Ok(Directory {
+            genesis: Word::try_from(self.genesis.as_str())?,
+            stablecoin: AccountId::from_hex(&self.stablecoin)?,
+            first_block: self.first_block,
+            peers,
+        })
+    }
+}
+
+impl Directory {
+    pub fn load(state: &Path) -> Result<Self> {
+        let bytes = fs::read(state.join(PEER_FILE)).context("reading the enrolled contacts")?;
+        serde_json::from_slice::<DirectoryFile>(&bytes)?.validate()
+    }
+
+    pub fn peer(&self, role: Role) -> Result<&Peer> {
+        self.peers
+            .iter()
+            .find(|peer| peer.role == role)
+            .with_context(|| format!("the {} is not enrolled", role.name()))
+    }
+
+    pub fn account(&self, role: Role) -> Result<AccountId> {
+        Ok(self.peer(role)?.account)
+    }
+}
+
+pub(super) fn load_or_create_identity(state: &Path) -> Result<Identity> {
+    let path = state.join(IDENTITY);
+    if path.try_exists()? {
+        return Identity::from_bytes(&fs::read(&path)?);
+    }
+    let identity = Identity::generate();
+    save(&path, &identity.to_bytes())?;
+    Ok(identity)
+}
+
+pub(super) struct Messenger {
+    pub role: Role,
+    state: PathBuf,
+    identity: Identity,
+    pub directory: Directory,
+    http: HttpClient,
+}
+
+impl Messenger {
+    pub fn load(state: &Path, role: Role) -> Result<Self> {
+        let identity = Identity::from_bytes(
+            &fs::read(state.join(IDENTITY)).context("reading the message identity")?,
+        )?;
+        let directory = Directory::load(state)?;
+        ensure!(
+            directory.peer(role)?.keys == identity.contact(),
+            "the local message identity differs from the enrolled keys"
+        );
+        private_dir(&state.join("outbox"))?;
+        private_dir(&state.join("inbox"))?;
+        Ok(Self {
+            role,
+            state: state.to_owned(),
+            identity,
+            directory,
+            http: HttpClient::default(),
+        })
+    }
+
+    /// Sign a message as `claimed` and encrypt it to `to`. A role's own messages claim its own
+    /// role. The checks seal as another role to show that a recipient rejects it.
+    pub fn seal_as(&self, claimed: Role, to: Role, message: &Message) -> Result<Vec<u8>> {
+        self.identity.seal_as(
+            DOMAIN,
+            self.directory.genesis,
+            message.tag(claimed),
+            &self.directory.peer(to)?.keys,
+            message.to_bytes(),
+        )
+    }
+
+    /// Put a message into the outbox. [`Self::deliver_pending`] sends it.
+    pub fn enqueue(&self, envelope: &Envelope) -> Result<()> {
+        ensure!(
+            envelope.from == self.role,
+            "a role sends only its own messages"
+        );
+        let bytes = self.seal_as(self.role, envelope.to, &envelope.message)?;
+        let name = format!(
+            "{}-{}.env",
+            envelope.to.name(),
+            Hasher::hash(&bytes).to_hex()
+        );
+        save(&self.state.join("outbox").join(name), &bytes)
+    }
+
+    fn outbox(&self) -> Result<Vec<(Role, PathBuf)>> {
+        let mut pending = Vec::new();
+        for entry in fs::read_dir(self.state.join("outbox"))? {
+            let path = entry?.path();
+            let recipient = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.ends_with(".env"))
+                .and_then(|name| name.split_once('-'))
+                .and_then(|(role, _)| Role::parse(role));
+            if let Some(recipient) = recipient {
+                pending.push((recipient, path));
+            }
+        }
+        pending.sort();
+        Ok(pending)
+    }
+
+    /// The messages not yet acknowledged by their recipients.
+    pub fn pending(&self) -> usize {
+        self.outbox().map_or(0, |pending| pending.len())
+    }
+
+    pub async fn post(&self, to: Role, envelope: Vec<u8>) -> Result<StatusCode> {
+        let url = format!("{}/messages", self.directory.peer(to)?.url);
+        let request = axum::http::Request::post(url).body(Bytes::from(envelope))?;
+        let (status, _) = self.http.send(request, DELIVERY_TIMEOUT).await?;
+        Ok(status)
+    }
+
+    /// Send every message in the outbox. An acknowledged one is kept as sent. One the
+    /// recipient rejects is set aside and reported. Every other one stays for the next call.
+    pub async fn deliver_pending(&self) -> Result<()> {
+        for (recipient, path) in self.outbox()? {
+            match self.post(recipient, fs::read(&path)?).await {
+                Ok(StatusCode::NO_CONTENT) => fs::rename(&path, path.with_extension("sent"))?,
+                Ok(StatusCode::BAD_REQUEST) => {
+                    eprintln!(
+                        "the {} rejected message {}",
+                        recipient.name(),
+                        path.display()
+                    );
+                    fs::rename(&path, path.with_extension("rejected"))?;
+                }
+                // the recipient is down or busy
+                Ok(_) | Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Open an envelope addressed to this role. It must be of a kind its claimed sender may
+    /// send to this role, and signed with the key enrolled for that sender.
+    pub fn open(&self, envelope: &[u8]) -> Result<(Word, Role, Message)> {
+        let mut route = None;
+        let (_, payload) =
+            self.identity
+                .open_as(DOMAIN, self.directory.genesis, envelope, |tag| {
+                    let (kind, sender) = Message::read_tag(tag)?;
+                    ensure!(
+                        Message::allowed(kind, sender, self.role),
+                        "the {} may not send a {kind} message to the {}",
+                        sender.name(),
+                        self.role.name()
+                    );
+                    route = Some((kind, sender));
+                    Ok(self.directory.peer(sender).ok().map(|peer| &peer.keys))
+                })?;
+        let (kind, sender) = route.context("the envelope has no route")?;
+        let message = Message::from_bytes(kind, &payload)?;
+        let id = Hasher::hash(envelope);
+        // keep what was accepted, by kind, next to the role's state
+        let dir = self.state.join("inbox").join(kind);
+        private_dir(&dir)?;
+        save(&dir.join(format!("{}.bin", id.to_hex())), &payload)?;
+        Ok((id, sender, message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use drex_credit::terms::CreditTerms;
+    use drex_participant::bootstrap::create_wallet;
+    use miden_protocol::{account::AccountType, asset::AssetAmount};
+
+    use super::*;
+
+    /// Enrol every role in its own directory and return each one's messenger.
+    fn enrolled(work: &Path) -> Result<Vec<Messenger>> {
+        let mut contacts = Vec::new();
+        for role in Role::ALL {
+            let state = work.join(role.name());
+            private_dir(&state)?;
+            let kind = match role {
+                Role::Holder | Role::Recovery => AccountType::Public,
+                _ => AccountType::Private,
+            };
+            let account = create_wallet(rand::random(), kind, None)?.account().id();
+            let identity = load_or_create_identity(&state)?;
+            let url = format!("http://credit-{}:57331", role.name());
+            contacts.push(ContactFile::new(role, account, &identity.contact(), &url));
+        }
+        let directory = DirectoryFile {
+            genesis: Word::empty().to_hex(),
+            stablecoin: contacts[0].account.clone(),
+            first_block: 0,
+            peers: contacts,
+        };
+        Role::ALL
+            .into_iter()
+            .map(|role| {
+                let state = work.join(role.name());
+                save(&state.join(PEER_FILE), &serde_json::to_vec(&directory)?)?;
+                Messenger::load(&state, role)
+            })
+            .collect()
+    }
+
+    fn terms(roles: &[Messenger]) -> Result<Message> {
+        let directory = &roles[0].directory;
+        Ok(Message::Terms {
+            terms: CreditTerms {
+                originator_id: directory.account(Role::Originator)?,
+                nft_faucet_id: directory.stablecoin,
+                stablecoin_faucet_id: directory.stablecoin,
+                borrower_id: directory.account(Role::Borrower)?,
+                creditor_id: directory.account(Role::Creditor)?,
+                principal: AssetAmount::new(1000)?,
+                interest_percent: 5,
+                salt: Word::empty(),
+            },
+        })
+    }
+
+    #[test]
+    fn a_message_is_accepted_only_from_the_role_that_may_send_its_kind() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let roles = enrolled(work.path())?;
+        let role = |role: Role| &roles[role as usize];
+        let message = terms(&roles)?;
+
+        // the originator's terms reach the fund, and only the fund can open them
+        let envelope =
+            role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &message)?;
+        let (_, sender, opened) = role(Role::Creditor).open(&envelope)?;
+        assert_eq!((sender, opened.kind()), (Role::Originator, "terms"));
+        assert!(role(Role::Investor).open(&envelope).is_err());
+        assert!(role(Role::Borrower).open(&envelope).is_err());
+
+        // the borrower cannot send terms, under its own role or claiming the originator's
+        for claimed in [Role::Borrower, Role::Originator] {
+            let forged = role(Role::Borrower).seal_as(claimed, Role::Creditor, &message)?;
+            let error = role(Role::Creditor)
+                .open(&forged)
+                .err()
+                .expect("forged terms");
+            let expected = match claimed {
+                Role::Borrower => "the borrower may not send a terms message to the creditor",
+                _ => "issuance message sender authentication failed",
+            };
+            assert_eq!(error.to_string(), expected);
+        }
+
+        // a changed envelope does not open
+        let mut tampered = envelope.clone();
+        *tampered.last_mut().expect("an envelope") ^= 1;
+        assert!(role(Role::Creditor).open(&tampered).is_err());
+
+        // only the borrower accepts, and only the originator hears it
+        let acceptance = Message::Acceptance {
+            loan: Word::empty(),
+        };
+        let sealed = role(Role::Borrower).seal_as(Role::Borrower, Role::Originator, &acceptance)?;
+        assert!(role(Role::Originator).open(&sealed).is_ok());
+        let forged = role(Role::Creditor).seal_as(Role::Creditor, Role::Originator, &acceptance)?;
+        assert!(role(Role::Originator).open(&forged).is_err());
+
+        // nobody sends the issuer anything
+        for kind in ["terms", "acceptance", "sale-offer", "payment"] {
+            for sender in Role::ALL {
+                assert!(!Message::allowed(kind, sender, Role::Authority), "{kind}");
+            }
+        }
+        assert!(Message::allowed("payment", Role::Authority, Role::Holder));
+        assert!(Message::allowed("payment", Role::Creditor, Role::Borrower));
+        assert!(!Message::allowed(
+            "payment",
+            Role::Originator,
+            Role::Borrower
+        ));
+        assert!(Message::allowed(
+            "sale-offer",
+            Role::Creditor,
+            Role::Investor
+        ));
+        assert!(!Message::allowed(
+            "sale-offer",
+            Role::Borrower,
+            Role::Investor
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_role_enqueues_only_its_own_messages() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let roles = enrolled(work.path())?;
+        let message = terms(&roles)?;
+        let originator = &roles[Role::Originator as usize];
+        let envelope = |from| Envelope {
+            from,
+            to: Role::Creditor,
+            message: Message::from_bytes("terms", &message.to_bytes()).expect("terms"),
+        };
+        assert!(originator.enqueue(&envelope(Role::Borrower)).is_err());
+        assert_eq!(originator.pending(), 0);
+        originator.enqueue(&envelope(Role::Originator))?;
+        assert_eq!(originator.pending(), 1);
+        Ok(())
+    }
+}
