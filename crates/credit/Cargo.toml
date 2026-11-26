@@ -1,0 +1,17 @@
+[package]
+name = "drex-credit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+miden-protocol.workspace = true
+miden-standards.workspace = true
+
+[dev-dependencies]
+miden-protocol = { workspace = true, features = ["testing"] }
+miden-testing = { workspace = true, features = ["std"] }
+miden-tx = { workspace = true, features = ["concurrent"] }
+rand = "0.10"
+tokio = { version = "1", features = ["macros", "rt"] }

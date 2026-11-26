@@ -3,6 +3,7 @@ members = [
     "crates/atomic-ccb",
     "crates/borrower",
     "crates/ccb-runner",
+    "crates/credit",
     "crates/fidc",
     "crates/participant",
     "crates/scd",

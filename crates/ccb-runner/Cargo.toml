@@ -10,6 +10,7 @@ anyhow.workspace = true
 clap.workspace = true
 drex-atomic-ccb = { path = "../atomic-ccb" }
 drex-borrower = { path = "../borrower" }
+drex-credit = { path = "../credit" }
 drex-fidc = { path = "../fidc" }
 drex-participant = { path = "../participant" }
 drex-scd = { path = "../scd" }

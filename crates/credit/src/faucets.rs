@@ -1,0 +1,206 @@
+//! The two faucets of the flow: the network faucet that issues the bond NFT and the stablecoin
+//! faucet with the composed send policy.
+
+use anyhow::{Context, Result};
+use miden_protocol::account::component::AccountComponentMetadata;
+use miden_protocol::account::{Account, AccountComponent, AccountId, StorageMapKey};
+use miden_protocol::asset::{AssetAmount, FungibleAsset, TokenSymbol};
+use miden_protocol::block::account_tree::AccountIdKey;
+use miden_protocol::note::NoteScriptRoot;
+use miden_standards::account::access::AccessControl;
+use miden_standards::account::auth::{AuthNetworkAccount, NetworkAccount};
+use miden_standards::account::faucets::{
+    AssetStatus, FungibleFaucet, NonFungibleFaucet, TokenName, create_network_non_fungible_faucet,
+};
+use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
+use miden_standards::account::policies::{
+    BasicBlocklist, BlocklistManager, BurnPolicy, MintPolicy, ReceivePolicy, SendPolicy,
+    SupplyRestrictionManager, SupplyRestrictionPolicy, SupplyRestrictionStorage,
+    TokenPolicyManager,
+};
+use miden_standards::code_builder::CodeBuilder;
+use miden_standards::note::config::{BlocklistConfigNote, SupplyRestrictionConfigNote};
+use miden_standards::note::{BurnNote, EncryptedAssetsIssuerKey, MintNote};
+
+/// The name of the component holding [`stablecoin_send_policy`].
+const SEND_POLICY_COMPONENT: &str = "drex::credit::stablecoin_send_policy";
+
+/// The message with which the send and receive policies reject a blocked account.
+pub const ERR_ACCOUNT_IS_BLOCKED: &str = "account is blocked";
+
+/// The message with which the send policy rejects a note that would spend frozen or
+/// confiscated amounts. The local stand-in raises it with the upstream message.
+pub const ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE: &str =
+    "transfer exceeds the balance of the account that is neither frozen nor confiscated";
+
+/// A fee policy manager that prices every note the account accepts at zero, in the chain's
+/// native fee asset.
+///
+/// The network auth prices the notes it consumes, as does the wallet creating a network note
+/// for the account, so every accepted script needs an entry.
+fn zero_fee_policy(
+    accepted: impl IntoIterator<Item = NoteScriptRoot>,
+    fee_faucet_id: AccountId,
+) -> FeePolicyManager {
+    let fee_policy = AuthNetworkAccount::default_allowed_note_scripts()
+        .into_iter()
+        .chain(accepted)
+        .fold(BasicConstantFeePolicy::new(), |fee_policy, script_root| {
+            fee_policy.with_fee(script_root, AssetAmount::ZERO)
+        });
+    FeePolicyManager::builder()
+        .active_fee_policy(fee_policy.into())
+        .fee_faucet_id(fee_faucet_id)
+        .build()
+}
+
+/// A new public non-fungible network faucet controlled by `owner`, which is the only account
+/// allowed to mint. Anyone can burn.
+pub fn create_nft_faucet(
+    init_seed: [u8; 32],
+    owner: AccountId,
+    fee_faucet_id: AccountId,
+) -> Result<Account> {
+    let faucet = NonFungibleFaucet::builder()
+        .name(TokenName::new("BOND")?)
+        .symbol(TokenSymbol::new("BOND")?)
+        .build()?;
+
+    let token_policy_manager = TokenPolicyManager::builder()
+        .active_mint_policy(MintPolicy::owner_only())
+        .active_burn_policy(BurnPolicy::allow_all())
+        .build();
+
+    Ok(create_network_non_fungible_faucet(
+        init_seed,
+        faucet,
+        AccessControl::Ownable2Step { owner },
+        token_policy_manager,
+        zero_fee_policy(
+            [MintNote::script_root(), BurnNote::script_root()],
+            fee_faucet_id,
+        ),
+    )?)
+}
+
+/// Whether the faucet's storage records the bond with this commitment as burned.
+pub fn is_burned(nft_faucet: &Account, bond_commitment: miden_protocol::Word) -> Result<bool> {
+    Ok(
+        NonFungibleFaucet::get_asset_status(nft_faucet.storage(), bond_commitment)?
+            == AssetStatus::Burned,
+    )
+}
+
+/// The note scripts the stablecoin faucet accepts on top of the network account defaults: the
+/// issuer's MINT notes, BURN notes, and the notes with which the issuer blocks accounts and
+/// restricts their amounts.
+pub fn stablecoin_note_scripts() -> [NoteScriptRoot; 4] {
+    [
+        MintNote::script_root(),
+        BurnNote::script_root(),
+        BlocklistConfigNote::script_root(),
+        SupplyRestrictionConfigNote::script_root(),
+    ]
+}
+
+/// A new public stablecoin faucet controlled by `issuer_id`.
+///
+/// Only the issuer can mint, block accounts and restrict their amounts. The faucet applies
+/// [`stablecoin_send_policy`] with `issuer_key`, and rejects assets received by blocked
+/// accounts. Token, policies and manager components are those of the protocol's credit
+/// issuance test.
+///
+/// The test's faucet signs its own transactions with a key. This one is a network account
+/// instead. The issuer acts through notes it sends to the faucet (MINT, blocklist and supply
+/// restriction notes), which are bound to the faucet by a network account target. A wallet
+/// creating such a note asks the target for the note's fee through its fee manager, which only
+/// the network account auth component installs, and the network executes the notes, so nobody
+/// holds a faucet key. The network supplies no encryption seed, so the faucet can mint into
+/// public notes only. Holders still create private notes.
+pub fn create_stablecoin_faucet(
+    init_seed: [u8; 32],
+    issuer_id: AccountId,
+    issuer_key: EncryptedAssetsIssuerKey,
+    fee_faucet_id: AccountId,
+) -> Result<Account> {
+    let token_policy_manager = TokenPolicyManager::builder()
+        .active_mint_policy(MintPolicy::owner_only())
+        .active_burn_policy(BurnPolicy::allow_all())
+        .active_send_policy(stablecoin_send_policy(issuer_key)?)
+        .active_receive_policy(ReceivePolicy::empty_basic_blocklist())
+        .build();
+    let stablecoin = FungibleFaucet::builder()
+        .name(TokenName::new("STABLE")?)
+        .symbol(TokenSymbol::new("STBL")?)
+        .decimals(6)
+        .max_supply(FungibleAsset::MAX_AMOUNT)
+        .build()?;
+
+    let accepted = stablecoin_note_scripts();
+    Ok(NetworkAccount::builder(
+        init_seed,
+        accepted.into_iter().collect(),
+        zero_fee_policy(accepted, fee_faucet_id),
+    )?
+    .with_component(stablecoin)
+    .with_components(AccessControl::Ownable2Step { owner: issuer_id })
+    .with_components(token_policy_manager)
+    .with_component(BlocklistManager)
+    .with_component(SupplyRestrictionManager)
+    .build()?)
+}
+
+/// The send policy of the stablecoin, which rejects notes created by blocked accounts and
+/// notes that spend frozen or confiscated amounts, and attaches the details of private notes,
+/// encrypted to `issuer_key`.
+///
+/// The policy composes the checks of the basic blocklist and supply restriction policies with
+/// the encrypted assets policy. The encrypted assets policy runs last, so the attachment list
+/// it returns is the output of the composed policy. The supply restriction check is a local
+/// stand-in for a procedure the pinned protocol revision lacks (see the MASM source).
+pub fn stablecoin_send_policy(issuer_key: EncryptedAssetsIssuerKey) -> Result<SendPolicy> {
+    let code = CodeBuilder::default().compile_component_code(
+        SEND_POLICY_COMPONENT,
+        include_str!("../asm/stablecoin_send_policy.masm"),
+    )?;
+    let component = AccountComponent::new(
+        code,
+        vec![],
+        AccountComponentMetadata::new(SEND_POLICY_COMPONENT),
+    )?;
+    let root = component
+        .get_procedure_root_by_path(format!("{SEND_POLICY_COMPONENT}::check_send_policy").as_str())
+        .context("the send policy procedure should exist")?;
+
+    // the other components hold the storage of the composed policies
+    Ok(SendPolicy::custom(
+        root,
+        [
+            component,
+            BasicBlocklist::default().into(),
+            SupplyRestrictionPolicy::new(SupplyRestrictionStorage::new()).into(),
+            issuer_key.into(),
+        ],
+    )?)
+}
+
+/// The token supply in the stablecoin faucet's storage.
+pub fn token_supply(stablecoin_faucet: &Account) -> Result<AssetAmount> {
+    Ok(FungibleFaucet::try_from(stablecoin_faucet.storage())?.token_supply())
+}
+
+/// The amounts of `holder_id` that are frozen and confiscated on the stablecoin faucet.
+pub fn restricted_amounts(
+    stablecoin_faucet: &Account,
+    holder_id: AccountId,
+) -> Result<(AssetAmount, AssetAmount)> {
+    let key = StorageMapKey::new(AccountIdKey::from(holder_id).as_word());
+    // the restricted amounts are stored as [frozen, confiscated, 0, 0]
+    let restricted = stablecoin_faucet
+        .storage()
+        .get_map_item(SupplyRestrictionStorage::restricted_amounts_slot(), key)?;
+    Ok((
+        AssetAmount::try_from(restricted[0])?,
+        AssetAmount::try_from(restricted[1])?,
+    ))
+}
