@@ -1,7 +1,8 @@
 //! Provisioning and coordination for the LIFT demo.
+pub mod credit;
 pub mod e2e;
 pub mod files;
-mod handoff;
+pub(crate) mod handoff;
 pub mod ledger;
 pub mod provision;
 pub mod setup;
@@ -19,8 +20,8 @@ pub async fn confirm_transaction(rpc: &dyn NodeRpcClient, id: Word, height: u32)
         block
             .body()
             .transactions()
-            .as_slice()
             .iter()
+            .flat_map(|batch| batch.as_slice())
             .any(|tx| tx.id().as_word() == id),
         "transaction {id} is missing from block {height}"
     );

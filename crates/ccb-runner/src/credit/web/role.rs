@@ -1,0 +1,746 @@
+//! One role's backend: its wallet, its knowledge and its HTTP API, in a process of its own.
+//!
+//! The process holds only this role's keys. It learns from the other roles through signed and
+//! encrypted messages ([`super::transport`]) and from the chain. A single worker owns the
+//! role's SDK client: it executes the role's steps one at a time, applies incoming messages,
+//! and between them syncs the client and lets the role look at the chain. Other roles run in
+//! their own processes and act at the same time.
+//!
+//! What the role knows is saved to `role-state.json` after every step and every message, so a
+//! restart resumes. A step that was running when the process stopped is not resumed: its
+//! transaction is in the wallet's store, and the role recovers what it can see on-chain (see
+//! each role's `observe`).
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path as UrlPath, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use drex_atomic_ccb::{cash::issuer_key_from_bytes, messages::MAX_ENVELOPE_SIZE};
+use drex_participant::{ApiError, bootstrap::create_wallet, files::save, require_token};
+use miden_objects::account_file::AccountFile;
+use miden_protocol::{
+    Word,
+    account::{AccountId, AccountType},
+};
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpListener,
+    runtime::Handle,
+    sync::{
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+        oneshot,
+    },
+    time::{sleep, timeout},
+};
+
+use super::{
+    super::{Event, Net, Stablecoin},
+    Action, HOLDERS, Outcome, Params, Request, Running, SYNC_INTERVAL,
+    authority::Authority,
+    borrower::Borrower,
+    fund::Fund,
+    messages::{Envelope, Message, Role},
+    now,
+    originator::Originator,
+    role_json,
+    transport::Messenger,
+    views::{PartyView, Phase, Snapshot, SyncView},
+    wallet::{Done, Wallet},
+};
+
+pub(super) const WALLET: &str = "wallet";
+pub(super) const ISSUER_KEY: &str = "issuer.key";
+pub(super) const NFT_FAUCET: &str = "nft-faucet.id";
+const STATE_FILE: &str = "role-state.json";
+/// How long a sender waits for this role to apply a message before it sends it again.
+const APPLY_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(super) enum Party {
+    Originator(Originator),
+    Fund(Fund),
+    Borrower(Borrower),
+    Authority(Authority),
+    /// The holder or the recovery account: a wallet and nothing else.
+    Holder(Wallet),
+}
+
+/// One role: its wallet and chain access, what it knows, and its messages.
+pub(super) struct Backend {
+    pub role: Role,
+    pub net: Net,
+    pub party: Party,
+    pub messenger: Arc<Messenger>,
+    state: PathBuf,
+    /// An account outside the demo that an account holder can pay. It never needs to exist.
+    outside: AccountId,
+    /// The envelopes already applied, so that a message sent again changes nothing.
+    processed: BTreeSet<String>,
+    last: Snapshot,
+}
+
+impl Backend {
+    /// Open the enrolled role in `state`, as its bootstrap left it or as it last saved itself.
+    pub async fn open(state: &Path, role: Role, rpc: &str) -> Result<Self> {
+        let messenger = Arc::new(Messenger::load(state, role)?);
+        let directory = &messenger.directory;
+        let file = AccountFile::read(state.join(format!("{WALLET}.mac")))
+            .context("reading the role's wallet")?;
+        ensure!(
+            file.account().id() == directory.account(role)?,
+            "the wallet is not the enrolled account"
+        );
+        let (net, actor) = Net::open(rpc, state, &file).await?;
+        ensure!(
+            net.ledger.genesis == directory.genesis,
+            "the node belongs to a different chain"
+        );
+        let token = directory.stablecoin;
+        let party = match role {
+            Role::Originator => {
+                let faucet = fs::read_to_string(state.join(NFT_FAUCET))
+                    .context("the originator has no bond faucet")?;
+                Party::Originator(Originator::new(
+                    actor,
+                    AccountId::from_hex(faucet.trim())?,
+                    token,
+                ))
+            }
+            Role::Creditor | Role::Investor => {
+                Party::Fund(Fund::new(Wallet::new(role, actor, token)))
+            }
+            Role::Borrower => Party::Borrower(Borrower::new(Wallet::new(role, actor, token))),
+            Role::Holder | Role::Recovery => Party::Holder(Wallet::new(role, actor, token)),
+            Role::Authority => {
+                let secret_key = issuer_key_from_bytes(
+                    &fs::read(state.join(ISSUER_KEY)).context("reading the issuer's key")?,
+                )?;
+                let stablecoin = Stablecoin {
+                    issuer: actor,
+                    faucet_id: token,
+                    secret_key,
+                };
+                let mut authority = Authority::new(stablecoin, directory.first_block);
+                for holder in HOLDERS {
+                    authority
+                        .customers
+                        .push((holder, directory.account(holder)?));
+                }
+                Party::Authority(authority)
+            }
+        };
+        let mut backend = Self {
+            role,
+            net,
+            party,
+            messenger,
+            state: state.to_owned(),
+            outside: create_wallet(rand::random(), AccountType::Private, None)?
+                .account()
+                .id(),
+            processed: BTreeSet::new(),
+            last: Snapshot::default(),
+        };
+        backend.restore()?;
+        Ok(backend)
+    }
+
+    fn wallet(&mut self) -> Option<&mut Wallet> {
+        match &mut self.party {
+            Party::Fund(fund) => Some(&mut fund.wallet),
+            Party::Borrower(borrower) => Some(&mut borrower.wallet),
+            Party::Holder(wallet) => Some(wallet),
+            Party::Originator(_) | Party::Authority(_) => None,
+        }
+    }
+
+    /// Write what the role knows to its own volume.
+    pub fn save(&mut self) -> Result<()> {
+        let party = match &self.party {
+            Party::Originator(originator) => originator.save()?,
+            Party::Fund(fund) => fund.save()?,
+            Party::Borrower(borrower) => borrower.save()?,
+            Party::Authority(authority) => authority.save()?,
+            Party::Holder(_) => Value::Null,
+        };
+        let notes = match self.wallet() {
+            Some(wallet) => wallet.save()?,
+            None => Value::Null,
+        };
+        let saved = json!({"party": party, "notes": notes, "processed": self.processed});
+        save(&self.state.join(STATE_FILE), &serde_json::to_vec(&saved)?)
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        let path = self.state.join(STATE_FILE);
+        if !path.try_exists()? {
+            return Ok(());
+        }
+        let mut saved: Value = serde_json::from_slice(&fs::read(path)?)?;
+        let party = saved["party"].take();
+        match &mut self.party {
+            Party::Originator(originator) => originator.restore(party)?,
+            Party::Fund(fund) => fund.restore(party)?,
+            Party::Borrower(borrower) => borrower.restore(party)?,
+            Party::Authority(authority) => authority.restore(party)?,
+            Party::Holder(_) => {}
+        }
+        let notes = saved["notes"].take();
+        if let Some(wallet) = self.wallet() {
+            wallet.restore(notes)?;
+        }
+        self.processed = serde_json::from_value(saved["processed"].take())?;
+        Ok(())
+    }
+
+    /// Seal the role's outgoing messages into its outbox, from where they are delivered.
+    pub fn send(&self, outbox: &[Envelope]) -> Result<()> {
+        outbox
+            .iter()
+            .try_for_each(|envelope| self.messenger.enqueue(envelope))
+    }
+
+    /// Take one step of this role.
+    async fn run(&mut self, request: &Request) -> Result<(Done, Vec<Envelope>)> {
+        let Request { action, amount, .. } = *request;
+        ensure!(request.actor == self.role, "another role takes this step");
+        let directory = &self.messenger.directory;
+        let loan = || request.loan.context("the action needs a loan");
+        let target = || {
+            let role = request.target.context("the action needs a target")?;
+            anyhow::Ok((role, directory.account(role)?))
+        };
+        let net = &mut self.net;
+        if matches!(action, Action::Pay | Action::Claim) {
+            let (to, account) = match request.target {
+                Some(role) => (Some(role), directory.account(role)?),
+                None => (None, self.outside),
+            };
+            let wallet = match &mut self.party {
+                Party::Fund(fund) => &mut fund.wallet,
+                Party::Borrower(borrower) => &mut borrower.wallet,
+                Party::Holder(wallet) => wallet,
+                _ => bail!("the {} holds no stablecoins", self.role.name()),
+            };
+            return Ok(match action {
+                Action::Pay => wallet.pay(net, to, account, amount).await?,
+                _ => (wallet.claim(net).await?, vec![]),
+            });
+        }
+        Ok(match (&mut self.party, action) {
+            (Party::Originator(originator), Action::ProposeLoan) => originator.propose(
+                directory.account(Role::Borrower)?,
+                target()?,
+                amount,
+                request.percent,
+            )?,
+            (Party::Originator(originator), Action::IssueBond) => {
+                (originator.issue(net, loan()?).await?, vec![])
+            }
+            (Party::Borrower(borrower), Action::AcceptTerms) => borrower.accept(loan()?)?,
+            (Party::Borrower(borrower), Action::TakeLoan) => {
+                (borrower.take_loan(net, loan()?).await?, vec![])
+            }
+            (Party::Borrower(borrower), Action::Repay) => {
+                (borrower.repay(net, loan()?).await?, vec![])
+            }
+            (Party::Fund(fund), Action::FundLoan) => (fund.fund_loan(net, loan()?).await?, vec![]),
+            (Party::Fund(fund), Action::AcceptRepayment) => {
+                (fund.accept_repayment(net, loan()?).await?, vec![])
+            }
+            (Party::Fund(fund), Action::OfferSale) => {
+                fund.offer_sale(net, loan()?, target()?, amount).await?
+            }
+            (Party::Fund(fund), Action::BuyBond) => (fund.buy(net, loan()?).await?, vec![]),
+            (Party::Authority(authority), Action::Mint) => {
+                authority.mint(net, target()?, amount).await?
+            }
+            (Party::Authority(authority), Action::Block | Action::Unblock) => {
+                let blocked = action == Action::Block;
+                (
+                    authority.set_blocked(net, target()?, blocked).await?,
+                    vec![],
+                )
+            }
+            (Party::Authority(authority), Action::Confiscate) => {
+                (authority.confiscate(net, target()?, amount).await?, vec![])
+            }
+            (Party::Authority(authority), Action::Remint) => {
+                authority.remint(net, target()?, amount).await?
+            }
+            (Party::Authority(authority), Action::Decrypt) => {
+                let scope = request.scope.as_ref().context("decrypt needs a scope")?;
+                (authority.decrypt(scope), vec![])
+            }
+            _ => bail!(
+                "the {} cannot take the step {}",
+                self.role.name(),
+                action.name()
+            ),
+        })
+    }
+
+    /// Apply a message whose envelope the transport authenticated as coming from `from`.
+    async fn apply(&mut self, from: Role, message: Message) -> Result<()> {
+        let directory = &self.messenger.directory;
+        // The content has to be about the enrolled accounts, not only come from the right role.
+        match &message {
+            Message::Terms { terms } => ensure!(
+                terms.originator_id == directory.account(Role::Originator)?
+                    && terms.borrower_id == directory.account(Role::Borrower)?
+                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                "the terms name accounts that are not enrolled"
+            ),
+            Message::SaleOffer { terms, sale, .. } => ensure!(
+                sale.seller_id == directory.account(from)?
+                    && sale.stablecoin_faucet_id == directory.stablecoin
+                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                "the offer is not from the enrolled seller"
+            ),
+            Message::Acceptance { .. } | Message::Payment { .. } => {}
+        }
+        let tip = self.net.tip().await?.as_u32();
+        match &mut self.party {
+            Party::Originator(originator) => originator.receive(from, message),
+            Party::Fund(fund) => fund.receive(from, message, tip),
+            Party::Borrower(borrower) => borrower.receive(from, message, tip),
+            Party::Holder(wallet) => match message {
+                Message::Payment { note } => {
+                    wallet.accept(note);
+                    Ok(())
+                }
+                other => bail!(
+                    "an account holder does not expect a {} message",
+                    other.kind()
+                ),
+            },
+            Party::Authority(_) => bail!("the issuer expects no message"),
+        }
+    }
+
+    /// Bring the role up to date: sync its SDK client, let it look at the chain, and read its
+    /// view. If that fails the role keeps its last view and shows the error.
+    pub async fn refresh(&mut self) -> Snapshot {
+        let role = self.role;
+        let mut snapshot = std::mem::take(&mut self.last);
+        snapshot.phase = Phase::Ready;
+        let read: Result<u32> = async {
+            let tip = self.net.tip().await?.as_u32();
+            let net = &self.net;
+            let wallet = async |wallet: &mut Wallet| -> Result<()> {
+                wallet.actor.client.sync_state().await?;
+                wallet.prune(net).await
+            };
+            match &mut self.party {
+                Party::Originator(originator) => {
+                    originator.actor.client.sync_state().await?;
+                    originator.observe(net).await?;
+                    snapshot.nft_faucet = originator.nft_faucet.to_hex();
+                    snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
+                    snapshot.parties.insert(role, originator.view()?);
+                }
+                Party::Fund(fund) => {
+                    wallet(&mut fund.wallet).await?;
+                    fund.observe(net, tip).await?;
+                    snapshot.parties.insert(role, fund.view().await?);
+                }
+                Party::Borrower(borrower) => {
+                    wallet(&mut borrower.wallet).await?;
+                    borrower.observe(net, tip).await?;
+                    snapshot.parties.insert(role, borrower.view().await?);
+                }
+                Party::Holder(holder) => {
+                    wallet(holder).await?;
+                    let view = PartyView {
+                        account: holder.id().to_hex(),
+                        balance: Some(holder.balance().await?),
+                        loans: vec![],
+                        unclaimed: holder.unclaimed(),
+                    };
+                    snapshot.parties.insert(role, view);
+                }
+                // The issuer reads the new blocks and decrypts nothing until it is asked to.
+                Party::Authority(authority) => {
+                    authority.stablecoin.issuer.client.sync_state().await?;
+                    authority.observe(net, tip).await?;
+                    snapshot.authority = authority.view(net).await?;
+                }
+            }
+            Ok(tip)
+        }
+        .await;
+        let sync = snapshot.sync.entry(role).or_default();
+        match read {
+            Ok(tip) => {
+                snapshot.tip = tip;
+                *sync = SyncView {
+                    block: tip,
+                    error: None,
+                };
+            }
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
+        self.last = snapshot.clone();
+        snapshot
+    }
+}
+
+// THE SERVICE
+// ================================================================================================
+
+enum Command {
+    Act(Request),
+    /// An authenticated message, with the channel on which the worker says it applied it.
+    Message {
+        id: Word,
+        from: Role,
+        message: Box<Message>,
+        applied: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+#[derive(Default)]
+struct Inner {
+    snapshot: Snapshot,
+    running: Option<Running>,
+    results: Vec<Outcome>,
+    events: Arc<Mutex<Vec<Event>>>,
+}
+
+struct Service {
+    role: Role,
+    inner: Mutex<Inner>,
+    commands: UnboundedSender<Command>,
+    messenger: Arc<Messenger>,
+}
+
+impl Service {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    async fn work(self: Arc<Self>, mut backend: Backend, mut commands: UnboundedReceiver<Command>) {
+        loop {
+            let command = match timeout(SYNC_INTERVAL, commands.recv()).await {
+                Ok(Some(command)) => command,
+                Ok(None) => return,
+                Err(_) => {
+                    // nothing to do: keep the role current with the chain
+                    let snapshot = backend.refresh().await;
+                    if let Err(error) = backend.save() {
+                        eprintln!("saving the role's state: {error:#}");
+                    }
+                    self.lock().snapshot = snapshot;
+                    continue;
+                }
+            };
+            match command {
+                Command::Message {
+                    id,
+                    from,
+                    message,
+                    applied,
+                } => {
+                    let id = id.to_hex();
+                    let result = if backend.processed.contains(&id) {
+                        Ok(())
+                    } else {
+                        let done = backend.apply(from, *message).await;
+                        if done.is_ok() {
+                            backend.processed.insert(id);
+                        }
+                        // the sender is told only once the message is on disk
+                        done.and_then(|()| backend.save())
+                    };
+                    if let Err(error) = &result {
+                        eprintln!("message from the {}: {error:#}", from.name());
+                    }
+                    let _ = applied.send(result.map_err(|error| format!("{error:#}")));
+                    let snapshot = backend.refresh().await;
+                    self.lock().snapshot = snapshot;
+                }
+                Command::Act(request) => {
+                    backend.net.scope = request.action.name().to_owned();
+                    let done = match backend.run(&request).await {
+                        Ok((done, outbox)) => backend.send(&outbox).map(|()| done),
+                        Err(error) => Err(error),
+                    };
+                    let saved = backend.save();
+                    // A failed step can still have a confirmed transaction, so read the state
+                    // again whatever happened.
+                    let snapshot = backend.refresh().await;
+                    let (outcome, mut message) = match done {
+                        Ok(Done::Confirmed(message)) => ("confirmed", message),
+                        Ok(Done::Rejected(message)) => ("rejected", message),
+                        Err(error) => ("failed", format!("{error:#}")),
+                    };
+                    if let Err(error) = saved {
+                        message.push_str(&format!(" The role's state was not saved: {error:#}"));
+                    }
+                    if outcome == "failed" {
+                        eprintln!("{} failed: {message}", request.action.name());
+                    }
+                    let mut inner = self.lock();
+                    inner.snapshot = snapshot;
+                    if let Some(running) = inner.running.take() {
+                        inner.results.push(Outcome {
+                            action: running.action,
+                            role: running.role,
+                            label: running.label,
+                            outcome,
+                            message,
+                            started_at: running.started_at,
+                            finished_at: now(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Serve one enrolled role until the process stops.
+pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> Result<()> {
+    let role = Role::parse(role).with_context(|| format!("there is no role `{role}`"))?;
+    let listener = TcpListener::bind(listen).await?;
+    let (commands, received) = unbounded_channel();
+    let state = state.to_owned();
+    let rpc = rpc.to_owned();
+
+    // The SDK's futures are not Send, so one thread opens the role and keeps working on it.
+    let (opened, ready) = oneshot::channel();
+    let worker_state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        Handle::current().block_on(async move {
+            let mut backend = match Backend::open(&worker_state, role, &rpc).await {
+                Ok(backend) => backend,
+                Err(error) => {
+                    let _ = opened.send(Err(error));
+                    return;
+                }
+            };
+            let events = backend.net.events.clone();
+            let snapshot = backend.refresh().await;
+            let service = Arc::new(Service {
+                role,
+                inner: Mutex::new(Inner {
+                    snapshot,
+                    events,
+                    ..Inner::default()
+                }),
+                commands,
+                messenger: backend.messenger.clone(),
+            });
+            if opened.send(Ok(service.clone())).is_ok() {
+                service.work(backend, received).await;
+            }
+        });
+    });
+    let service = ready.await.context("the role's worker stopped")??;
+
+    // deliver the role's own messages until each recipient acknowledges
+    let messenger = service.messenger.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = messenger.deliver_pending().await {
+                eprintln!("delivering messages: {error:#}");
+            }
+            sleep(Duration::from_secs(2)).await;
+        }
+    });
+
+    // The role's own desk presents the token. Peers present a signed envelope instead.
+    let desk = Router::new()
+        .route("/state", get(view))
+        .route("/actions/{name}", post(act))
+        .with_state(service.clone());
+    let peers = Router::new()
+        .route("/messages", post(receive))
+        .layer(DefaultBodyLimit::max(MAX_ENVELOPE_SIZE))
+        .with_state(service);
+    let app = require_token(desk, &state)?.merge(peers);
+    println!("the {} is ready", role.name());
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
+    let inner = service.lock();
+    let role = service.role;
+    let busy = inner.running.is_some();
+    let log = inner
+        .events
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Json(json!({
+        "service": "credit-role",
+        "role": role,
+        "phase": inner.snapshot.phase,
+        "error": Value::Null,
+        "block": inner.snapshot.tip,
+        "running": inner.running,
+        "lastResult": inner.results.last(),
+        "results": inner.results,
+        "roles": {role.name(): role_json(&inner.snapshot, role, busy)},
+        // this role's own messages that a recipient has not acknowledged yet
+        "undelivered": service.messenger.pending(),
+        "log": log,
+    }))
+}
+
+async fn act(
+    State(service): State<Arc<Service>>,
+    UrlPath(name): UrlPath<String>,
+    Query(mut params): Query<Params>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let role = service.role;
+    let action = Action::ALL
+        .into_iter()
+        .find(|action| action.name() == name && action.actors().contains(&role))
+        .with_context(|| format!("The {} has no action `{name}`.", role.name()))?;
+    // a backend acts only as its own role
+    match &params.actor {
+        Some(actor) if actor != role.name() => {
+            return Err(anyhow::anyhow!("This is the {}'s backend.", role.name()).into());
+        }
+        _ => params.actor = Some(role.name().to_owned()),
+    }
+    let mut inner = service.lock();
+    if let Some(running) = &inner.running {
+        return Err(anyhow::anyhow!(
+            "Another step of this role is running: {}. One step runs at a time per role.",
+            running.label
+        )
+        .into());
+    }
+    let request = action
+        .request(&inner.snapshot, &params)
+        .map_err(anyhow::Error::msg)?;
+    let started = json!({
+        "started": action.name(),
+        "actor": role.name(),
+        "target": request.target.map(Role::name),
+        "loan": request.loan.map(|loan| loan.to_hex()),
+        "amount": request.amount,
+    });
+    service
+        .commands
+        .send(Command::Act(request))
+        .ok()
+        .context("the worker stopped")?;
+    inner.running = Some(Running {
+        action: action.name(),
+        role: role.name(),
+        label: action.label(),
+        started_at: now(),
+    });
+    Ok((StatusCode::ACCEPTED, Json(started)))
+}
+
+/// Accept a peer's envelope: open and authenticate it, then wait until the worker applied it.
+async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> StatusCode {
+    let (id, from, message) = match service.messenger.open(&envelope) {
+        Ok(opened) => opened,
+        Err(error) => {
+            eprintln!("rejected an envelope: {error:#}");
+            return StatusCode::BAD_REQUEST;
+        }
+    };
+    let (applied, done) = oneshot::channel();
+    let command = Command::Message {
+        id,
+        from,
+        message: Box::new(message),
+        applied,
+    };
+    if service.commands.send(command).is_err() {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    match timeout(APPLY_TIMEOUT, done).await {
+        Ok(Ok(Ok(()))) => StatusCode::NO_CONTENT,
+        Ok(Ok(Err(_))) => StatusCode::BAD_REQUEST,
+        // The worker is in a step. The sender keeps the message and sends it again.
+        Ok(Err(_)) | Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+/// Show that the peers authenticate their messages: this role, which may not send terms,
+/// seals terms for a fund, once under its own role and once claiming to be the originator. The
+/// fund must reject both.
+pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
+    let role = Role::parse(role).with_context(|| format!("there is no role `{role}`"))?;
+    let messenger = Messenger::load(state, role)?;
+    let directory = &messenger.directory;
+    let terms = Message::Terms {
+        terms: drex_credit::terms::CreditTerms {
+            originator_id: directory.account(Role::Originator)?,
+            nft_faucet_id: directory.stablecoin,
+            stablecoin_faucet_id: directory.stablecoin,
+            borrower_id: directory.account(Role::Borrower)?,
+            creditor_id: directory.account(Role::Creditor)?,
+            principal: miden_protocol::asset::AssetAmount::new(1)?,
+            interest_percent: 0,
+            salt: rand::random(),
+        },
+    };
+    ensure!(
+        !Message::allowed("terms", role, Role::Creditor),
+        "the {} may send terms, so this check proves nothing",
+        role.name()
+    );
+    for (claimed, to, message) in [
+        (role, Role::Creditor, &terms),
+        (Role::Originator, Role::Creditor, &terms),
+    ] {
+        let envelope = messenger.seal_as(claimed, to, message)?;
+        let status = messenger.post(to, envelope).await?;
+        ensure!(
+            status == StatusCode::BAD_REQUEST,
+            "the {} answered {status} to a {} message that the {} sealed as the {}",
+            to.name(),
+            message.kind(),
+            role.name(),
+            claimed.name()
+        );
+        println!(
+            "the {} rejected a {} message that the {} sealed as the {}",
+            to.name(),
+            message.kind(),
+            role.name(),
+            claimed.name()
+        );
+    }
+    Ok(())
+}
+
+/// Call this role's own API from inside its container, with its own token, and print the
+/// answer. For the operator's scripts: no other container holds the token.
+pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
+    let token = fs::read_to_string(state.join(drex_participant::API_TOKEN_FILE))?;
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(format!("http://127.0.0.1:57331{path}"))
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .body(Bytes::new())?;
+    let (status, body) = drex_participant::http::HttpClient::default()
+        .send(request, Duration::from_secs(20))
+        .await?;
+    println!("{}", String::from_utf8_lossy(&body));
+    ensure!(status.is_success(), "the API answered {status}");
+    Ok(())
+}

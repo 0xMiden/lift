@@ -2,30 +2,36 @@
 use std::{fmt::Write as _, fs, io::ErrorKind, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use drex_atomic_ccb::contracts::CcbContracts;
-use drex_participant::bootstrap::{
-    CCB_USER_FAUCET, create_ccb_faucet, create_wallet, load_or_create_account,
+use drex_atomic_ccb::{
+    cash::{self, check_issuer_key, fresh_seal_seed, issuer_key_from_bytes, new_issuer_key},
+    contracts::CcbContracts,
 };
-use miden_client::{Client, keystore::FilesystemKeyStore, transaction::TransactionRequestBuilder};
+use drex_participant::{
+    bootstrap::{CCB_USER_FAUCET, create_ccb_faucet, create_wallet, load_or_create_account},
+    wallet::policy_faucets,
+};
+use miden_client::{
+    Client,
+    keystore::FilesystemKeyStore,
+    transaction::{TransactionRequest, TransactionRequestBuilder},
+};
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
+    Word,
     account::{AccountId, AccountType, auth::AuthSecretKey},
     asset::{Asset, FungibleAsset},
     note::{Note, NoteType},
+    transaction::InputNote,
     utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::{
-    account::{
-        auth::{Approver, AuthSingleSig},
-        faucets::{FungibleFaucet, TokenName, create_singlesig_user_fungible_faucet},
-        policies::{BurnPolicy, MintPolicy, TokenPolicyManager},
-    },
+    account::auth::Approver,
     note::{P2idNote, P2idNoteStorage},
 };
 
 use crate::{
     files::{lock_directory, save},
-    ledger::{Actor, Ledger},
+    ledger::{Actor, Ledger, sealed},
 };
 
 const FEE_BALANCE: u64 = 10_000_000; // 10 USDCx
@@ -72,7 +78,7 @@ pub async fn run(rpc: &str, accounts: &Path, funding_account: &Path) -> Result<(
     let mut distributor = ledger.actor(&wallets, &distributor).await?;
     let fee_faucet = fee_faucet(&distributor.client).await?;
 
-    let brl = load_or_create_account(&state, BRL_FAUCET, create_brl_faucet)?;
+    let brl = load_or_create_brl_faucet(&state, BRL_FAUCET)?;
     let contracts = CcbContracts::compile(brl.account().id())?;
     let issuer = load_or_create_account(&state, "ccb_issuer", || {
         create_wallet(rand::random(), AccountType::Private, Some(&contracts))
@@ -111,14 +117,16 @@ pub async fn run(rpc: &str, accounts: &Path, funding_account: &Path) -> Result<(
         fund_2.account().id(),
         brl_asset,
     )?;
-    let mint_notes = [fund_1_brl, fund_2_brl];
+    // The faucet mints both notes in its first transaction. Minting seals them with the BRL
+    // issuer's attachment, so the funds claim the notes that transaction returns.
+    let mut mint_notes = vec![fund_1_brl, fund_2_brl];
     let participants = [
         (BRL_FAUCET, brl, None),
         ("ccb_issuer", issuer, None),
         ("borrower_1", borrower_1, None),
         ("borrower_2", borrower_2, None),
-        ("fund_1", fund_1, Some(&mint_notes[0])),
-        ("fund_2", fund_2, Some(&mint_notes[1])),
+        ("fund_1", fund_1, Some(0)),
+        ("fund_2", fund_2, Some(1)),
         ("ccb_faucet", ccb, None),
     ];
 
@@ -138,12 +146,10 @@ pub async fn run(rpc: &str, accounts: &Path, funding_account: &Path) -> Result<(
     let mut account_ids = String::new();
     for ((label, file, brl_note), fee_note) in participants.into_iter().zip(&fee_notes) {
         let mut actor = ledger.actor(&wallets, &file).await?;
-        let outputs = if label == BRL_FAUCET {
-            &mint_notes[..]
-        } else {
-            &[]
-        };
-        claim_seed_notes(
+        let is_faucet = label == BRL_FAUCET;
+        let outputs = if is_faucet { &mint_notes[..] } else { &[] };
+        let brl_note = brl_note.map(|index: usize| &mint_notes[index]);
+        let minted = claim_seed_notes(
             &ledger,
             label,
             &mut actor,
@@ -151,6 +157,9 @@ pub async fn run(rpc: &str, accounts: &Path, funding_account: &Path) -> Result<(
             outputs,
         )
         .await?;
+        if is_faucet {
+            mint_notes = minted;
+        }
         let snapshot = AccountFile::new(actor.account().await?, file.into_parts().1);
         save(&accounts.join(format!("{label}.mac")), &snapshot.to_bytes())?;
         writeln!(account_ids, "{label}\t{}", actor.id.to_hex())?;
@@ -192,53 +201,77 @@ pub(crate) async fn distribute_fees<'a>(
     let request = TransactionRequestBuilder::new()
         .own_output_notes(notes.iter().cloned())
         .build()?;
-    let expected: Vec<_> = notes.iter().map(Note::id).collect();
-    ledger
-        .transaction("distribute-fees", distributor, request, &expected)
+    let result = ledger
+        .transaction("distribute-fees", distributor, request, &notes)
         .await?;
-    Ok(notes)
+    notes.iter().map(|note| sealed(&result, note)).collect()
 }
 
+/// Claim the notes and create `outputs`, returned as the transaction sealed them.
 pub(crate) async fn claim_seed_notes<'a>(
     ledger: &Ledger,
     stage: &str,
     actor: &mut Actor,
     notes: impl IntoIterator<Item = &'a Note>,
     outputs: &[Note],
-) -> Result<()> {
+) -> Result<Vec<Note>> {
+    let notes: Vec<_> = notes.into_iter().collect();
     let mut inputs = Vec::new();
-    for note in notes {
+    for note in &notes {
         inputs.push((ledger.input(actor, note).await?, None));
     }
-    let request = TransactionRequestBuilder::new()
-        .explicit_input_notes(inputs)
-        .own_output_notes(outputs.iter().cloned())
-        .build()?;
-    let expected: Vec<_> = outputs.iter().map(Note::id).collect();
-    ledger.transaction(stage, actor, request, &expected).await?;
-    Ok(())
+    let request = seed_request(inputs, notes, outputs, actor.id)?;
+    let result = ledger.transaction(stage, actor, request, outputs).await?;
+    outputs.iter().map(|note| sealed(&result, note)).collect()
 }
 
-pub(crate) fn create_brl_faucet() -> Result<AccountFile> {
-    let key = AuthSecretKey::new_falcon512_poseidon2();
-    let faucet = FungibleFaucet::builder()
-        .name(TokenName::new("Brazilian Real")?)
-        .symbol("BRL".try_into()?)
-        .decimals(6)
-        .max_supply(100_000_000_000_000u64.try_into()?)
-        .build()?;
-    let policies = TokenPolicyManager::builder()
-        .active_mint_policy(MintPolicy::allow_all())
-        .active_burn_policy(BurnPolicy::allow_all())
-        .build();
-    let account = create_singlesig_user_fungible_faucet(
-        rand::random(),
-        faucet,
-        AuthSingleSig::new(Approver::from(&key.public_key())),
-        policies,
-        AccountType::Public,
+/// Consume `inputs`, the authenticated forms of `notes`, and create `outputs`. The BRL
+/// faucet mints its first notes this way.
+pub fn seed_request(
+    inputs: Vec<(InputNote, Option<Word>)>,
+    notes: Vec<&Note>,
+    outputs: &[Note],
+    account: AccountId,
+) -> Result<TransactionRequest> {
+    let mut request = TransactionRequestBuilder::new()
+        .explicit_input_notes(inputs)
+        .own_output_notes(outputs.iter().cloned())
+        .foreign_accounts(policy_faucets(notes, account)?);
+    if !outputs.is_empty() {
+        // Minting BRL encrypts each private note's details to the issuer.
+        request = request.ies_seal_seed(fresh_seal_seed());
+    }
+    Ok(request.build()?)
+}
+
+/// File holding the BRL issuer's decryption key, next to the faucet's account file.
+pub fn issuer_key_path(state: &Path, label: &str) -> std::path::PathBuf {
+    state.join(format!("{label}.issuer.key"))
+}
+
+/// Create the BRL faucet with a new issuer decryption key, or load both. The faucet's storage
+/// publishes the public half and every private BRL note is encrypted to it. The secret half
+/// goes into its own owner-only file. Whoever reads that file can follow every BRL note.
+pub(crate) fn load_or_create_brl_faucet(state: &Path, label: &str) -> Result<AccountFile> {
+    let key_path = issuer_key_path(state, label);
+    let file = load_or_create_account(state, label, || {
+        // Save the key first. A faucet whose key was lost could never be audited.
+        let secret = new_issuer_key();
+        save(&key_path, &secret.to_bytes()[..])?;
+        let signer = AuthSecretKey::new_falcon512_eidos();
+        let account = cash::create_brl_faucet(
+            rand::random(),
+            Approver::from(&signer.public_key()),
+            secret.public_key(),
+        )?;
+        Ok(AccountFile::new(account, vec![signer]))
+    })?;
+    let secret = fs::read(&key_path)
+        .with_context(|| format!("reading the BRL issuer key {}", key_path.display()))?;
+    check_issuer_key(file.account(), &issuer_key_from_bytes(&secret)?).context(
+        "this BRL faucet was created without transfer tracking. Choose a fresh directory",
     )?;
-    Ok(AccountFile::new(account, vec![key]))
+    Ok(file)
 }
 
 pub(crate) fn payment(
@@ -266,7 +299,6 @@ pub(crate) fn payment(
                 .asset(asset)
                 .note_type(NoteType::Private)
                 .serial_number(rand::random())
-                .salt(rand::random())
                 .build()?
                 .into();
             save(path, &note.to_bytes())?;

@@ -6,6 +6,8 @@ After the FIDC deposit confirms, the SCD checks the private reserve with an inde
 
 One faucet transaction consumes the deposit, mints the CCB into a private note for the FIDC and creates the debtor's private note for the full principal. The tests check the IDs of both outputs, each recipient's separate claim and their final balances.
 
+The BRL faucet in these tests is built by the function provisioning uses, and the fund's balance comes from a mint and a claim. Its send policy encrypts each private BRL note to the issuer. [The issuer tests](tests/authority.rs) read the chain with only that key. They decrypt the mint, the reserve and the payment, recompute each ID and nullifier, find no attachment on the CCB note and nothing under another key, and track the FIDC and debtor balances through both claims and a refund against the faucet's supply. [The wallet test](tests/wallets.rs) runs the backends' transaction requests through SDK clients against an in-process node, journals each transaction as the backends do, recovers the sealed payment from the chain by the reserve's nullifier and compares the tracking service's report with the wallets.
+
 The failure cases change each signed field independently, supply an SCD signature for another consent or deposit, and replace the private payment opening. A deposit one base unit short has its own valid approvals. Its amount check fails after the mint instruction, and the chain keeps the reserve unspent, the CCB unissued and both outputs absent. Other cases exercise expiry and refund, the designated funding account, the BRL note's spending rule, standalone minting and duplicate issuance. Block construction also rejects a second submission of the same settlement proof.
 
 ## Local node evidence

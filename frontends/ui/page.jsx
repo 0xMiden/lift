@@ -88,6 +88,7 @@ const moneyFormat = new Intl.NumberFormat("pt-BR", { style: "currency", currency
 function money(units) {
   // BRL has six base-unit decimals. Keep their full precision for fractional-cent agreements.
   const value = BigInt(units);
+  if (value < 0n) return "−" + money(-value);
   const cents = (value % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
   return moneyFormat
     .formatToParts(value / 1_000_000n)
@@ -193,6 +194,83 @@ function Agreement({ loan, role, submit }) {
   );
 }
 
+// The BRL issuer's own view. Its decryption key opens the private BRL notes, so it sees the
+// sender, amount and spender of each note and a balance per account. No other app shows this.
+function Tracking({ tracking }) {
+  const { balances, notes } = tracking;
+  return (
+    <>
+      <section aria-label="Holders">
+        <div className="section-heading">
+          <h2>Holders</h2>
+        </div>
+        {!balances.length ? (
+          <div className="empty">
+            <span className="tile">
+              <Wallet size={21} />
+            </span>
+            <div>
+              <h3>No account holds BRL yet</h3>
+            </div>
+          </div>
+        ) : (
+          <div className="activity">
+            {balances.map((holder) => (
+              <div className="activity-row" key={holder.account}>
+                <span className="tile">
+                  <Wallet size={18} />
+                </span>
+                <div>
+                  <h3>{money(holder.balance)}</h3>
+                  <Identifier value={holder.account} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <section aria-label="BRL notes">
+        <div className="section-heading">
+          <h2>BRL notes</h2>
+        </div>
+        {!notes.length ? (
+          <div className="empty">
+            <span className="tile">
+              <Banknote size={21} />
+            </span>
+            <div>
+              <h3>No BRL notes yet</h3>
+            </div>
+          </div>
+        ) : (
+          <div className="activity">
+            {notes.map((note) => (
+              <div className="activity-row" key={note.id}>
+                <span className="tile">
+                  {note.minted ? <Banknote size={18} /> : <ArrowDownLeft size={18} />}
+                </span>
+                <div>
+                  <h3>
+                    {money(note.amount)} {note.minted ? "issued" : "sent"}
+                  </h3>
+                  <code className="identifier">
+                    {short(note.sender)} → {note.spentBy ? short(note.spentBy) : "not yet claimed"}
+                  </code>
+                </div>
+                <span className="block">
+                  {note.spentBy
+                    ? `Claimed in block ${quantity.format(note.spentBlock)}`
+                    : `Open since block ${quantity.format(note.block)}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
 export default async function Desk({ role }) {
   const { name, title, metric, Icon, actions } = roles[role];
   const issuer = actions.length === 0;
@@ -286,9 +364,21 @@ export default async function Desk({ role }) {
               <Fact label="Account ID">{data ? <Identifier value={data.account} /> : "—"}</Fact>
               <Fact label="Confirmed block">{data ? quantity.format(data.block) : "—"}</Fact>
               {data?.maxSupply && <Fact label="Supply limit">{money(data.maxSupply)}</Fact>}
+              {data?.tracking && (
+                <>
+                  <Fact label="Held by accounts">
+                    {money(BigInt(data.tracking.circulating) - BigInt(data.tracking.openAmount))}
+                  </Fact>
+                  <Fact label="In unclaimed notes">{money(data.tracking.openAmount)}</Fact>
+                  <Fact label="Tracked notes match supply">
+                    {data.tracking.supplyMatches && !data.tracking.unread.length ? "Yes" : "No"}
+                  </Fact>
+                </>
+              )}
             </dl>
           </div>
         </section>
+        {data?.tracking && <Tracking tracking={data.tracking} />}
         <section aria-label={issuer ? "Issuer activity" : "Agreements"}>
           <div className="section-heading">
             <h2>{issuer ? "Issuer activity" : "Agreements"}</h2>

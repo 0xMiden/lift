@@ -7,20 +7,22 @@ use miden_client::{
     ClientError,
     rpc::NodeRpcClient,
     store::TransactionFilter,
-    transaction::{TransactionRequestBuilder, TransactionResult, TransactionStatus},
+    transaction::{
+        TransactionRequest, TransactionRequestBuilder, TransactionResult, TransactionStatus,
+    },
 };
 use miden_protocol::{
+    account::AccountId,
     block::BlockNumber,
     note::Note,
     transaction::{ToInputNoteCommitments, TransactionId},
-    utils::serde::{Deserializable, Serializable},
 };
 
 use crate::{
     files::save,
     wallet::{
-        ParticipantWallet, published_note, release_discarded_input, transaction_status,
-        wait_for_transaction,
+        ParticipantWallet, decode_transaction, encode_transaction, policy_faucets, published_note,
+        release_discarded_input, transaction_status, wait_for_transaction,
     },
 };
 
@@ -147,14 +149,21 @@ pub async fn claim_notes(
     execute(journal, wallet, notes).await
 }
 
+/// Consume private notes into `account`. Receiving a token whose faucet has a transfer
+/// policy, such as BRL, runs that policy against the faucet's public state.
+pub fn claim_request(notes: &[&Note], account: AccountId) -> Result<TransactionRequest> {
+    Ok(TransactionRequestBuilder::new()
+        .expiration_delta(CLAIM_EXPIRATION_BLOCKS)
+        .foreign_accounts(policy_faucets(notes.iter().copied(), account)?)
+        .build_consume_notes(notes.iter().map(|note| (*note).clone()).collect())?)
+}
+
 async fn execute(
     journal: &Path,
     wallet: &mut ParticipantWallet,
     notes: &[&Note],
 ) -> Result<Receipt> {
-    let request = TransactionRequestBuilder::new()
-        .expiration_delta(CLAIM_EXPIRATION_BLOCKS)
-        .build_consume_notes(notes.iter().map(|note| (*note).clone()).collect())?;
+    let request = claim_request(notes, wallet.account)?;
     let result = wallet
         .client
         .execute_transaction(wallet.account, request)
@@ -184,7 +193,7 @@ async fn execute(
 fn read_journal(journal: &Path) -> Result<Option<TransactionResult>> {
     match fs::read(journal) {
         Ok(bytes) => Ok(Some(
-            TransactionResult::read_from_bytes(&bytes).context("reading claim journal")?,
+            decode_transaction(&bytes).context("reading claim journal")?,
         )),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
@@ -251,7 +260,7 @@ async fn submit(
     let proof = wallet.client.prove_transaction(result).await?;
     if !pending {
         // The local patch must be recoverable even if the node admits the proof without replying.
-        save(journal, &result.to_bytes())?;
+        save(journal, &encode_transaction(&result))?;
         let tip = wallet.client.get_sync_height().await?;
         wallet.client.apply_transaction(result, tip).await?;
     }

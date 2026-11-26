@@ -90,7 +90,7 @@ impl CcbContracts {
         let collection = NonFungibleFaucet::builder()
             .name(TokenName::new("CCB")?)
             .symbol(TokenSymbol::new("CCB")?)
-            .build();
+            .build()?;
         let policies = TokenPolicyManager::builder()
             .active_mint_policy(self.mint_policy.clone())
             .active_burn_policy(BurnPolicy::allow_all())

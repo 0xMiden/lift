@@ -12,6 +12,7 @@ drex-atomic-ccb = { path = "../atomic-ccb" }
 http-body-util = "0.1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 miden-client.workspace = true
+miden-client-proto.workspace = true
 miden-client-sqlite-store.workspace = true
 miden-objects.workspace = true
 miden-protocol.workspace = true

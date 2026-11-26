@@ -16,7 +16,7 @@ PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
 
-.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down
+.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
 
 $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
@@ -44,12 +44,15 @@ status: $(TOKEN)
 	@$(NETWORK) ps --all
 
 roles-up: $(ROLE_TOKEN)
-	@$(ROLE_NETWORK) --parallel 1 build $(PARTICIPANTS) bootstrap-fidc provision-roles relayer launcher e2e
+	@$(ROLE_NETWORK) --parallel 1 build $(PARTICIPANTS) bootstrap-fidc provision-roles relayer launcher e2e authority-audit
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder relayer
 	@$(ROLE_NETWORK) stop $(PARTICIPANTS) $(ROLE_BOOTSTRAP)
 	@$(ROLE_NETWORK) up --detach --no-deps --no-build $(ROLE_BOOTSTRAP)
 	@$(ROLE_NETWORK) run --rm --no-deps -T provision-roles
-	@set -e; for service in $(ROLE_BOOTSTRAP); do $(ROLE_NETWORK) wait "$$service"; done
+	@set -e; for service in $(ROLE_BOOTSTRAP); do \
+		id=$$($(ROLE_NETWORK) ps --all --quiet "$$service"); \
+		test "$$(docker wait "$$id")" = 0; \
+	done
 	@$(ROLE_NETWORK) up --detach --no-deps --wait --wait-timeout 420 $(PARTICIPANTS)
 	@$(MAKE) roles-status
 
@@ -66,6 +69,9 @@ roles-messages-check: $(ROLE_TOKEN)
 roles-settlement-check: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash verification/roles/check-settlement.sh $(ROLE_COMPOSE)
 
+roles-authority-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) python3 verification/roles/check-authority.py $(ROLE_COMPOSE)
+
 roles-compat-check:
 	@bash verification/roles/check-compatibility.sh "$(COMPAT_REF)"
 
@@ -78,13 +84,19 @@ roles-upgrade-check: $(ROLE_TOKEN)
 	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
 	@$(ROLE_ENV) COMPAT_REF="$(COMPAT_REF)" python3 verification/roles/check-resilience.py upgrade $(ROLE_COMPOSE)
 
+# CREDIT_SCENARIO selects bond, confiscation, tracking or all (the default).
+credit-e2e: $(ROLE_TOKEN)
+	@$(ROLE_NETWORK) build credit-e2e
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(ROLE_NETWORK) run --rm --no-deps -T credit-e2e
+
 roles-down: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) down
 
 down ccb-down: $(TOKEN)
 	@$(NETWORK) down
 
-.PHONY: frontends-up frontends-down demo-loan
+.PHONY: frontends-up frontends-down demo-loan credit-web-up credit-web-down
 frontends-up: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash frontends/start.sh $(ROLE_COMPOSE)
 
@@ -95,3 +107,53 @@ demo-loan: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) -f frontends/compose.yaml run --rm --no-deps -T --entrypoint drex-provision-roles provision-roles \
 		demo-agreements --register /var/lib/lift/bootstrap/web-loan --rpc "$${LIFT_RPC_URL:-http://sequencer:57291}" \
 		--enrollments /var/lib/lift/enrollment --borrower-base-units 1000000000
+
+# The credit flow as a web demo on http://127.0.0.1:3110, one page per role.
+CREDIT_WEB = $(ROLE_NETWORK) -f frontends/compose.yaml
+credit-web-up: $(ROLE_TOKEN)
+	@$(CREDIT_WEB) --parallel 1 build credit-api credit-web
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(CREDIT_WEB) up --detach --no-build --no-deps --wait --wait-timeout 120 credit-api
+	@$(CREDIT_WEB) up --detach --no-build --no-deps credit-web
+
+credit-web-down: $(ROLE_TOKEN)
+	@$(CREDIT_WEB) rm --stop --force credit-web credit-api
+
+# The credit demo with one backend and one desk per role, on http://127.0.0.1:3121 to 3128.
+CREDIT_PARTIES = originator creditor investor borrower authority holder recovery
+CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES)) credit-observer
+CREDIT_BOOTSTRAP = $(addprefix credit-bootstrap-,$(CREDIT_PARTIES))
+CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
+.PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down credit-roles-reset
+credit-roles-up: $(ROLE_TOKEN)
+	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_BOOTSTRAP)
+	@$(CREDIT_ROLES) run --rm --no-deps -T credit-provision
+	@set -e; for service in $(CREDIT_BOOTSTRAP); do \
+		id=$$($(CREDIT_ROLES) ps --all --quiet "$$service"); \
+		test "$$(docker wait "$$id")" = 0; \
+	done
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build --wait --wait-timeout 420 $(CREDIT_BACKENDS)
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(addsuffix -web,$(CREDIT_BACKENDS))
+	@$(CREDIT_ROLES) ps $(CREDIT_BACKENDS)
+
+# The issuer mints the starting balances at enrolment. Each account holder claims its own:
+# at its desk, or here, where each backend is asked from inside its own container.
+credit-roles-claim: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/credit-roles/claim-starting.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-verify: $(ROLE_TOKEN)
+	@$(ROLE_ENV) bash verification/credit-roles/drive.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-down: $(ROLE_TOKEN)
+	@$(CREDIT_ROLES) rm --stop --force $(addsuffix -web,$(CREDIT_BACKENDS)) $(CREDIT_BACKENDS) $(CREDIT_BOOTSTRAP)
+
+# Discard every role's wallet, keys and state, and nothing else: the chain and the other
+# services of the project stay. `credit-roles-up` then enrols a fresh set of roles.
+CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES) observer,$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
+credit-roles-reset: credit-roles-down
+	@docker volume rm --force $(CREDIT_VOLUMES)

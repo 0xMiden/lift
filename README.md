@@ -26,7 +26,7 @@ make demo-loan
 | FIDC | [Fund portfolio](http://localhost:3102) | View its BRL balance, reserve terms and CCB. Fund the reserve, claim the CCB or refund an expired unspent reserve. |
 | Debtor | [My credit](http://localhost:3103) | Review the SCD’s offer, installment and maturity. Accept and claim the BRL payment. |
 | CCB Issuer | [CCB issuance](http://localhost:3104) | View confirmed transactions for the private CCB issuer over the last 256 blocks. These include account deployment and settlement. |
-| BRL Issuer | [BRL treasury](http://localhost:3105) | View issued BRL supply, the supply limit and recent transactions for the public BRL issuer. |
+| BRL Issuer | [BRL treasury](http://localhost:3105) | View issued BRL supply and the supply limit. With the issuer's decryption key, also view each account's BRL balance and every BRL note with its sender, amount and the account that claimed it. |
 
 For the walkthrough, fund the reserve in **FIDC**, refresh **SCD** and send the offer, then refresh **Debtor** and accept. In **SCD**, refresh, settle and deliver the claims. **FIDC** and **Debtor** can then refresh and claim independently. Use **Agreement details** to inspect each participant’s terms and receipts. After a failed delivery, the available action lets the participant resend or resume using its saved loan state. The CCB issuer’s private signing key stays with the SCD. The BRL issuer funds the demo during provisioning.
 
@@ -40,19 +40,19 @@ With Node.js 20.9 or later, install dependencies once with `cd frontends && npm 
 PARTICIPANT_API_URL=http://127.0.0.1:<that-backend-port>
 ```
 
-From `frontends/`, run `npm run dev -w @lift/scd` (or `@lift/fidc`, `@lift/debtor`, `@lift/ccb-issuer`, `@lift/brl-issuer`). Each workspace also has its own `build` and `start` commands. Compose supplies the backend URL automatically. Standalone issuer services run `drex-issuer-api ccb|brl --account <issuer-id> --genesis <chain-id>` with `LIFT_RPC_URL`.
+From `frontends/`, run `npm run dev -w @lift/scd` (or `@lift/fidc`, `@lift/debtor`, `@lift/ccb-issuer`, `@lift/brl-issuer`). Each workspace also has its own `build` and `start` commands. Compose supplies the backend URL automatically. Standalone issuer services run `drex-issuer-api ccb|brl --account <issuer-id> --genesis <chain-id>` with `LIFT_RPC_URL`. Add `--issuer-key <file> --state <private-directory>` to the BRL service to track balances. It then requires the bearer token it writes to `<private-directory>/api.token` on every route. [What the BRL issuer sees](#what-the-brl-issuer-sees)
 
 ## Work with local wallets
 
-From the project root, start the Miden v0.18.3 network with Docker Compose, run the one-time LIFT setup, then issue a loan with Rust 1.98.1.
+From the project root, start the Miden v0.18.3 network with Docker Compose, run the one-time LIFT setup, then issue a loan with Rust 1.99.1.
 
 ```sh
 make up
 make setup
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local
 ```
 
-The native RPC listens on `127.0.0.1:57393`. `make up` starts the published Miden network. Once it is ready, `make setup` uses the local USDCx distributor to fund and deploy a BRL faucet, the SCD's private wallet and its private CCB faucet, two private funds and two private borrowers. The SCD wallet and CCB faucet each have their own signing key. Each fund receives 100,000 BRL. The loan uses the first fund and borrower. Setup saves the account files under `.drex/lift/accounts/`, and `make accounts` lists their IDs. Rerunning `make setup` resumes an interrupted setup or reports that the accounts are ready. Miden encodes account privacy in the account ID, so deployments with public SCD or CCB accounts require fresh account directories and fresh loan terms.
+The native RPC listens on `127.0.0.1:57393`. `make up` starts the published Miden network. Once it is ready, `make setup` uses the local USDCx distributor to fund and deploy a BRL faucet, the SCD's private wallet and its private CCB faucet, two private funds and two private borrowers. The SCD wallet and CCB faucet each have their own signing key. Each fund receives 100,000 BRL. The loan uses the first fund and borrower. Setup saves the account files under `.drex/lift/accounts/`, and `make accounts` lists their IDs. It writes the BRL issuer's decryption key to the owner-only file `.drex/lift/accounts/.drex/faucet_brl.issuer.key`. Rerunning `make setup` resumes an interrupted setup or reports that the accounts are ready. Miden encodes account privacy in the account ID, so deployments with public SCD or CCB accounts require fresh account directories and fresh loan terms.
 
 The issuer's mint policy pins the funding script. To start a separate demo alongside an existing one, use a different Compose project, RPC port and local directory.
 
@@ -60,7 +60,7 @@ The issuer's mint policy pins the funding script. To start a separate demo along
 export COMPOSE_PROJECT_NAME=lift-drex-fresh LIFT_RPC_PORT=57396 LIFT_DIR=.drex/lift-fresh
 make up
 make setup
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- \
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- \
   --rpc "http://127.0.0.1:$LIFT_RPC_PORT" --accounts "$LIFT_DIR/accounts" \
   --wallets "$LIFT_DIR/wallets" --loan-dir "$LIFT_DIR/loan"
 ```
@@ -86,11 +86,29 @@ A Miden note holds assets and specifies how an account can spend them. The demo 
 | Debtor payment | CCB faucet | The 1,000 BRL from the reserve | Only the debtor can claim it. [P2ID construction](crates/atomic-ccb/src/loan.rs) |
 | FIDC CCB | CCB faucet | The newly minted CCB NFT | Only the FIDC can claim it. [P2ID construction](crates/atomic-ccb/src/loan.rs) |
 
+The two BRL notes also carry a public attachment that only the BRL issuer can decrypt. The attachment is part of a note's ID, so each wallet reads the ID of a BRL note from the transaction that created it and hands that sealed note to the next party. [What the BRL issuer sees](#what-the-brl-issuer-sees)
+
+## What the BRL issuer sees
+
+The BRL faucet's send policy runs whenever a transaction seals a note holding BRL. For a private note it encrypts the note's details to the issuer's public key in the faucet's storage and attaches the ciphertext. Minting, funding a reserve and settling each need the faucet's public state and a fresh encryption seed. Claiming BRL needs the faucet's state. These transactions expire 20 blocks after their reference block. [BRL faucet and sealed notes](crates/atomic-ccb/src/cash.rs)
+
+With the decryption key and public RPC, the issuer reads the following from each block. [Tracker](crates/atomic-ccb/src/authority.rs)
+
+- For every private BRL note, the amount, the account that created it, and its serial number, script root and storage commitment. These reproduce the note's ID and give its nullifier.
+- For every such nullifier, the account whose transaction spent it and the block.
+- From both, a balance per account. The balances and unspent notes add up to the faucet's public supply.
+
+For one loan the issuer learns that the FIDC reserved 1,000 BRL, that the CCB faucet spent that reserve and created a 1,000 BRL note in the same transaction, and that the debtor's account claimed it. It can test a guess of a payment's recipient before the claim, because a P2ID storage commitment is a hash of the target account. The reserve's serial number is the FIDC's account and a salt, and the CCB note's serial is derived from it. The issuer still lacks the CCB's asset commitment, so it can neither open the CCB note nor compute its nullifier.
+
+The issuer does not learn the CCB, its document, the offer, the maturity or the installment, and it sees no note of another token. Its key spends nothing. Everyone else sees what they saw before, plus the fact that a note carries an encrypted attachment. That marks which of the two settlement outputs holds the cash.
+
+A note that is created and spent within one block never reaches a block, and neither does its attachment. The tracker lists such a note as unread and its supply check fails. The wallets here spend confirmed notes only.
+
 ## Verify the private handoffs
 
 The local-wallet example coordinates the parties under one OS user. Its loan directory and role subdirectories use owner-only access. When running the roles separately, exchange only the corresponding files over a private authenticated channel.
 
-- **FIDC → SCD.** After funding confirms, the SCD receives `scd/fidc-reserve.note`, containing the note's actual assets and private spending details. The public header identifies the FIDC as its creator. Using its own trusted RPC, the SCD verifies the Merkle inclusion proof, the chain, creator, reserve script, issuing faucet, CCB, BRL asset, exact principal, refund height and offer digest. It queries spend status through the confirmed height recorded in `scd/reserve-check.txt`. This is a point-in-time check that uses no FIDC key or wallet balance.
+- **FIDC → SCD.** After funding confirms, the SCD receives `scd/fidc-reserve.note`, containing the note's actual assets, private spending details and the attachment its funding transaction sealed it with. The public header identifies the FIDC as its creator. Using its own trusted RPC, the SCD verifies the Merkle inclusion proof, the chain, creator, reserve script, issuing faucet, CCB, BRL asset, exact principal, refund height and offer digest. It queries spend status through the confirmed height recorded in `scd/reserve-check.txt`. This is a point-in-time check that uses no FIDC key or wallet balance.
 - **SCD → borrower.** The private `borrower/scd-offer.bin` contains the versioned offer, SCD public key and signature, and a partial snapshot of the private SCD account. The signed fields are the chain genesis, fresh offer nonce, SCD and borrower accounts, CCB issuer and identifier, cash asset and principal in base units, single installment amount, UTC maturity, acceptance cutoff and reserve refund block. The borrower compares them with their own agreed terms and authenticates the snapshot with the account's Merkle proof from the standard RPC. The FIDC identity, reserve note and private note openings stay outside this exchange.
 - **Borrower → SCD.** The borrower returns `scd/borrower-acceptance.bin` off-chain. The SCD verifies that signature for the exact offer before the cutoff and records its receipt height. Its later settlement signature binds that acceptance, the actual reserve note ID and the private BRL recipient. The reserve script checks both approvals and creates the two outputs atomically. The installment is recorded in the offer for later repayment.
 
@@ -114,7 +132,7 @@ Start at `main` in the reserve script to follow the refund and settlement branch
 
 `make roles-up` starts the local Miden chain and settlement relayer. Three bootstrap jobs prepare the wallets and enroll the same contact records used by independently deployed services. Those records bind each peer's messaging keys to its account and the SCD's CCB issuer. The SCD bootstrap generates the private CCB faucet and its signing key inside the SCD's own volume and shares the issuer ID with the provisioner for fee funding.
 
-Each backend runs under a different Linux user ID with only its role's private volume mounted at `/var/lib/lift/roles/<role>/`. Compose publishes port `57331` on a separate loopback port per backend. The wallet endpoints require `Authorization: Bearer <token>` by default, with a separate `api.token` in each role's volume. The web demo Compose file sets `LIFT_DEMO_API=1` on the local participant services. Run `make roles-up` to return to authenticated operation. `make roles-check` verifies access to private files, and `make roles-messages-check` checks API access for the active mode and verifies that private inboxes reject malformed messages.
+Each backend runs under a different Linux user ID with only its role's private volume mounted at `/var/lib/lift/roles/<role>/`. The provisioner writes the BRL issuer's decryption key to a separate volume that only the BRL issuer service and its auditor mount. Compose publishes port `57331` on a separate loopback port per backend. The wallet endpoints require `Authorization: Bearer <token>` by default, with a separate `api.token` in each role's volume. The web demo Compose file sets `LIFT_DEMO_API=1` on the local participant services. Run `make roles-up` to return to authenticated operation. `make roles-check` verifies access to private files, and `make roles-messages-check` checks API access for the active mode and verifies that private inboxes reject malformed messages.
 
 `make roles-status` shows the services and queries public Miden RPC from a separate container. `make roles-down` stops the services and keeps the volumes. Use `ROLE_PROJECT`, `ROLE_RPC_PORT`, and `ROLE_DIR` to override the defaults of `lift-roles`, `57394`, and `.drex/roles`.
 
@@ -172,7 +190,7 @@ In the demo, the provisioner registers the synthetic agreements over HTTP. It pa
 
 The backends deliver the reserve, offer, acceptance, and claim notes directly to the relevant recipient over `POST /messages`. Each payload is signed with the sender's enrolled Ed25519 key and encrypted for the recipient with Miden's X25519 and XChaCha20-Poly1305 primitives. The recipient verifies the message and indexes it in its private inbox. The SCD records the confirmed height at which it verifies the consent. Once received in time, the same consent can be resent with a fresh account snapshot until settlement or refund. The SCD records the pending issuer update before sending the proof and validator-encrypted inputs to `LIFT_RELAYER_URL`. In Compose this defaults to `http://relayer:57332/submissions`. The relayer forwards the submission through public RPC. The SCD tracks delivery to the FIDC and borrower individually. Each recipient journals claims before submitting them and can resume after a restart.
 
-Before upgrading a participant separately, run `make roles-compat-check COMPAT_REF=<deployed-git-revision>`. The check builds a peer against each revision's locked dependencies and exchanges all five signed and encrypted V1 message types in both directions. Use each backend with its matching frontend API. Delivery receipts retain the envelope IDs required by older frontends, and the borrower's authenticated `GET /public-key` supplies the account ID and public signing key required by older SCDs. To repeat the transaction scenarios on a running deployment, run `make roles-settlement-check`.
+Before upgrading a participant separately, run `make roles-compat-check COMPAT_REF=<deployed-git-revision>`. The check builds a peer against each revision's locked dependencies and exchanges all five signed and encrypted V1 message types in both directions. Use each backend with its matching frontend API. Delivery receipts retain the envelope IDs required by older frontends, and the borrower's authenticated `GET /public-key` supplies the account ID and public signing key required by older SCDs. To repeat the transaction scenarios on a running deployment, run `make roles-settlement-check`. Afterwards `make roles-authority-check` audits the chain as the BRL issuer. A container holding only the issuer's key and the RPC address must read every BRL note, see each spent by the expected account and match the FIDC's and debtor's wallet balances. It then runs one more loan and requires exactly that loan's reserve and payment to appear.
 
 The check confirms that settlement spends the reserve and creates a 1,000 BRL payment for the borrower and a CCB for the FIDC. Retrying settlement and both claims must return the original confirmed receipts. A second loan changes the borrower's agreed principal by one base unit. The borrower rejects the offer, and the SCD verifies that its reserve stays unspent. [Local node and mixed-version results](verification/atomic-ccb/README.md#loan-apis-and-mixed-v1-deployments)
 
@@ -189,19 +207,187 @@ On a running local roles project, `make roles-upgrade-check COMPAT_REF=<deployed
 The local-wallet command gives each transacting account a separate persistent SDK store. Repeating the command with the same loan directory reuses confirmed transactions. If the node discards a stale proof, rerun with that directory while the reserve is still valid. To issue a different CCB, supply its document and a fresh loan directory.
 
 ```sh
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- --document path/to/ccb.pdf --loan-dir .drex/lift/loan-002
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- --document path/to/ccb.pdf --loan-dir .drex/lift/loan-002
 ```
 
 An FIDC with an unspent reserve can reclaim it from the agreed block onward by adding `--refund --loan-dir <directory>`. It needs its own wallet, the saved `fidc-reserve.note` and access to the original network.
+
+## Credit issuance test flow on the network
+
+`drex-credit-e2e` runs the three scenarios of the protocol's credit issuance test ([protocol PR 4277](https://github.com/0xMiden/protocol/pull/4277)) against a running network instead of the in-process chain. It is separate from the atomic CCB flow above and shares only the chain and the USDCx distributor with it. Every scenario creates its own wallets and faucets, prints the transaction and block of each step and exits non-zero on the first mismatch.
+
+```sh
+make credit-e2e                               # all three, inside the roles Compose project
+make credit-e2e CREDIT_SCENARIO=confiscation  # bond, confiscation, tracking or all
+```
+
+Against a network that is already up, run the binary on the host with the distributor's account file and a fresh state directory.
+
+```sh
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-credit-e2e -- \
+  --rpc "http://127.0.0.1:$ROLE_RPC_PORT" --funding-account <distributor.genesis.mac> \
+  --state .drex/credit/run-001 all
+```
+
+| Scenario | Protocol test | What runs on the network |
+| --- | --- | --- |
+| `bond` | `credit_issuance_and_repayment` | The originator's MINT note makes its network NFT faucet mint the bond into a private SWAP note. The creditor fills it and the principal goes to the borrower in a private P2ID note. The borrower repays in a private SWAP note whose payback is a public BURN note, which the faucet consumes. |
+| `confiscation` | `stablecoin_confiscation_and_remint` | The issuer blocks a holder, confiscates 300 of its 500 stablecoins, re-mints them to a recovery account and unblocks the holder. The holder can then send 200 and no more, and the issuer decrypts that note. |
+| `tracking` | `issuer_tracks_private_stablecoin_transfers` | With its decryption key and the public RPC only, the issuer reads the principal and the repayment from the blocks and sees each note's nullifier spent. |
+
+The parties run in one process with a separate SDK store and key store each. The originator, creditor, borrower and issuer wallets are private, so the runner checks each one's own copy against the commitment in the block. Both faucets are network accounts that their owner deploys at runtime: the owner funds the new account with USDCx in a public P2ID note and the account's first transaction consumes it. From then on only the network transaction builder executes against them. [Runner](crates/ccb-runner/src/credit/mod.rs) · [Terms and derived notes](crates/credit/src/terms.rs)
+
+Two things differ from the protocol test, each because of the real network.
+
+- **The stablecoin faucet is a network account.** The issuer acts by sending MINT, blocklist and supply restriction notes from its wallet. Those notes are bound to the faucet, and a wallet creating one asks the faucet for the note's fee through the fee manager that only the network account component installs. The network supplies no encryption seed, so the faucet mints into public P2ID notes. Token, policies and manager components are the test's. [Faucets](crates/credit/src/faucets.rs)
+- **The bond scenario uses that stablecoin**, where the test uses an asset without a faucet. The loan note and the repayment note therefore carry the issuer's attachment, which is part of a note's ID. The borrower and the creditor derive each note from the terms, recognize it on-chain by its contents and accept it only if the derived details and the on-chain attachment reproduce the on-chain ID.
+
+The stablecoin's send policy is the test's `stablecoin_send_policy`, compiled from the same source. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
+
+## Credit issuance web demo
+
+`make credit-web-up` serves the same flow as a web demo with one page per role. Nothing is scripted: the originator proposes loans with any terms, several loans can run side by side, and a role can act whenever it has seen what it needs on-chain or in a message. Every step that changes the chain is a real transaction on the network.
+
+```sh
+make credit-web-up     # network, drex-credit-api and the web app
+make credit-web-down
+```
+
+Open each desk in its own window. A desk shows only what its role knows and can do. Every loan starts at the Originator desk, where the terms are entered; they are assumed to have been agreed outside the system. No desk has a refresh button: between steps the backend runs each role's SDK client sync and lets the role look at the chain every three seconds, and the pages poll, so a note created at one desk becomes visible and actionable at the desk that waits for it a few seconds after its block. Each desk shows the block it is synced to, and a sync error if there is one.
+
+| Desk | Local URL | What the role sees and does |
+| --- | --- | --- |
+| Index | [Desks](http://localhost:3110/) | Links to the desks. |
+| Originator | [Loan origination](http://localhost:3110/originator) | Enters the terms of a loan (principal, interest, borrower, fund), which sends them to the borrower and that fund, and issues the bond of a loan the borrower accepted. Sees how its faucet's public storage records each bond. |
+| Fund (creditor) | [Fund portfolio](http://localhost:3110/fund) | Its balance, the loans proposed to it and the bonds it holds. Funds a loan, accepts the repayment, offers a bond to the second investor. |
+| Second investor | [Investor portfolio](http://localhost:3110/investor) | The same as the fund. It learns of a loan only when it is named as creditor or offered the bond, and collects the repayment of a bond it bought. |
+| Borrower | [My credit](http://localhost:3110/borrower) | Its balance and the terms proposed to it. Accepts terms, takes the loan, repays. |
+| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply, each account's blocked, frozen and confiscated state, and the private notes of the blocks it read. Mints, blocks, confiscates, re-mints, unblocks, and decrypts on request: one note, one transaction's notes, or everything from a block on. It has no loan, no terms and no bond. |
+| Account holder | [Holder and recovery accounts](http://localhost:3110/holder) | The public account the authority seizes from, which tries to send, and the recovery account, which claims what was re-minted. |
+| Network | [Network and timeline](http://localhost:3110/network) | Public state, every executed step with its transaction and block, which desk sent which kind of message to which, the test's three scenarios as a guide, and the reset. |
+
+A scenario starts with the fund and the investor holding 1,000 stablecoins each, the borrower 50 and the holder 500 (`drex-credit-api --creditor-balance`, `--investor-balance`, `--borrower-balance`, `--holder-balance`). With those, the bond scenario of the test is: propose 1,000 at 5% to the fund, accept at the borrower's desk, issue, fund, take, repay, accept the repayment. The authority mints whatever else a walkthrough needs.
+
+**This is a demo. One backend process, `drex-credit-api`, plays every party and holds all of their keys, exactly as `drex-credit-e2e` does.** It has no authentication and no host port: only the web app reaches it, on the Compose network, and the app is published on loopback. The scenario lives in memory. A restart of the backend, like the reset at the Network desk, provisions a fresh scenario on the same chain, which takes about twenty transactions and a few minutes. One step runs at a time: a single worker executes the steps and, between them, the syncs, so a sync never runs while a transaction of the same client is in flight.
+
+### Roles and messages
+
+Each role is a struct in its own module that owns its wallet, its SDK store and what it knows. The desk that runs them reads no role's state. A role learns from a counterparty only through a message value handed from the sender to the recipient, and from the chain. These hand-overs are where the signed and encrypted peer messages of the LIFT roles go when each role runs in its own process. [Messages](crates/ccb-runner/src/credit/web/messages.rs) · [Desk and HTTP API](crates/ccb-runner/src/credit/web/mod.rs)
+
+| Message | From | To | Content |
+| --- | --- | --- | --- |
+| `terms` | Originator | Borrower and the fund named as creditor | The loan's terms, from which each party derives every note. |
+| `acceptance` | Borrower | Originator | The loan the borrower accepts. The originator issues only then. |
+| `sale-offer` | Fund holding a bond | The other fund | The terms, the price and salt of the sale, and the block from which to watch for the repayment. |
+| `payment` | Authority, or any payer | The account paid | The details of a note: a mint's public P2ID note, or a private payment, which the chain does not hold. |
+
+The authority receives no message. In this version an acceptance is a plain value, not a signature.
+
+### API
+
+`GET /state` returns, per role, what that role knows and which actions it can take now, with the reason for each one it cannot; each role's sync (`sync.block`, `sync.error`); the step that is running; how each finished step ended (`confirmed`, `rejected` by the chain's rules, or `failed`); the delivered messages; and the log of transactions with their blocks. `POST /actions/<name>?<parameters>` starts one step and answers `202`, or `400` with the reason if the step is not valid now or another one is running.
+
+| Action | Role | Parameters |
+| --- | --- | --- |
+| `propose-loan` | originator | `principal`, `interestPercent`, `creditor` (`creditor` or `investor`), `borrower` (the demo has one) |
+| `accept-terms`, `take-loan`, `repay` | borrower | `loan` |
+| `issue-bond` | originator | `loan` |
+| `fund-loan`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |
+| `offer-sale` | a fund | `actor`, `loan`, `price` |
+| `pay` | any account holder | `actor`, `amount`, `target` (without it, an account outside the demo) |
+| `claim` | any account holder | `actor` |
+| `mint` | authority | `target`, `amount` |
+| `block`, `unblock` | authority | `target` |
+| `confiscate` | authority | `target`, `amount` |
+| `remint` | authority | `amount` (default: everything confiscated and not re-minted) |
+| `decrypt` | authority | one of `note`, `transaction`, `from` (a block), or none for everything sealed |
+| `reset` | | |
+
+The **secondary sale** is not in the protocol's test. The seller puts the bond into a private SWAP note that asks for the price, with a private P2ID payback, and the buyer fills it. The repayment note fixes the BURN note's recipient and not its sender, so whoever holds the bond fills it. [Sale notes](crates/credit/src/sale.rs)
+
+[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's three scenarios and a secondary sale and checks balances, supply, restricted amounts, the burned bond and what the authority decrypted. The API has no host port, so run it inside the web app's container.
+
+```sh
+docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
+```
+
+[`verification/credit-web/ui.mjs`](verification/credit-web/ui.mjs) walks the desks in headless Chrome: it clicks the real buttons at the originator's, borrower's, investor's and authority's desks and waits for each page to update by itself.
+
+```sh
+node verification/credit-web/ui.mjs http://localhost:3110 <directory for screenshots>
+```
+
+## Credit issuance with one backend per role
+
+`make credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `make credit-web-up`.
+
+```sh
+make credit-roles-up       # network, enrolment, eight backends and eight desks
+make credit-roles-claim    # each account holder claims the starting balance the issuer minted
+make credit-roles-check    # keys, storage, API and desk isolation
+make credit-roles-verify   # every scenario through the role APIs, with a restart and forged messages
+make credit-roles-down
+make credit-roles-reset    # discard every role's wallet and state; the next up enrols fresh roles
+```
+
+| Desk | Local URL | Backend service | User |
+| --- | --- | --- | --- |
+| Originator | [3121](http://localhost:3121) | `credit-originator` | 11011 |
+| Fund (creditor) | [3122](http://localhost:3122) | `credit-creditor` | 11012 |
+| Second investor | [3123](http://localhost:3123) | `credit-investor` | 11013 |
+| Borrower | [3124](http://localhost:3124) | `credit-borrower` | 11014 |
+| Stablecoin authority | [3125](http://localhost:3125) | `credit-authority` | 11015 |
+| Account holder | [3126](http://localhost:3126) | `credit-holder` | 11016 |
+| Network | [3127](http://localhost:3127) | `credit-observer` | 11018 |
+| Recovery account | [3128](http://localhost:3128) | `credit-recovery` | 11017 |
+
+All of them run one binary, `drex-credit-role`, as `serve <role>` or `observe`. A desk is the `credit` app with `CREDIT_DESK` set: it serves that one desk at its root and nothing else. It shares a network with its own backend only, so it cannot reach another role's API, the node or the other desks, and it presents its backend's token, which it reads from a volume only the two mount. The backends publish no host port. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs)
+
+The **network desk is a keyless observer**. Its backend has no account, no key and no contact of any role. It is given the chain's identity and the address of the public stablecoin faucet, reads blocks from the public RPC and shows what they hold: which accounts had transactions and how many notes each consumed, the headers of created notes with the script of a public one (MINT, BURN, P2ID, fee), totals, and the stablecoin's supply. It shows no message between roles and no role's private state. [Observer](crates/ccb-runner/src/credit/web/observer.rs)
+
+### Enrolment
+
+Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <role>`): it creates its wallet, message keys and API token in its own volume and publishes its contact. A provisioner that holds the genesis distributor and no role's key funds the seven wallets in one transaction and hands every role the same directory of contacts. The authority deploys the stablecoin faucet and the originator the bond faucet, each from its own wallet, and the authority mints the starting balances. A role and the provisioner exchange files in that role's enrolment volume, which no other role and no running backend mounts. [Enrolment](crates/ccb-runner/src/credit/web/enroll.rs)
+
+### Messages between backends
+
+A role tells another something by `POST /messages` on the recipient's backend, with the envelope the LIFT participants use: signed with the sender's Ed25519 key and encrypted to the recipient's X25519 key, under its own domain. The envelope's tag names the kind of message and the role that claims to send it, and the signature covers the chain, the tag, the recipient's key and the payload. A backend opens an envelope only if that role may send that kind to it and the signature verifies under the key enrolled for that role. It then checks that the content is about the enrolled accounts. [Transport](crates/ccb-runner/src/credit/web/transport.rs)
+
+| Message | Accepted from | By |
+| --- | --- | --- |
+| `terms` | originator | borrower, fund, second investor |
+| `acceptance` | borrower | originator |
+| `sale-offer` | a fund | the other fund |
+| `payment` | authority (a mint), or any account holder | any other account holder |
+
+The authority accepts no message. A role seals a message into its outbox before sending it and sends it again until the recipient acknowledges it, and a recipient applies an envelope once, so a backend that is down or in the middle of a step only delays a message.
+
+### State and restarts
+
+A backend saves what its role knows to `role-state.json` in its volume after every step and every message: its loans with their terms and the notes it found, the notes it was told about and has not claimed, the envelopes it applied, and for the authority its read cursor, the notes it saw and which it decrypted, its mints and what it confiscated and has not re-minted. The wallet's SDK store, the outbox and the inbox are in the same volume. A restart resumes from there.
+
+A step that is running when its backend stops is not resumed, and its transaction is not journalled for replay. The wallet's store keeps the transaction and the next sync settles it. From the chain the role then recovers that a MINT note was already sent, that a fund holds a bond it paid for, that a loan note was consumed and which notes in its inbox were claimed. It does not recover a repayment or a sale note sent just before the stop, a repayment accepted just before the stop, or the amount of a confiscation whose re-mint is pending. The list of finished steps and the transaction log shown at a desk are in memory and start empty.
+
+Different roles act at the same time. One step runs at a time per role.
+
+### Verification
+
+`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
+
+`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with decryption by note and by transaction, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan with decryption from a block on, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan and a seizure through the eight desks in headless Chrome.
+
+```sh
+node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
+```
 
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.
 
-The [integration tests](verification/atomic-ccb/tests/settlement.rs) run the production MASM on Miden's in-process chain, including rejected settlements and recovery of an expired reserve.
+The [integration tests](verification/atomic-ccb/tests/settlement.rs) run the production MASM on Miden's in-process chain, including rejected settlements and recovery of an expired reserve. Their BRL faucet is the one provisioning deploys. Further tests decrypt the chain as the issuer and track the balances, and run the wallets' transaction requests through SDK clients. [Issuer's view](verification/atomic-ccb/tests/authority.rs) · [Wallet requests](verification/atomic-ccb/tests/wallets.rs)
 
 ```sh
-cargo +1.98.1 test --release --locked -p drex-atomic-ccb-verification
+cargo +1.99.1 test --release --locked -p drex-atomic-ccb-verification
 ```
 
-The isolated Compose run verifies primary issuance and all-or-nothing settlement (D8). Controlled composability, privacy and token-authority assessments (D9), and reconciliation of a later payment to the current holder after a transfer (D10) remain open. The protocol's public note header identifies the account that created each note. [LIFT development scope, D8–D10](https://midengroup.slack.com/files/U0BML2EQVQS/F0CHF1WKBD4/lift_learning_____development_scope_v0.6.pdf)
+The isolated Compose run verifies primary issuance and all-or-nothing settlement (D8). The BRL issuer can decrypt and track every BRL note. Freezing, seizure and supply restrictions, the remaining composability and privacy assessments (D9), and reconciliation of a later payment to the current holder after a transfer (D10) remain open. The protocol's public note header identifies the account that created each note. [LIFT development scope, D8–D10](https://midengroup.slack.com/files/U0BML2EQVQS/F0CHF1WKBD4/lift_learning_____development_scope_v0.6.pdf)

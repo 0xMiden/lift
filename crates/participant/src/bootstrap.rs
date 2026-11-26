@@ -5,7 +5,7 @@ use std::{fs, path::Path, sync::Arc};
 use anyhow::{Context, Result, bail, ensure};
 use drex_atomic_ccb::{contracts::CcbContracts, messages::Role};
 use miden_client::{
-    Client, crypto::FeltRng, keystore::FilesystemKeyStore, rpc::NodeRpcClient, store::Store,
+    Client, crypto::RngExt, keystore::FilesystemKeyStore, rpc::NodeRpcClient, store::Store,
 };
 use miden_client_sqlite_store::SqliteStore;
 use miden_objects::account_file::AccountFile;
@@ -13,6 +13,7 @@ use miden_protocol::{
     Word,
     account::{Account, AccountId, AccountType, auth::AuthSecretKey},
     block::{BlockHeader, BlockNumber},
+    protocol_config::ProtocolConfig,
 };
 use miden_standards::account::{
     auth::{Approver, AuthSingleSig},
@@ -24,7 +25,7 @@ use crate::{
     files::{private_dir, save},
     wallet::{
         BRL_FAUCET, CCB_ISSUER, DATABASE, KEYSTORE, PARTICIPANT_ROLE, ParticipantWallet, Rpc,
-        check_role, rpc_client, wallet_builder,
+        check_role, read_setting, rpc_client, wallet_builder, write_setting,
     },
 };
 
@@ -37,9 +38,7 @@ pub async fn prepare_participant(
     brl_faucet: AccountId,
 ) -> Result<(ParticipantWallet, Option<ParticipantWallet>)> {
     let rpc = rpc_client()?;
-    let (header, _) = rpc
-        .get_block_header_by_number(Some(BlockNumber::GENESIS), false)
-        .await?;
+    let (header, protocol) = rpc.get_genesis_block_header().await?;
     ensure!(
         header.commitment() == genesis,
         "node belongs to a different chain"
@@ -56,9 +55,9 @@ pub async fn prepare_participant(
     migrate_wallet(&state.join("wallet"), state)?;
     migrate_wallet(&legacy, state)?;
 
-    let (mut client, store) = prepare_store(state, &header, &rpc).await?;
+    let (mut client, store) = prepare_store(state, &header, &protocol, &rpc).await?;
     check_role(store.as_ref(), role).await?;
-    let configured_brl: Option<AccountId> = client.get_setting(BRL_FAUCET.into()).await?;
+    let configured_brl: Option<AccountId> = read_setting(&client, BRL_FAUCET).await?;
     ensure!(
         configured_brl.is_none_or(|id| id == brl_faucet),
         "wallet is already configured for a different BRL faucet"
@@ -81,7 +80,7 @@ pub async fn prepare_participant(
                         .then(|| CcbContracts::compile(brl_faucet))
                         .transpose()?;
                     create_wallet(
-                        client.rng().draw_word().as_bytes(),
+                        client.rng().random::<Word>().as_bytes(),
                         AccountType::Private,
                         scd_contracts.as_ref().or(borrower_contracts.as_ref()),
                     )?
@@ -97,14 +96,12 @@ pub async fn prepare_participant(
         _ => bail!("expected one account in the participant's wallet"),
     };
     ensure!(account.is_private(), "expected a private wallet");
-    client.set_setting(BRL_FAUCET.into(), brl_faucet).await?;
-    client
-        .set_setting(PARTICIPANT_ROLE.into(), role.name().to_owned())
-        .await?;
+    write_setting(&client, BRL_FAUCET, &brl_faucet).await?;
+    write_setting(&client, PARTICIPANT_ROLE, &role.name().to_owned()).await?;
     private_dir(&state.join("loan"))?;
     let token = state.join(API_TOKEN_FILE);
     if !token.try_exists()? {
-        save(&token, client.rng().draw_word().to_hex().as_bytes())?;
+        save(&token, client.rng().random::<Word>().to_hex().as_bytes())?;
     }
     let mut wallet = ParticipantWallet {
         client,
@@ -114,7 +111,9 @@ pub async fn prepare_participant(
         genesis,
     };
     let issuer = match scd_contracts {
-        Some(contracts) => Some(prepare_issuer(state, &header, &mut wallet, &contracts).await?),
+        Some(contracts) => {
+            Some(prepare_issuer(state, &header, &protocol, &mut wallet, &contracts).await?)
+        }
         None => None,
     };
     Ok((wallet, issuer))
@@ -124,10 +123,11 @@ pub async fn prepare_participant(
 async fn prepare_issuer(
     state: &Path,
     genesis: &BlockHeader,
+    protocol: &ProtocolConfig,
     owner: &mut ParticipantWallet,
     contracts: &CcbContracts,
 ) -> Result<ParticipantWallet> {
-    let saved: Option<AccountId> = owner.client.get_setting(CCB_ISSUER.into()).await?;
+    let saved: Option<AccountId> = read_setting(&owner.client, CCB_ISSUER).await?;
     let (id, new) = if let Some(id) = saved {
         (id, None)
     } else {
@@ -145,7 +145,7 @@ async fn prepare_issuer(
             "issuer wallet is missing"
         );
     }
-    let (mut client, store) = prepare_store(&dir, genesis, &owner.rpc).await?;
+    let (mut client, store) = prepare_store(&dir, genesis, protocol, &owner.rpc).await?;
     if let Some(file) = new {
         match client.get_account_headers().await?.as_slice() {
             [] => add_account(&mut client, &file).await?,
@@ -159,7 +159,7 @@ async fn prepare_issuer(
         .context("missing issuer account")?;
     contracts.verify_issuer(&issuer, owner.account)?;
     if saved.is_none() {
-        owner.client.set_setting(CCB_ISSUER.into(), id).await?;
+        write_setting(&owner.client, CCB_ISSUER, &id).await?;
     }
     Ok(ParticipantWallet {
         client,
@@ -177,6 +177,7 @@ pub fn issuer_dir(state: &Path, issuer: AccountId) -> std::path::PathBuf {
 async fn prepare_store(
     state: &Path,
     genesis: &BlockHeader,
+    protocol: &ProtocolConfig,
     rpc: &Arc<Rpc>,
 ) -> Result<(Client<FilesystemKeyStore>, Arc<SqliteStore>)> {
     let store = Arc::new(SqliteStore::new(state.join(DATABASE)).await?);
@@ -186,9 +187,10 @@ async fn prepare_store(
             "wallet belongs to a different chain"
         );
     } else {
-        store.insert_block_header(genesis, &[], false).await?;
+        store.insert_genesis(genesis, Some(protocol)).await?;
     }
-    // The SDK pins the shared RPC client from the verified genesis stored above.
+    // The SDK pins the shared RPC client from the verified genesis and the protocol
+    // configuration it commits to, both stored above.
     let client = wallet_builder(state, &store, rpc)?
         .tx_discard_delta(None)
         .build()
@@ -212,7 +214,7 @@ pub fn create_wallet(
     kind: AccountType,
     contracts: Option<&CcbContracts>,
 ) -> Result<AccountFile> {
-    let key = AuthSecretKey::new_falcon512_poseidon2();
+    let key = AuthSecretKey::new_falcon512_eidos();
     let mut builder = Account::builder(seed)
         .account_type(kind)
         .with_component(BasicWallet)
@@ -224,7 +226,7 @@ pub fn create_wallet(
 }
 
 pub fn create_ccb_faucet(contracts: &CcbContracts, scd: AccountId) -> Result<AccountFile> {
-    let key = AuthSecretKey::new_falcon512_poseidon2();
+    let key = AuthSecretKey::new_falcon512_eidos();
     let account =
         contracts.create_faucet(rand::random(), scd, Approver::from(&key.public_key()))?;
     Ok(AccountFile::new(account, vec![key]))

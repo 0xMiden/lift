@@ -1,4 +1,12 @@
 import "server-only";
+import { readFile } from "node:fs/promises";
+
+// A backend that requires a token hands it to its own frontend in a file only the two share.
+async function authorization() {
+  const file = process.env.PARTICIPANT_API_TOKEN_FILE;
+  if (!file) return {};
+  return { Authorization: `Bearer ${(await readFile(file, "utf8")).trim()}` };
+}
 
 export async function participantApi(path, method = "GET") {
   const base = process.env.PARTICIPANT_API_URL;
@@ -8,6 +16,7 @@ export async function participantApi(path, method = "GET") {
     const endpoint = new URL(path.slice(1), base.endsWith("/") ? base : base + "/");
     response = await fetch(endpoint, {
       method,
+      headers: await authorization(),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(method === "GET" ? 20_000 : 420_000),

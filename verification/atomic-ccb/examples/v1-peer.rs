@@ -26,7 +26,9 @@ fn main() -> Result<()> {
 }
 
 fn write(dir: &Path) -> Result<()> {
-    let market = support::Market::new()?;
+    let market = tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(support::Market::new())?;
     let fund = market.fund.account.id();
     let loan = market.offer(fund)?;
     let offer = loan.offer;

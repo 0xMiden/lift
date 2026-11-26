@@ -27,6 +27,9 @@ struct Provision {
     enrollments: PathBuf,
     #[arg(long)]
     funding_account: PathBuf,
+    /// Where to deliver the BRL issuer's decryption key for its tracking service.
+    #[arg(long)]
+    issuer_key: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -108,6 +111,7 @@ async fn main() -> Result<()> {
         &options.state,
         &options.enrollments,
         &options.funding_account,
+        options.issuer_key.as_deref(),
     )
     .await
 }

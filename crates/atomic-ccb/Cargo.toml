@@ -9,3 +9,6 @@ anyhow.workspace = true
 miden-protocol.workspace = true
 miden-standards.workspace = true
 rand = "0.10"
+
+[dev-dependencies]
+miden-protocol = { workspace = true, features = ["testing"] }

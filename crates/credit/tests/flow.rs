@@ -1,0 +1,533 @@
+//! The credit flow as the runner drives it on a real network, on the protocol's in-process
+//! chain.
+//!
+//! The protocol tests the flow itself. These tests cover what this crate adds or changes:
+//! - the composed send policy as this crate builds it for a network faucet: a
+//!   blocked sender is rejected, a confiscated amount cannot be spent, and the attachment of a
+//!   private note decrypts with the issuer's key;
+//! - the stablecoin faucet as a network account that the issuer drives with notes sent from its
+//!   wallet, executed without an encryption seed as the network does;
+//! - the bond flow with a stablecoin that has the policy, where the loan and repayment notes
+//!   get an attachment when they are sealed.
+
+use anyhow::{Context, Result};
+use drex_credit::faucets::{
+    create_nft_faucet, create_stablecoin_faucet, is_burned, restricted_amounts, token_supply,
+};
+use drex_credit::issuer::{blocklist_note, confiscate_note, decrypt_block, mint_note};
+use drex_credit::terms::{CreditTerms, same_details, sealed};
+use miden_protocol::Word;
+use miden_protocol::account::auth::AuthScheme;
+use miden_protocol::account::{Account, AccountId};
+use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset};
+use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
+use miden_protocol::note::{Note, NoteAssets, NoteType, PartialNote};
+use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_standards::errors::standards::{
+    ERR_ACCOUNT_IS_BLOCKED, ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+};
+use miden_standards::note::config::BlocklistConfig;
+use miden_standards::note::{EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, TxFeeNote};
+use miden_standards::tx_script::SendNotesTransactionScript;
+use miden_testing::{Auth, MockChain, MockChainBuilder, assert_transaction_executor_error};
+use miden_tx::TransactionExecutorError;
+use rand::RngExt;
+
+const VERIFICATION_BASE_FEE: u32 = 500;
+const INITIAL_FEE_BALANCE: u64 = 1_000_000;
+
+/// The runner recognizes a rejection by its message, without the protocol's testing feature.
+#[test]
+fn rejection_messages_are_the_protocol_ones() {
+    assert_eq!(
+        drex_credit::faucets::ERR_ACCOUNT_IS_BLOCKED,
+        ERR_ACCOUNT_IS_BLOCKED.message()
+    );
+    assert_eq!(
+        drex_credit::faucets::ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE.message()
+    );
+}
+
+fn fee_faucet() -> AccountId {
+    AccountId::try_from(ACCOUNT_ID_FEE_FAUCET).unwrap()
+}
+
+fn fee_asset() -> Asset {
+    FungibleAsset::new(fee_faucet(), INITIAL_FEE_BALANCE)
+        .unwrap()
+        .into()
+}
+
+fn add_wallet(builder: &mut MockChainBuilder) -> Result<Account> {
+    builder.add_existing_wallet_with_assets(
+        Auth::BasicAuth {
+            auth_scheme: AuthScheme::Falcon512Eidos,
+        },
+        [fee_asset()],
+    )
+}
+
+fn commit(chain: &mut MockChain, tx: &ExecutedTransaction) -> Result<()> {
+    chain.add_pending_executed_transaction(tx)?;
+    chain.prove_next_block()?;
+    Ok(())
+}
+
+fn non_fee_outputs(tx: &ExecutedTransaction) -> Vec<&RawOutputNote> {
+    tx.output_notes()
+        .iter()
+        .filter(|note| note.metadata().tag() != TxFeeNote::TAG)
+        .collect()
+}
+
+/// A network account's transaction, as the network transaction builder executes it: without
+/// an encryption seed and without a signature.
+async fn network_consume(
+    chain: &mut MockChain,
+    account: impl Into<miden_testing::MockTransactionInput>,
+    note: &Note,
+) -> Result<ExecutedTransaction> {
+    let tx = chain
+        .build_transaction(account)
+        .authenticated_input_note(note.id())
+        .ies_seal_seed(None)
+        .build()?
+        .execute()
+        .await?;
+    commit(chain, &tx)?;
+    Ok(tx)
+}
+
+/// A wallet's transaction that creates `notes`. `foreign` are the accounts the transaction
+/// reads: the target of a network note, which prices it, and the stablecoin faucet, whose
+/// policy runs when a note holding the stablecoin is sealed.
+async fn send(
+    chain: &MockChain,
+    sender: AccountId,
+    notes: &[Note],
+    foreign: &[AccountId],
+) -> Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+    let account = chain.committed_account(sender)?;
+    let partial: Vec<_> = notes.iter().cloned().map(PartialNote::from).collect();
+    let script = SendNotesTransactionScript::new(&account.code_interface(), &partial)?;
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(chain
+        .build_transaction(sender)
+        .send_notes_script(&script)
+        .expected_output_notes(notes.iter().cloned().map(RawOutputNote::Full).collect())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await)
+}
+
+/// A wallet's transaction that consumes `note`, whose details the wallet holds.
+async fn consume(
+    chain: &mut MockChain,
+    account: AccountId,
+    note: &Note,
+    expected: Vec<Note>,
+    foreign: &[AccountId],
+) -> Result<ExecutedTransaction> {
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    let tx = chain
+        .build_transaction(account)
+        .authenticated_input_note(note.clone())
+        .expected_output_notes(expected.into_iter().map(RawOutputNote::Full).collect())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await?;
+    commit(chain, &tx)?;
+    Ok(tx)
+}
+
+/// The derived `note` as `tx` sealed it.
+fn sealed_by(note: &Note, tx: &ExecutedTransaction) -> Result<Note> {
+    let output = tx
+        .output_notes()
+        .iter()
+        .find(|output| same_details(note, output.header()))
+        .context("the transaction did not create the derived note")?;
+    let sealed = sealed(note, output.attachments());
+    assert_eq!(sealed.id(), output.id());
+    Ok(sealed)
+}
+
+struct Stablecoin {
+    faucet_id: AccountId,
+    issuer_id: AccountId,
+    secret_key: SecretKey,
+}
+
+impl Stablecoin {
+    fn asset(&self, amount: u64) -> Result<FungibleAsset> {
+        Ok(FungibleAsset::new(self.faucet_id, amount)?)
+    }
+
+    fn asset_id(&self) -> AssetId {
+        AssetId::new_fungible(self.faucet_id)
+    }
+
+    /// The issuer sends a note to the faucet from its wallet and the network executes it.
+    async fn issuer_note(&self, chain: &mut MockChain, note: &Note) -> Result<ExecutedTransaction> {
+        assert!(note.is_network_note());
+        let tx = send(
+            chain,
+            self.issuer_id,
+            std::slice::from_ref(note),
+            &[self.faucet_id],
+        )
+        .await??;
+        // the issuer's own note is public, so sealing it needs no attachment
+        commit(chain, &tx)?;
+        network_consume(chain, self.faucet_id, note).await
+    }
+
+    /// The issuer mints `amount` to `target`, which claims the public P2ID note.
+    async fn mint(&self, chain: &mut MockChain, target: AccountId, amount: u64) -> Result<()> {
+        let (mint, p2id) = mint_note(
+            self.issuer_id,
+            self.faucet_id,
+            target,
+            AssetAmount::new(amount)?,
+            rand::rng().random(),
+            rand::rng().random(),
+        )?;
+        let tx = self.issuer_note(chain, &mint).await?;
+        let [RawOutputNote::Full(minted)] = non_fee_outputs(&tx)[..] else {
+            anyhow::bail!("the faucet must create exactly the full P2ID note");
+        };
+        assert_eq!(minted, &p2id);
+        consume(chain, target, &p2id, vec![], &[self.faucet_id]).await?;
+        Ok(())
+    }
+}
+
+/// Deploys a network account by consuming its public funding note.
+async fn deploy(chain: &mut MockChain, account: Account, funding: &Note) -> Result<()> {
+    network_consume(chain, account, funding).await?;
+    Ok(())
+}
+
+/// Adds the issuer's wallet and the stablecoin faucet, which the caller deploys with the
+/// returned funding note once the chain is built.
+fn add_stablecoin(builder: &mut MockChainBuilder) -> Result<(Stablecoin, Account, Note)> {
+    let issuer = add_wallet(builder)?;
+    let secret_key = SecretKey::with_rng(&mut rand::rng());
+    let faucet = create_stablecoin_faucet(
+        builder.rng_mut().random(),
+        issuer.id(),
+        EncryptedAssetsIssuerKey::new(secret_key.public_key()),
+        fee_faucet(),
+    )?;
+    let funding =
+        builder.add_p2id_note(issuer.id(), faucet.id(), &[fee_asset()], NoteType::Public)?;
+    let stablecoin = Stablecoin {
+        faucet_id: faucet.id(),
+        issuer_id: issuer.id(),
+        secret_key,
+    };
+    Ok((stablecoin, faucet, funding))
+}
+
+/// A private P2ID note in which `holder` sends `amount` stablecoins.
+fn transfer(
+    stablecoin: &Stablecoin,
+    holder: AccountId,
+    target: AccountId,
+    amount: u64,
+) -> Result<Note> {
+    Ok(P2idNote::builder()
+        .sender(holder)
+        .target(target)
+        .assets(vec![stablecoin.asset(amount)?])
+        .note_type(NoteType::Private)
+        .serial_number(rand::rng().random())
+        .build()?
+        .into())
+}
+
+/// The issuer blocks a holder, confiscates part of its balance, re-mints it to a recovery
+/// account and unblocks the holder. Every issuer action is a note its wallet sends to the
+/// network faucet.
+#[tokio::test]
+async fn issuer_blocks_confiscates_and_remints_through_notes() -> Result<()> {
+    const HOLDER_AMOUNT: u64 = 500;
+    const CONFISCATED_AMOUNT: u64 = 300;
+    const SPENDABLE_AMOUNT: u64 = HOLDER_AMOUNT - CONFISCATED_AMOUNT;
+
+    let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
+    let (stablecoin, faucet, funding) = add_stablecoin(&mut builder)?;
+    let holder = add_wallet(&mut builder)?.id();
+    let recovery = add_wallet(&mut builder)?.id();
+    let other = add_wallet(&mut builder)?.id();
+    let mut chain = builder.build()?;
+    deploy(&mut chain, faucet, &funding).await?;
+    let faucet_account = |chain: &MockChain| chain.committed_account(stablecoin.faucet_id).cloned();
+
+    stablecoin.mint(&mut chain, holder, HOLDER_AMOUNT).await?;
+    let supply_before = token_supply(&faucet_account(&chain)?)?;
+    assert_eq!(supply_before, AssetAmount::new(HOLDER_AMOUNT)?);
+
+    // a blocked sender is rejected
+    let block = blocklist_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        BlocklistConfig::BlockAccount { account: holder },
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &block).await?;
+    let note = transfer(&stablecoin, holder, other, SPENDABLE_AMOUNT)?;
+    let result = send(&chain, holder, &[note], &[stablecoin.faucet_id]).await?;
+    assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
+
+    // confiscating removes the amount from the supply
+    let confiscate = confiscate_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        holder,
+        AssetAmount::new(CONFISCATED_AMOUNT)?,
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &confiscate).await?;
+    let faucet = faucet_account(&chain)?;
+    assert_eq!(token_supply(&faucet)?, AssetAmount::new(SPENDABLE_AMOUNT)?);
+    assert_eq!(
+        restricted_amounts(&faucet, holder)?,
+        (AssetAmount::ZERO, AssetAmount::new(CONFISCATED_AMOUNT)?)
+    );
+
+    // re-minting adds it back
+    stablecoin
+        .mint(&mut chain, recovery, CONFISCATED_AMOUNT)
+        .await?;
+    assert_eq!(
+        chain
+            .committed_account(recovery)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        AssetAmount::new(CONFISCATED_AMOUNT)?
+    );
+    assert_eq!(token_supply(&faucet_account(&chain)?)?, supply_before);
+
+    let unblock = blocklist_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        BlocklistConfig::UnblockAccount { account: holder },
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &unblock).await?;
+    assert_eq!(
+        chain
+            .committed_account(holder)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        AssetAmount::new(HOLDER_AMOUNT)?
+    );
+
+    // the confiscated amount cannot be spent
+    let note = transfer(&stablecoin, holder, other, SPENDABLE_AMOUNT + 1)?;
+    let result = send(&chain, holder, &[note], &[stablecoin.faucet_id]).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
+    );
+
+    // the rest can, and the issuer decrypts the note
+    let note = transfer(&stablecoin, holder, other, SPENDABLE_AMOUNT)?;
+    let tx = send(
+        &chain,
+        holder,
+        std::slice::from_ref(&note),
+        &[stablecoin.faucet_id],
+    )
+    .await??;
+    commit(&mut chain, &tx)?;
+    let sent = sealed_by(&note, &tx)?;
+    assert_eq!(sent.attachments().num_attachments(), 1);
+
+    let block = chain.latest_block();
+    let decrypted = decrypt_block(block.body(), &stablecoin.secret_key);
+    let [(on_chain, details)] = &decrypted[..] else {
+        anyhow::bail!("the issuer must decrypt exactly one note of the block");
+    };
+    assert_eq!(on_chain.id(), sent.id());
+    assert_eq!(
+        details.assets(),
+        &NoteAssets::new(vec![stablecoin.asset(SPENDABLE_AMOUNT)?.into()])?
+    );
+    assert_eq!(details.nullifier(on_chain.metadata()), sent.nullifier());
+    // another key reads nothing
+    let other_key = SecretKey::with_rng(&mut rand::rng());
+    assert!(decrypt_block(block.body(), &other_key).is_empty());
+
+    assert_eq!(
+        chain
+            .committed_account(holder)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        AssetAmount::new(CONFISCATED_AMOUNT)?
+    );
+
+    // the recipient claims the sealed note, revealing the nullifier the issuer computed
+    consume(&mut chain, other, &sent, vec![], &[stablecoin.faucet_id]).await?;
+    assert!(chain.is_note_consumed(&details.nullifier(on_chain.metadata())));
+    Ok(())
+}
+
+/// The bond flow with a stablecoin that has the composed policy. The loan note and the
+/// repayment note hold the stablecoin, so each gets the issuer's attachment when it is sealed
+/// and its ID is known only then. Both network faucets execute without an encryption seed.
+#[tokio::test]
+async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()> {
+    let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
+    let (stablecoin, stablecoin_faucet, stablecoin_funding) = add_stablecoin(&mut builder)?;
+    let originator = add_wallet(&mut builder)?.id();
+    let creditor = add_wallet(&mut builder)?.id();
+    let borrower = add_wallet(&mut builder)?.id();
+    let nft_faucet = create_nft_faucet(builder.rng_mut().random(), originator, fee_faucet())?;
+    let nft_funding = builder.add_p2id_note(
+        originator,
+        nft_faucet.id(),
+        &[fee_asset()],
+        NoteType::Public,
+    )?;
+    let mut chain = builder.build()?;
+    deploy(&mut chain, stablecoin_faucet, &stablecoin_funding).await?;
+    let nft_faucet_id = nft_faucet.id();
+    deploy(&mut chain, nft_faucet, &nft_funding).await?;
+
+    let terms = CreditTerms {
+        originator_id: originator,
+        nft_faucet_id,
+        stablecoin_faucet_id: stablecoin.faucet_id,
+        borrower_id: borrower,
+        creditor_id: creditor,
+        principal: AssetAmount::new(1000)?,
+        interest_percent: 5,
+        salt: Word::from([1u32, 2, 3, 4]),
+    };
+    let repayment_amount = terms.repayment_amount()?;
+    let bond = Asset::from(terms.bond());
+    let balance = |chain: &MockChain, account: AccountId| -> Result<AssetAmount> {
+        Ok(chain
+            .committed_account(account)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?)
+    };
+
+    stablecoin
+        .mint(&mut chain, creditor, terms.principal.as_u64())
+        .await?;
+    stablecoin
+        .mint(&mut chain, borrower, terms.interest()?.as_u64())
+        .await?;
+
+    // the originator's MINT note makes the faucet create the private issue note
+    let issue_note = terms.issue_note()?;
+    let mint = terms.mint_note(&issue_note)?;
+    let tx = send(
+        &chain,
+        originator,
+        std::slice::from_ref(&mint),
+        &[nft_faucet_id],
+    )
+    .await??;
+    commit(&mut chain, &tx)?;
+    let tx = network_consume(&mut chain, nft_faucet_id, &mint).await?;
+    let [issued] = non_fee_outputs(&tx)[..] else {
+        anyhow::bail!("the faucet must create exactly the issue note");
+    };
+    assert_eq!(issued.id(), issue_note.id());
+    assert!(issued.metadata().is_private());
+
+    // the creditor fills it: the loan note is sealed with the issuer's attachment
+    let expected_loan = terms.expected_loan_note()?;
+    let tx = consume(
+        &mut chain,
+        creditor,
+        &issue_note,
+        vec![expected_loan.clone()],
+        &[stablecoin.faucet_id],
+    )
+    .await?;
+    assert_eq!(
+        chain.committed_account(creditor)?.vault().get(bond.id()),
+        Some(bond)
+    );
+    assert_eq!(balance(&chain, creditor)?, AssetAmount::ZERO);
+    let [loan_header] = non_fee_outputs(&tx)[..] else {
+        anyhow::bail!("filling the issue note must create exactly the loan note");
+    };
+    assert_eq!(
+        terms.loan_note(loan_header.metadata())?.id(),
+        expected_loan.id()
+    );
+    let loan = sealed_by(&expected_loan, &tx)?;
+    assert_ne!(loan.id(), expected_loan.id());
+
+    // the issuer reads the principal from the block
+    let decrypted = decrypt_block(chain.latest_block().body(), &stablecoin.secret_key);
+    let [(_, details)] = &decrypted[..] else {
+        anyhow::bail!("the issuer must decrypt exactly the loan note");
+    };
+    assert_eq!(
+        details.assets(),
+        &NoteAssets::new(vec![terms.principal()?])?
+    );
+
+    consume(&mut chain, borrower, &loan, vec![], &[stablecoin.faucet_id]).await?;
+    assert_eq!(balance(&chain, borrower)?, repayment_amount);
+
+    // the borrower repays in a private SWAP note, sealed the same way
+    let expected_repayment = terms.repayment_note()?;
+    let tx = send(
+        &chain,
+        borrower,
+        std::slice::from_ref(&expected_repayment),
+        &[stablecoin.faucet_id],
+    )
+    .await??;
+    commit(&mut chain, &tx)?;
+    let repayment = sealed_by(&expected_repayment, &tx)?;
+    assert_eq!(balance(&chain, borrower)?, AssetAmount::ZERO);
+
+    // the creditor fills it: the bond goes to the faucet in the public BURN note
+    let burn = terms.burn_note()?;
+    let tx = consume(
+        &mut chain,
+        creditor,
+        &repayment,
+        vec![burn.clone()],
+        &[stablecoin.faucet_id, nft_faucet_id],
+    )
+    .await?;
+    assert_eq!(
+        chain.committed_account(creditor)?.vault().get(bond.id()),
+        None
+    );
+    assert_eq!(balance(&chain, creditor)?, repayment_amount);
+    let [RawOutputNote::Full(created_burn)] = non_fee_outputs(&tx)[..] else {
+        anyhow::bail!("filling the repayment note must create exactly the full BURN note");
+    };
+    assert_eq!(created_burn, &burn);
+    assert!(burn.is_network_note());
+
+    network_consume(&mut chain, nft_faucet_id, &burn).await?;
+    assert!(is_burned(
+        chain.committed_account(nft_faucet_id)?,
+        terms.bond_commitment()
+    )?);
+    Ok(())
+}

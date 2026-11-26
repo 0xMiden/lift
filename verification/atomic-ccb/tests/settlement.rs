@@ -14,11 +14,14 @@ use miden_protocol::{Word, utils::serde::Serializable};
 use miden_standards::account::auth::AuthSingleSig;
 use miden_standards::account::faucets::AssetStatus;
 use miden_standards::note::{MintNote, MintNoteStorage, P2idNoteStorage, TxFeeNote};
-use support::{EXPIRY, Market, PRINCIPAL, assert_rejected, brl, consume_private, include, prove};
+use support::{
+    EXPIRY, Market, PRINCIPAL, assert_rejected, brl, consume_private, include, is_published, prove,
+    sealed,
+};
 
 #[tokio::test]
 async fn funded_issuance_creates_both_private_notes_and_each_recipient_claims() -> Result<()> {
-    let mut m = Market::new()?;
+    let mut m = Market::new().await?;
     let loan = m.offer(m.fund.account.id())?;
 
     // The FIDC prepares its deposit using only the economic terms and its own opening.
@@ -30,7 +33,7 @@ async fn funded_issuance_creates_both_private_notes_and_each_recipient_claims() 
     assert_eq!(m.status()?, AssetStatus::NotIssued);
 
     // One faucet transaction spends the reserve, mints the CCB and creates both notes.
-    let payment = loan
+    let agreed_payment = loan
         .terms
         .payment_receipt(m.debtor.account.id(), &loan.payout)?;
     let ccb = loan.terms.bond_receipt(&loan.fund_opening)?;
@@ -70,6 +73,12 @@ async fn funded_issuance_creates_both_private_notes_and_each_recipient_claims() 
     let tx = m.settle(&reserve, &loan.payout, approvals).await?;
     assert_eq!(tx.account_id(), m.faucet);
     assert!(tx.expiration_block_num().as_u32() <= loan.terms.refund_height);
+    // The BRL faucet's attachment is part of the payment's ID, so the SCD reads the sealed note
+    // from its own transaction. The CCB faucet has no transfer policy and its note is as agreed.
+    let payment = sealed(&agreed_payment, &tx)?;
+    assert_ne!(payment.id(), agreed_payment.id());
+    assert_eq!(payment.attachments().num_attachments(), 1);
+    assert!(sealed(&ccb, &tx)? == ccb && !ccb.has_attachments());
     let mut expected = BTreeSet::from([payment.id(), ccb.id()]);
     for note in tx.output_notes().iter() {
         if note.metadata().note_type() == NoteType::Public
@@ -142,7 +151,7 @@ async fn funded_issuance_creates_both_private_notes_and_each_recipient_claims() 
 
 #[tokio::test]
 async fn missing_consent_wrong_payout_and_partial_funding_cannot_settle() -> Result<()> {
-    let mut m = Market::new()?;
+    let mut m = Market::new().await?;
     let loan = m.offer(m.fund.account.id())?;
     let funded = m.deposit(&loan.reserve, loan.terms.principal).await?;
     let [debtor, scd] = loan.approvals(&m.scd, &funded);
@@ -230,18 +239,14 @@ async fn missing_consent_wrong_payout_and_partial_funding_cannot_settle() -> Res
     assert!(m.chain.is_note_unspent(&funded.nullifier()));
     assert!(m.chain.is_note_unspent(&short.nullifier()));
     assert_eq!(m.status()?, AssetStatus::NotIssued);
-    assert!(
-        !m.chain.is_note_committed(
-            &loan
-                .terms
-                .payment_receipt(m.debtor.account.id(), &loan.payout)?
-                .id()
-        )
-    );
-    assert!(
-        !m.chain
-            .is_note_committed(&loan.terms.bond_receipt(&loan.fund_opening)?.id())
-    );
+    assert!(!is_published(
+        &m.chain,
+        &loan
+            .terms
+            .payment_receipt(m.debtor.account.id(), &loan.payout)?
+    ));
+    let ccb = loan.terms.bond_receipt(&loan.fund_opening)?;
+    assert!(!m.chain.is_note_committed(&ccb.id()) && !is_published(&m.chain, &ccb));
 
     // The agreed height separates settlement from refund. The FIDC recovers exactly
     // what its short note contains, using its ordinary wallet authorization.
@@ -272,7 +277,7 @@ async fn missing_consent_wrong_payout_and_partial_funding_cannot_settle() -> Res
 
 #[tokio::test]
 async fn wrong_funding_account_and_non_p2id_payout_are_rejected() -> Result<()> {
-    let mut m = Market::new()?;
+    let mut m = Market::new().await?;
     let loan = m.offer(m.scd.account.id())?;
     assert_rejected(
         loan.terms
@@ -315,13 +320,13 @@ async fn wrong_funding_account_and_non_p2id_payout_are_rejected() -> Result<()> 
 
 #[tokio::test]
 async fn bare_mint_without_brl_fails_the_issuer_policy() -> Result<()> {
-    let m = Market::new()?;
+    let m = Market::new().await?;
     let recipient =
         P2idNoteStorage::new(m.fund.account.id()).into_recipient(Word::from([5u32, 6, 7, 8]));
     let mint: Note = MintNote::builder()
         .sender(m.scd.account.id())
         .serial_number(Word::from([9u32, 10, 11, 12]))
-        .mint_storage(MintNoteStorage::new_private(
+        .mint_storage(MintNoteStorage::new_private_output(
             recipient.digest(),
             m.bond,
             NoteTag::new(0),
@@ -344,7 +349,7 @@ async fn bare_mint_without_brl_fails_the_issuer_policy() -> Result<()> {
 
 #[tokio::test]
 async fn scd_verifies_only_a_confirmed_matching_live_reserve() -> Result<()> {
-    let mut market = Market::new()?;
+    let mut market = Market::new().await?;
     let fund = market.fund.account.id();
     let loan = market.offer(fund)?;
     let before_funding = MockRpcApi::new(market.chain.clone());
@@ -437,7 +442,7 @@ async fn scd_verifies_only_a_confirmed_matching_live_reserve() -> Result<()> {
 
 #[tokio::test]
 async fn borrower_checks_scd_terms_deadline_and_exact_acceptance() -> Result<()> {
-    let market = Market::new()?;
+    let market = Market::new().await?;
     let offer = market.offer(market.fund.account.id())?.offer;
     let scd = &market.scd.key;
     let borrower = &market.debtor.key;

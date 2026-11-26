@@ -7,6 +7,7 @@ COPY apps/fidc/package.json ./apps/fidc/
 COPY apps/debtor/package.json ./apps/debtor/
 COPY apps/ccb-issuer/package.json ./apps/ccb-issuer/
 COPY apps/brl-issuer/package.json ./apps/brl-issuer/
+COPY apps/credit/package.json ./apps/credit/
 RUN npm ci --no-audit --no-fund
 
 ARG APP

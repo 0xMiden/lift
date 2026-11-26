@@ -10,6 +10,7 @@ use axum::{
     routing::{get, post},
 };
 use drex_atomic_ccb::{
+    cash::{check_cash_note, same_details},
     messages::{MessageKind, Role},
     offer::{BorrowerAcceptance, Offer, SignedOffer, decode_message},
 };
@@ -19,7 +20,7 @@ use drex_participant::{
     deployment::Options,
     files::{private_dir, save},
     run_operation, serve,
-    wallet::{BRL_FAUCET, ParticipantWallet, approval_key, claim_notes},
+    wallet::{BRL_FAUCET, ParticipantWallet, approval_key, claim_notes, read_setting},
 };
 use miden_protocol::{
     Word,
@@ -42,9 +43,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> {
-    let brl = wallet
-        .client
-        .get_setting(BRL_FAUCET.into())
+    let brl = read_setting(&wallet.client, BRL_FAUCET)
         .await?
         .context("wallet has no BRL faucet")?;
     let messenger = Arc::new(Messenger::load(
@@ -220,6 +219,8 @@ impl Borrower {
         Ok((signed, different_terms))
     }
 
+    /// The SCD delivers the payment as its settlement sealed it. It must be the agreed
+    /// principal for this wallet, carrying only the BRL issuer's attachment.
     fn payment_note(&self, offer: &Offer) -> Result<Option<Note>> {
         let account = self.wallet.account;
         let commitment = offer.commitment();
@@ -227,13 +228,14 @@ impl Borrower {
             MessageKind::BorrowerClaim,
             commitment,
             |(loan, note): (Word, Note)| {
+                let agreed = offer
+                    .loan_terms()
+                    .payment_receipt(account, note.recipient())
+                    .ok()?;
                 (loan == commitment
-                    && offer
-                        .loan_terms()
-                        .payment_receipt(account, note.recipient())
-                        .ok()?
-                        == note)
-                    .then_some(note)
+                    && same_details(&agreed, note.header())
+                    && check_cash_note(&note, self.brl).is_ok())
+                .then_some(note)
             },
         )
     }

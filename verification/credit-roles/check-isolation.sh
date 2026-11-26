@@ -1,0 +1,149 @@
+#!/bin/sh
+set -eu
+
+# Run with the same Compose command, project and files as credit-roles-up.
+# Checks that every role of the credit demo holds only its own keys, that a backend answers
+# only its own token, and that a desk reaches only its own backend.
+
+parties="originator creditor investor borrower authority holder recovery"
+
+check_backend=$(cat <<'SH'
+role=$1
+uid=$2
+root=/var/lib/lift/credit-roles
+test "$(id -u):$(id -g)" = "$uid:11010"
+test ! -e /var/run/docker.sock
+test -z "${LIFT_OPERATOR_TOKEN+x}"
+test ! -e /distributor
+
+for owner in originator creditor investor borrower authority holder recovery observer; do
+    state=$root/$owner
+    if [ "$role" = "$owner" ]; then
+        test -r "$state/api.token"
+        if [ "$role" != observer ]; then
+            test -r "$state/message-identity.bin"
+            test -r "$state/peers.json"
+            test -r "$state/wallet.mac"
+            test -n "$(find "$state/wallets" -type f -path '*/keys/*' -readable -print -quit)"
+            test -n "$(find "$state/wallets" -type f -name wallet.sqlite3 -readable -print -quit)"
+        fi
+    else
+        test ! -x "$state"
+        test ! -r "$state/api.token"
+        test ! -r "$state/message-identity.bin"
+        test ! -r "$state/wallet.mac"
+        test ! -r "$state/issuer.key"
+        test ! -r "$state/role-state.json"
+        awk -v dir="$state" '$5 == dir || index($5, dir "/") == 1 { exit 1 }' /proc/self/mountinfo
+    fi
+done
+
+# Only the issuer holds the key that opens private stablecoin notes, and only the originator
+# controls the bond faucet.
+if [ "$role" = authority ]; then
+    test -r "$root/authority/issuer.key"
+    test "$(stat -c '%a' "$root/authority/issuer.key")" = 600
+else
+    test -z "$(find "$root/$role" -name 'issuer.key' -print -quit)"
+fi
+if [ "$role" = originator ]; then test -r "$root/originator/nft-faucet.id"; fi
+
+# The observer has no key, no account and no contact of any role.
+if [ "$role" = observer ]; then
+    test -z "$(find "$root/observer" -type f ! -name api.token -print -quit)"
+    test "$(find /var/lib/lift/credit-enrollment/observer -type f | wc -l)" = 1
+    awk '$5 == "/var/lib/lift/credit-enrollment/observer" && $6 !~ /(^|,)ro(,|$)/ { exit 1 }' /proc/self/mountinfo
+else
+    # A running backend no longer shares anything with the provisioner.
+    awk '$5 ~ /^\/var\/lib\/lift\/credit-enrollment(\/|$)/ { exit 1 }' /proc/self/mountinfo
+fi
+test ! -x /var/lib/lift/credit-provision
+awk '$5 ~ /^\/var\/lib\/lift\/(roles|bootstrap|enrollment|issuers|credit-web|credit-provision)(\/|$)/ { exit 1 }' /proc/self/mountinfo
+
+# The API answers its own token and nothing else. The message inbox takes no token: it
+# accepts only an envelope signed by an enrolled sender, and rejects anything else.
+# request METHOD PATH TOKEN BODY prints the status line.
+request() {
+    exec 3<>/dev/tcp/127.0.0.1/57331
+    printf '%s %s HTTP/1.0\r\nHost: localhost\r\nContent-Length: %s\r\n' "$1" "$2" "${#4}" >&3
+    if [ -n "$3" ]; then printf 'Authorization: Bearer %s\r\n' "$3" >&3; fi
+    printf '\r\n%s' "$4" >&3
+    head -n 1 <&3 | tr -d '\r'
+    exec 3<&-
+}
+own=$(cat "$root/$role/api.token")
+test "$(request GET /state '' '')" = 'HTTP/1.0 401 Unauthorized'
+test "$(request GET /state "$3" '')" = 'HTTP/1.0 401 Unauthorized'
+test "$(request GET /state "$own" '')" = 'HTTP/1.0 200 OK'
+if [ "$role" != observer ]; then
+    test "$(request POST /actions/claim '' '')" = 'HTTP/1.0 401 Unauthorized'
+    test "$(request POST /messages '' 'not an envelope')" = 'HTTP/1.0 400 Bad Request'
+fi
+SH
+)
+
+uid=11011
+previous=
+for role in $parties observer; do
+    token=$("$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/api.token")
+    # another role's token must not open this role's API
+    other=${previous:-0000}
+    "$@" exec -T "credit-$role" bash -ec "$check_backend" sh "$role" "$uid" "$other"
+    printf '%s keys, storage and API isolation passed\n' "$role"
+    previous=$token
+    uid=$((uid + 1))
+done
+
+# A desk mounts its backend's token and nothing else, and no other backend is on its network.
+check_desk=$(cat <<'SH'
+test "$(id -u)" -ne 0
+test ! -e /var/run/docker.sock
+test ! -e /var/lib/lift
+awk '$5 ~ /^\/(var\/lib\/lift|distributor)(\/|$)/ { exit 1 }' /proc/self/mountinfo
+awk '$5 == "/run/credit-token" && $6 !~ /(^|,)ro(,|$)/ { exit 1 }' /proc/self/mountinfo
+test "$(ls /run/credit-token)" = api.token
+node -e '
+const [own, ...others] = process.argv.slice(1);
+const probe = async (host) => {
+  try {
+    const response = await fetch(`http://${host}:57331/state`, { signal: AbortSignal.timeout(4000) });
+    return String(response.status);
+  } catch { return "unreachable"; }
+};
+(async () => {
+  const status = await probe(own);
+  if (status !== "401") throw new Error(`own backend without the token: ${status}`);
+  for (const host of [...others, "sequencer"]) {
+    const reached = await probe(host);
+    if (reached !== "unreachable") throw new Error(`${host} is reachable from this desk: ${reached}`);
+  }
+})().catch((error) => { console.error(error.message); process.exit(1); });
+' "$@"
+SH
+)
+for role in $parties observer; do
+    others=
+    for other in $parties observer; do
+        if [ "$other" != "$role" ]; then others="$others credit-$other"; fi
+    done
+    # shellcheck disable=SC2086
+    "$@" exec -T "credit-$role-web" sh -ec "$check_desk" sh "credit-$role" $others
+    printf '%s desk reaches only its own backend\n' "$role"
+done
+
+# The provisioner holds the distributor and no role's state.
+check_provisioner=$(cat <<'SH'
+test "$(id -u):$(id -g)" = 10001:11010
+test ! -e /var/run/docker.sock
+test -z "${LIFT_OPERATOR_TOKEN+x}"
+awk '$5 ~ /^\/var\/lib\/lift\/(credit-roles|credit-token|roles|issuers)(\/|$)/ { exit 1 }' /proc/self/mountinfo
+for role in originator creditor investor borrower authority holder recovery; do
+    test ! -x "/var/lib/lift/credit-roles/$role"
+    # what a role and the provisioner exchanged holds no key
+    test -z "$(find "/var/lib/lift/credit-enrollment/$role" -type f \
+        ! -name contact.json ! -name funding.bin ! -name directory.json ! -name stablecoin.txt -print -quit)"
+done
+SH
+)
+"$@" run --rm --no-deps -T --entrypoint sh credit-provision -ec "$check_provisioner"
+printf 'Provisioner isolation passed\n'

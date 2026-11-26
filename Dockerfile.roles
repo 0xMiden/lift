@@ -1,4 +1,4 @@
-FROM rust:1.98.1-bookworm AS build
+FROM rust:1.99.1-bookworm AS build
 ARG CARGO_BUILD_JOBS=1
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
@@ -16,33 +16,45 @@ EOF
 
 FROM build AS build-fidc
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/fidc --bin drex-fidc
 
 FROM build AS build-scd
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/scd --bin drex-scd
 
 FROM build AS build-borrower
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/borrower --bin drex-borrower
 
 FROM build AS build-relayer
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/scd --bin drex-relayer
 
 FROM build AS build-demo
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/ccb-runner \
       --bin drex-bootstrap-participant --bin drex-provision-roles \
       --bin drex-network-status --bin drex-ccb-runner
 
+FROM build AS build-credit
+RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
+    build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
+
 FROM build AS build-issuer-api
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
     build-bins crates/participant --bin drex-issuer-api
 
@@ -82,7 +94,9 @@ USER 11003:11000
 ENTRYPOINT ["drex-borrower"]
 
 FROM enrollment AS provision
-RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/bootstrap
+# The provisioner hands the BRL issuer's decryption key to the issuer service's group.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/bootstrap && \
+    install -d -m 2770 -o 10001 -g 11008 /var/lib/lift/issuers/brl
 COPY --from=build-demo /out/bin/drex-provision-roles /usr/local/bin/drex-provision-roles
 
 FROM runtime AS launcher
@@ -98,6 +112,37 @@ COPY --from=build-demo /out/bin/drex-ccb-runner /usr/local/bin/drex-ccb-runner
 ENTRYPOINT ["drex-ccb-runner"]
 
 FROM runtime AS issuer-api
+RUN install -d -m 2770 -o 10001 -g 11008 /var/lib/lift/issuers/brl
 COPY --from=build-issuer-api /out/bin/drex-issuer-api /usr/local/bin/drex-issuer-api
 USER 11007:11007
 ENTRYPOINT ["drex-issuer-api"]
+
+FROM runtime AS credit-e2e
+# The runner reads the genesis distributor file, which belongs to the node's UID.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit
+COPY --from=build-credit /out/bin/drex-credit-e2e /usr/local/bin/drex-credit-e2e
+USER 10001:11000
+ENTRYPOINT ["drex-credit-e2e"]
+
+FROM runtime AS credit-api
+# The service reads the genesis distributor file, which belongs to the node's UID.
+RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit-web
+COPY --from=build-credit /out/bin/drex-credit-api /usr/local/bin/drex-credit-api
+USER 10001:11000
+ENTRYPOINT ["drex-credit-api"]
+
+FROM runtime AS credit-role
+# One image for every role of the credit demo. Each role runs under its own user, and only that
+# user can enter the role's state directory. A role shares its enrolment directory with the
+# provisioner's group, and its token directory with its own desk.
+RUN set -e; uid=11011; \
+    for role in originator creditor investor borrower authority holder recovery observer; do \
+      install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role"; \
+      install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role"; \
+      install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role"; \
+      uid=$((uid + 1)); \
+    done; \
+    install -d -m 0700 -o 10001 -g 11010 /var/lib/lift/credit-provision
+COPY --from=build-credit /out/bin/drex-credit-role /usr/local/bin/drex-credit-role
+USER 11011:11010
+ENTRYPOINT ["drex-credit-role"]

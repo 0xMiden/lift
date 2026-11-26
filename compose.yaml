@@ -1,5 +1,6 @@
 name: lift-drex
 
-# Published Miden local network from node v0.18.3.
+# Miden local network from the node's `next` branch at the protocol bump. Build its images first with
+# `make local-network-build` in the node checkout (LIFT_NODE_DIR, default ../node).
 include:
-  - oci://ghcr.io/0xmiden/miden-local-network@sha256:d5a3bef31b61d2aa68d472e17e073887cbe7a4dbcc25ab942beaf02f91d918f9
+  - ${LIFT_NODE_DIR:-../node}/docker-compose.yml

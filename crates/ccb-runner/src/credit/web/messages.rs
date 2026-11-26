@@ -1,0 +1,190 @@
+//! What one role tells another off-chain.
+//!
+//! A role never reads another role's state. Everything it learns from a counterparty arrives
+//! as a [`Message`] in an [`Envelope`]. With the roles in one process, the desk hands it from
+//! the sender's outbox to the recipient's `receive`. With one process per role it travels as a
+//! signed and encrypted envelope over HTTP (see [`super::transport`]), and the recipient
+//! accepts it only from a role that may send that kind of message.
+
+use anyhow::{Context, Result, bail, ensure};
+use drex_atomic_ccb::offer::decode_message;
+use drex_credit::{sale::BondSale, terms::CreditTerms};
+use miden_protocol::{Word, block::BlockNumber, note::Note, utils::serde::Serializable};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Role {
+    /// Proposes loans and controls the network faucet of the bonds.
+    Originator,
+    /// The first fund.
+    Creditor,
+    /// A second fund, which can also buy a bond from the first.
+    Investor,
+    Borrower,
+    /// The stablecoin's issuer.
+    Authority,
+    /// An account with a public balance, the subject of the seizure.
+    Holder,
+    /// The account confiscated amounts are re-minted to.
+    Recovery,
+}
+
+impl Role {
+    pub const ALL: [Self; 7] = [
+        Self::Originator,
+        Self::Creditor,
+        Self::Investor,
+        Self::Borrower,
+        Self::Authority,
+        Self::Holder,
+        Self::Recovery,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Originator => "originator",
+            Self::Creditor => "creditor",
+            Self::Investor => "investor",
+            Self::Borrower => "borrower",
+            Self::Authority => "authority",
+            Self::Holder => "holder",
+            Self::Recovery => "recovery",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.name() == name)
+    }
+}
+
+pub(super) enum Message {
+    /// Originator to the borrower and to the fund it names as creditor: the terms it proposes.
+    Terms { terms: CreditTerms },
+    /// Borrower to the originator: it accepts the terms of this loan.
+    Acceptance { loan: Word },
+    /// The fund selling a bond to the fund buying it: the loan's terms, the details of the
+    /// sale, and the block from which the buyer has to watch for the repayment.
+    SaleOffer {
+        terms: CreditTerms,
+        sale: BondSale,
+        since: BlockNumber,
+    },
+    /// The creator of a note to its recipient: the note's details, which the chain does not
+    /// hold for a private note. The authority sends it for a mint, a payer for a payment.
+    Payment { note: Note },
+}
+
+/// The kinds of message, as the envelope names them.
+const KINDS: [&str; 4] = ["terms", "acceptance", "sale-offer", "payment"];
+
+impl Message {
+    /// Whether `sender` may send this kind of message to `recipient`. A recipient rejects
+    /// every other envelope, whoever signed it.
+    pub fn allowed(kind: &str, sender: Role, recipient: Role) -> bool {
+        use Role::{Authority, Borrower, Creditor, Investor, Originator};
+        let holds_stablecoins = |role| !matches!(role, Originator | Authority);
+        match kind {
+            "terms" => sender == Originator && matches!(recipient, Borrower | Creditor | Investor),
+            "acceptance" => sender == Borrower && recipient == Originator,
+            "sale-offer" => matches!(
+                (sender, recipient),
+                (Creditor, Investor) | (Investor, Creditor)
+            ),
+            // a mint from the issuer, or a payment from another account holder
+            "payment" => {
+                holds_stablecoins(recipient)
+                    && sender != recipient
+                    && (sender == Authority || holds_stablecoins(sender))
+            }
+            _ => false,
+        }
+    }
+
+    /// The envelope's tag: the kind of message and the role that claims to send it. The
+    /// sender's signature covers the tag.
+    pub fn tag(&self, sender: Role) -> u8 {
+        let kind = KINDS.iter().position(|kind| *kind == self.kind());
+        (kind.unwrap_or(0) as u8) << 4 | sender as u8
+    }
+
+    /// The kind and the claimed sender in an envelope's tag.
+    pub fn read_tag(tag: u8) -> Result<(&'static str, Role)> {
+        let kind = KINDS
+            .get(usize::from(tag >> 4))
+            .context("unknown kind of credit message")?;
+        let sender = Role::ALL
+            .get(usize::from(tag & 0x0f))
+            .context("unknown sender role")?;
+        Ok((kind, *sender))
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Terms { terms } => terms.to_bytes(),
+            Self::Acceptance { loan } => loan.to_bytes(),
+            Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
+            Self::Payment { note } => note.to_bytes(),
+        }
+    }
+
+    pub fn from_bytes(kind: &str, bytes: &[u8]) -> Result<Self> {
+        Ok(match kind {
+            "terms" => Self::Terms {
+                terms: decode_message(bytes)?,
+            },
+            "acceptance" => Self::Acceptance {
+                loan: decode_message(bytes)?,
+            },
+            "sale-offer" => {
+                let (terms, (sale, since)): (CreditTerms, (BondSale, u32)) = decode_message(bytes)?;
+                ensure!(sale.bond == terms.bond(), "the sale is of another bond");
+                Self::SaleOffer {
+                    terms,
+                    sale,
+                    since: since.into(),
+                }
+            }
+            "payment" => Self::Payment {
+                note: decode_message(bytes)?,
+            },
+            other => bail!("unknown kind of credit message `{other}`"),
+        })
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Terms { .. } => "terms",
+            Self::Acceptance { .. } => "acceptance",
+            Self::SaleOffer { .. } => "sale-offer",
+            Self::Payment { .. } => "payment",
+        }
+    }
+
+    /// The loan or note the message is about.
+    pub fn subject(&self) -> String {
+        match self {
+            Self::Terms { terms } | Self::SaleOffer { terms, .. } => {
+                terms.bond_commitment().to_hex()
+            }
+            Self::Acceptance { loan } => loan.to_hex(),
+            Self::Payment { note } => note.id().to_hex(),
+        }
+    }
+}
+
+pub(super) struct Envelope {
+    pub from: Role,
+    pub to: Role,
+    pub message: Message,
+}
+
+/// A delivered message as the timeline shows it. The content stays with the two roles.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct Delivered {
+    pub from: Role,
+    pub to: Role,
+    pub kind: &'static str,
+    pub subject: String,
+    pub block: u32,
+}

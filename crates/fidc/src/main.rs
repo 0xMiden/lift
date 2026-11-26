@@ -17,6 +17,7 @@ use axum::{
     routing::{get, post},
 };
 use drex_atomic_ccb::{
+    cash::{check_cash_note, same_details},
     contracts::CcbContracts,
     loan::{FundOpening, LoanTerms, open_reserve, private_brl_note},
     messages::{MessageKind, Role},
@@ -28,7 +29,7 @@ use drex_participant::{
     deployment::Options,
     files::{private_dir, save},
     run_operation, serve,
-    wallet::{BRL_FAUCET, ParticipantWallet, claim_notes},
+    wallet::{BRL_FAUCET, ParticipantWallet, claim_notes, read_setting},
 };
 use miden_client::rpc::{NodeRpcClient, RpcError};
 use miden_protocol::{Word, note::Note, utils::serde::Serializable};
@@ -48,9 +49,7 @@ async fn main() -> Result<()> {
 }
 
 async fn serve_backend(state: PathBuf, wallet: ParticipantWallet) -> Result<()> {
-    let brl_faucet = wallet
-        .client
-        .get_setting(BRL_FAUCET.into())
+    let brl_faucet = read_setting(&wallet.client, BRL_FAUCET)
         .await?
         .context("wallet has no BRL faucet")?;
     let contracts = CcbContracts::compile(brl_faucet)?;
@@ -203,6 +202,8 @@ impl Fidc {
         Ok(())
     }
 
+    /// The local reserve. Before its funding transaction it is the note as prepared. From
+    /// then on it carries the BRL issuer's attachment, which is part of its on-chain ID.
     fn saved_reserve(&self, terms: &LoanTerms) -> Result<Note> {
         let note: Note = decode_message(&fs::read(
             self.reserve_dir(terms.offer_commitment)
@@ -211,11 +212,14 @@ impl Fidc {
         let opening = FundOpening::from_serial(note.serial_num())?;
         let account = self.wallet.account;
         let recipient = terms.reserve_recipient(&self.contracts, account, &opening)?;
+        let prepared = open_reserve(
+            private_brl_note(account, recipient.digest(), terms.principal)?,
+            &recipient,
+        )?;
         ensure!(
-            note == open_reserve(
-                private_brl_note(account, recipient.digest(), terms.principal)?,
-                &recipient
-            )?,
+            note == prepared
+                || (same_details(&prepared, note.header())
+                    && check_cash_note(&note, terms.principal.faucet_id()).is_ok()),
             "local reserve differs from the registered agreement"
         );
         Ok(note)
@@ -238,19 +242,22 @@ impl Fidc {
         };
         let recipient = terms.reserve_recipient(&self.contracts, account, &opening)?;
         let payment = private_brl_note(account, recipient.digest(), terms.principal)?;
-        let reserve = open_reserve(payment.clone(), &recipient)?;
+        let prepared = open_reserve(payment.clone(), &recipient)?;
         if let Some(previous) = previous {
             ensure!(
-                previous == reserve,
+                same_details(&prepared, previous.header()),
                 "funding terms differ from the saved reserve"
             );
         } else {
-            save(&note_path, &reserve.to_bytes())?;
+            // Keep the opening before any transaction can spend the BRL.
+            save(&note_path, &prepared.to_bytes())?;
         }
-        let height = funding::publish(
+        let (reserve, height) = funding::publish(
             &mut self.wallet.client,
             self.wallet.rpc.as_ref(),
             &payment,
+            &prepared,
+            &note_path,
             &loan.join("funding.transaction"),
             terms.refund_height,
         )

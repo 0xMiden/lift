@@ -2,8 +2,11 @@
 
 use anyhow::{Result, ensure};
 use miden_protocol::account::AccountId;
-use miden_protocol::account::auth::{AuthSecretKey, PublicKey, PublicKeyCommitment, Signature};
+use miden_protocol::account::auth::{
+    AuthSecretKey, BoundSignature, PublicKey, Signature, SignatureKey,
+};
 use miden_protocol::asset::{Asset, FungibleAsset, NonFungibleAsset};
+use miden_protocol::crypto::hash::eidos::domain::{DomainTag, EidosDomain, FeltSequence};
 use miden_protocol::note::{
     Note, NoteAssets, NoteId, NoteRecipient, NoteStorage, NoteTag, NoteType, PartialNote,
     PartialNoteMetadata,
@@ -21,19 +24,15 @@ use crate::contracts::CcbContracts;
 /// An off-chain loan approval. At settlement the faucet verifies the signature on
 /// this exact message using the key authorized for the signer.
 #[derive(Clone)]
-pub struct Approval {
-    public_key: PublicKeyCommitment,
-    message: Word,
-    signature: Signature,
-}
+pub struct Approval(BoundSignature);
 
 impl Approval {
     fn sign(key: &AuthSecretKey, message: Word) -> Self {
-        Self {
-            public_key: key.public_key().to_commitment(),
-            message,
-            signature: key.sign(message),
-        }
+        let signed = SignatureKey::new(key.public_key().to_commitment(), message);
+        Self(
+            BoundSignature::new(signed, key.sign(message))
+                .expect("a key's signature names its own public key"),
+        )
     }
 
     pub(crate) fn verify(key: &PublicKey, message: Word, signature: Signature) -> Result<Self> {
@@ -41,11 +40,12 @@ impl Approval {
             key.verify(message, signature.clone()),
             "borrower did not accept this offer"
         );
-        Ok(Self {
-            public_key: key.to_commitment(),
-            message,
-            signature,
-        })
+        let signed = SignatureKey::new(key.to_commitment(), message);
+        Ok(Self(BoundSignature::new(signed, signature)?))
+    }
+
+    fn message(&self) -> Word {
+        self.0.key().message()
     }
 
     /// The SCD binds the approved debtor message to the published FIDC note ID and to
@@ -56,24 +56,46 @@ impl Approval {
         deposit: NoteId,
         payout: &NoteRecipient,
     ) -> Self {
-        let funded_consent = Hasher::merge(&[self.message, deposit.as_word()]);
-        Self::sign(scd_key, Hasher::merge(&[funded_consent, payout.digest()]))
+        let funded_consent = Hasher::hash_double_word(&[self.message(), deposit.as_word()]);
+        Self::sign(
+            scd_key,
+            Hasher::hash_double_word(&[funded_consent, payout.digest()]),
+        )
     }
 }
 
 impl Serializable for Approval {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        (Word::from(self.public_key), self.message, &self.signature).write_into(target);
+        let signed = self.0.key();
+        (
+            Word::from(signed.pub_key_commitment()),
+            signed.message(),
+            self.0.signature(),
+        )
+            .write_into(target);
     }
+}
+
+/// "CCB" identifies the consent signature format across both the wallet and the MASM verifier.
+/// The tag keeps the value used before Eidos typed its domains; it is not centrally registered.
+#[derive(Clone, Copy)]
+struct ConsentDomain;
+
+impl EidosDomain for ConsentDomain {
+    type Encoding = FeltSequence;
+
+    const NAME: &'static str = "LIFT_CCB_CONSENT_DOMAIN";
+    const TAG: DomainTag = match DomainTag::from_u32(0x434342) {
+        Some(tag) => tag,
+        None => panic!("the consent tag must be a structurally valid Eidos domain"),
+    };
 }
 
 /// Prepare the debtor's BRL destination. P2ID (pay to account ID) lets only that
 /// account claim its note. The SCD and debtor keep the opening private.
-/// The salt and serial are fresh for every loan.
+/// The secret serial is fresh for every loan and hides the debtor in the recipient digest.
 pub fn private_payment_recipient(debtor: AccountId) -> NoteRecipient {
-    P2idNoteStorage::new(debtor)
-        .with_salt(rand::random())
-        .into_recipient(rand::random())
+    P2idNoteStorage::new(debtor).into_recipient(rand::random())
 }
 
 /// Identify the NFT by its issuing faucet and a salted commitment to the CCB document.
@@ -85,23 +107,33 @@ pub fn ccb_asset(faucet: AccountId, document: &[u8], salt: Word) -> NonFungibleA
 }
 
 /// The SCD and FIDC keep this opening private. The reserve's secret serial encodes
-/// the FIDC's account and two fresh random field elements, in standard P2ID storage order.
+/// the FIDC's account in standard P2ID storage order, followed by two fresh random
+/// field elements.
 #[derive(Clone, Copy)]
-pub struct FundOpening(P2idNoteStorage);
+pub struct FundOpening {
+    fund: AccountId,
+    salt: [Felt; 2],
+}
 
 impl FundOpening {
     pub fn new(fund: AccountId) -> Self {
-        Self(P2idNoteStorage::new(fund).with_salt(rand::random()))
+        Self {
+            fund,
+            salt: rand::random(),
+        }
     }
 
     pub fn from_serial(serial: Word) -> Result<Self> {
-        Ok(Self(P2idNoteStorage::try_from(serial.as_elements())?))
+        let [suffix, prefix, a, b] = *serial;
+        Ok(Self {
+            fund: AccountId::try_from_elements(suffix, prefix)?,
+            salt: [a, b],
+        })
     }
 
     pub fn serial(&self) -> Word {
-        let fund = self.0.target();
-        let [a, b] = self.0.salt();
-        Word::new([fund.suffix(), fund.prefix().as_felt(), a, b])
+        let [a, b] = self.salt;
+        Word::new([self.fund.suffix(), self.fund.prefix().as_felt(), a, b])
     }
 }
 
@@ -177,8 +209,7 @@ impl LoanTerms {
             receiving_account.suffix(),
             receiving_account.prefix().as_felt(),
         ]);
-        // "CCB" identifies this signature format across both the wallet and the MASM verifier.
-        Hasher::hash_elements_in_domain(&fields, Felt::from(0x434342u32))
+        Hasher::hash_elements_in_domain(&fields, ConsentDomain)
     }
 
     /// The FIDC builds its own deposit destination from its opening and the economic terms.
@@ -189,7 +220,7 @@ impl LoanTerms {
         fund: AccountId,
         opening: &FundOpening,
     ) -> Result<NoteRecipient> {
-        ensure!(opening.0.target() == fund, "offer names a different FIDC");
+        ensure!(opening.fund == fund, "offer names a different FIDC");
         ensure!(
             self.principal.id() == contracts.brl_id,
             "principal uses a different BRL token"
@@ -218,11 +249,11 @@ impl LoanTerms {
     /// note that only the fund can claim, independently of the debtor's claim.
     pub fn bond_receipt(&self, fund: &FundOpening) -> Result<Note> {
         // A nonzero domain gives the CCB a different secret serial from the reserve.
-        let serial = Hasher::merge(&[fund.serial(), Word::from([1u32; 4])]);
+        let serial = Hasher::hash_double_word(&[fund.serial(), Word::from([1u32; 4])]);
         private_receipt(
             self.bond.faucet_id(),
             self.bond.into(),
-            fund.0.into_recipient(serial),
+            P2idNoteStorage::new(fund.fund).into_recipient(serial),
         )
     }
 }
@@ -275,10 +306,15 @@ pub fn settlement_args(
     let mut args =
         TransactionArgs::default().with_note_args([(funding_note, payout.serial_num())].into());
     // The MASM script builds the standard P2ID recipient from the private serial in the note
-    // argument and these four storage elements (account suffix, prefix and two salt elements).
+    // argument and these two storage elements (account suffix and prefix).
     args.extend_advice_map([(payout.serial_num(), payout.storage().items().to_vec())]);
-    for approval in [debtor, scd] {
-        args.add_signature(approval.public_key, approval.message, approval.signature);
-    }
+    // The approval procedure looks each signature up by its key and message, the same
+    // entry the transaction host answers its signature request from.
+    args.extend_advice_map([debtor, scd].map(|approval| {
+        (
+            approval.0.key().to_advice_map_key(),
+            approval.0.to_encoded_signature(),
+        )
+    }));
     args
 }

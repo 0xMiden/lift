@@ -151,19 +151,7 @@ impl Identity {
         recipient: &Contact,
         payload: Vec<u8>,
     ) -> Result<Vec<u8>> {
-        ensure!(
-            payload.len() <= MAX_PAYLOAD_SIZE,
-            "issuance message exceeds the size limit"
-        );
-        let context = context(genesis);
-        let signature = self
-            .signing
-            .sign(commitment(&context, kind, &recipient.1, &payload));
-        let plaintext = (kind as u8, signature, payload).to_bytes();
-        let encryption = SealingKey::X25519XChaCha20Poly1305(recipient.1.clone());
-        Ok(encryption
-            .seal_bytes_with_associated_data(&mut rand::rng(), &plaintext, &context)?
-            .to_bytes())
+        self.seal_as(DOMAIN, genesis, kind as u8, recipient, payload)
     }
 
     pub fn open<'a>(
@@ -173,42 +161,87 @@ impl Identity {
         contact: impl FnOnce(Role) -> Option<&'a Contact>,
         bytes: &[u8],
     ) -> Result<ReceivedMessage> {
+        let mut kind = None;
+        let (_, payload) = self.open_as(DOMAIN, genesis, bytes, |tag| {
+            let found = *MessageKind::ALL
+                .get(usize::from(tag))
+                .ok_or_else(|| anyhow::anyhow!("unknown issuance message kind"))?;
+            let (sender, recipient) = found.route();
+            ensure!(recipient == role, "unexpected issuance message recipient");
+            kind = Some(found);
+            Ok(contact(sender))
+        })?;
+        let kind = kind.ok_or_else(|| anyhow::anyhow!("unknown issuance message kind"))?;
+        Ok(ReceivedMessage { kind, payload })
+    }
+
+    /// Sign `payload` under a one-byte `tag` and encrypt it to `recipient`. `domain` separates
+    /// the message families that share this envelope, and with `genesis` binds a message to
+    /// one chain. The signature also covers the recipient's key.
+    pub fn seal_as(
+        &self,
+        domain: &[u8],
+        genesis: Word,
+        tag: u8,
+        recipient: &Contact,
+        payload: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            payload.len() <= MAX_PAYLOAD_SIZE,
+            "issuance message exceeds the size limit"
+        );
+        let context = context(domain, genesis);
+        let signature = self
+            .signing
+            .sign(commitment(&context, tag, &recipient.1, &payload));
+        let plaintext = (tag, signature, payload).to_bytes();
+        let encryption = SealingKey::X25519XChaCha20Poly1305(recipient.1.clone());
+        Ok(encryption
+            .seal_bytes_with_associated_data(&mut rand::rng(), &plaintext, &context)?
+            .to_bytes())
+    }
+
+    /// Decrypt an envelope and return its tag and payload, if the contact that `sender` names
+    /// for the tag signed it. `sender` rejects a tag this recipient does not accept.
+    pub fn open_as<'a>(
+        &self,
+        domain: &[u8],
+        genesis: Word,
+        bytes: &[u8],
+        sender: impl FnOnce(u8) -> Result<Option<&'a Contact>>,
+    ) -> Result<(u8, Vec<u8>)> {
         ensure!(
             bytes.len() <= MAX_ENVELOPE_SIZE,
             "issuance envelope exceeds the size limit"
         );
         let envelope: SealedMessage = decode_message(bytes)?;
-        let context = context(genesis);
+        let context = context(domain, genesis);
         let decryption = UnsealingKey::X25519XChaCha20Poly1305(self.decryption.clone());
         let plaintext = decryption.unseal_bytes_with_associated_data(envelope, &context)?;
         let (tag, signature, payload): (u8, Signature, Vec<u8>) = decode_message(&plaintext)?;
-        let kind = *MessageKind::ALL
-            .get(usize::from(tag))
-            .ok_or_else(|| anyhow::anyhow!("unknown issuance message kind"))?;
-        let (sender, recipient) = kind.route();
-        ensure!(recipient == role, "unexpected issuance message recipient");
+        let contact = sender(tag)?;
         ensure!(
             payload.len() <= MAX_PAYLOAD_SIZE,
             "issuance message exceeds the size limit"
         );
-        let signed = commitment(&context, kind, &self.decryption.public_key(), &payload);
+        let signed = commitment(&context, tag, &self.decryption.public_key(), &payload);
         ensure!(
-            contact(sender).is_some_and(|(key, _)| key.verify(signed, &signature)),
+            contact.is_some_and(|(key, _)| key.verify(signed, &signature)),
             "issuance message sender authentication failed"
         );
-        Ok(ReceivedMessage { kind, payload })
+        Ok((tag, payload))
     }
 }
 
-fn context(genesis: Word) -> Vec<u8> {
-    let mut context = DOMAIN.to_vec();
+fn context(domain: &[u8], genesis: Word) -> Vec<u8> {
+    let mut context = domain.to_vec();
     genesis.write_into(&mut context);
     context
 }
 
-fn commitment(context: &[u8], kind: MessageKind, recipient: &PublicKey, payload: &[u8]) -> Word {
+fn commitment(context: &[u8], tag: u8, recipient: &PublicKey, payload: &[u8]) -> Word {
     let mut bytes = context.to_vec();
-    bytes.push(kind as u8);
+    bytes.push(tag);
     recipient.write_into(&mut bytes);
     bytes.extend_from_slice(payload);
     Hasher::hash(&bytes)

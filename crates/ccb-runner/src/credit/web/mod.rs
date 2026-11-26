@@ -1,0 +1,1798 @@
+//! The credit flow as a demo that web pages drive one step at a time, one page per role.
+//!
+//! One process plays every party and holds all of their keys, exactly as the runner does. The
+//! roles are still separate in code: each one is a struct in its own module that owns its
+//! wallet, its SDK store and what it knows. A role learns from a counterparty only through a
+//! [`messages::Message`], which the [`Desk`] hands from the sender to the recipient, and from
+//! the chain. That hand-over is where the peer messaging goes when each role runs in its own
+//! process.
+//!
+//! Nothing is scripted. The originator proposes loans with any terms, and an action is valid
+//! whenever the role that takes it has seen what it needs. Every action that changes the chain
+//! is a real transaction, executed by a single worker, one at a time.
+//!
+//! Between actions the worker keeps every role current: every few seconds it runs each role's
+//! SDK client sync and lets the role look at the chain, so a note created at one desk shows at
+//! the desk that waits for it without anyone asking. The same worker executes the actions, so a
+//! sync never runs while a transaction of the same client is in flight.
+//!
+//! The state is in memory. After a restart the service provisions a fresh scenario on the same
+//! chain, as it does on `reset`.
+
+mod authority;
+mod borrower;
+mod codec;
+mod enroll;
+mod fund;
+mod messages;
+mod observer;
+mod originator;
+mod role;
+mod transport;
+mod views;
+mod wallet;
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail};
+use axum::{
+    Json, Router,
+    extract::{Path as UrlPath, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use drex_credit::faucets::create_nft_faucet;
+use drex_participant::{ApiError, bootstrap::create_wallet};
+use miden_protocol::{
+    Word,
+    account::{AccountId, AccountType},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::{
+    runtime::Handle,
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+};
+
+use self::{
+    authority::{Authority, Scope},
+    borrower::Borrower,
+    fund::Fund,
+    messages::{Delivered, Envelope, Message, Role},
+    originator::Originator,
+    views::{AuthorityView, PartyView, Phase, Snapshot, SyncView},
+    wallet::{Done, Wallet},
+};
+pub use self::{
+    enroll::{bootstrap, provision},
+    observer::observe,
+    role::{call, check_forgery, serve},
+};
+use super::{Event, Net, Stablecoin};
+use crate::files::private_dir;
+
+/// How long the worker waits for an action before it syncs every role again.
+const SYNC_INTERVAL: Duration = Duration::from_secs(3);
+/// The most one mint or one loan moves.
+const MAX_AMOUNT: u64 = 1_000_000_000;
+
+pub struct Config {
+    pub rpc: String,
+    /// Private directory. Each scenario gets a fresh subdirectory, and older ones are removed.
+    pub state: PathBuf,
+    /// The USDCx distributor's account file, which funds every wallet with the fee asset.
+    pub funding_account: PathBuf,
+    /// The stablecoins the issuer mints to each account holder when a scenario starts.
+    pub starting: Starting,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Starting {
+    pub creditor: u64,
+    pub investor: u64,
+    pub borrower: u64,
+    pub holder: u64,
+}
+
+// ACTIONS
+// ================================================================================================
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    ProposeLoan,
+    IssueBond,
+    AcceptTerms,
+    TakeLoan,
+    Repay,
+    FundLoan,
+    AcceptRepayment,
+    OfferSale,
+    BuyBond,
+    Pay,
+    Claim,
+    Mint,
+    Block,
+    Unblock,
+    Confiscate,
+    Remint,
+    Decrypt,
+    Reset,
+}
+
+/// The roles with a wallet that holds stablecoins.
+const HOLDERS: [Role; 5] = [
+    Role::Creditor,
+    Role::Investor,
+    Role::Borrower,
+    Role::Holder,
+    Role::Recovery,
+];
+const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
+
+impl Action {
+    pub const ALL: [Self; 18] = [
+        Self::ProposeLoan,
+        Self::IssueBond,
+        Self::AcceptTerms,
+        Self::TakeLoan,
+        Self::Repay,
+        Self::FundLoan,
+        Self::AcceptRepayment,
+        Self::OfferSale,
+        Self::BuyBond,
+        Self::Pay,
+        Self::Claim,
+        Self::Mint,
+        Self::Block,
+        Self::Unblock,
+        Self::Confiscate,
+        Self::Remint,
+        Self::Decrypt,
+        Self::Reset,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ProposeLoan => "propose-loan",
+            Self::IssueBond => "issue-bond",
+            Self::AcceptTerms => "accept-terms",
+            Self::TakeLoan => "take-loan",
+            Self::Repay => "repay",
+            Self::FundLoan => "fund-loan",
+            Self::AcceptRepayment => "accept-repayment",
+            Self::OfferSale => "offer-sale",
+            Self::BuyBond => "buy-bond",
+            Self::Pay => "pay",
+            Self::Claim => "claim",
+            Self::Mint => "mint",
+            Self::Block => "block",
+            Self::Unblock => "unblock",
+            Self::Confiscate => "confiscate",
+            Self::Remint => "remint",
+            Self::Decrypt => "decrypt",
+            Self::Reset => "reset",
+        }
+    }
+
+    /// The roles that can take the action. The `actor` parameter chooses among several.
+    fn actors(self) -> &'static [Role] {
+        match self {
+            Self::ProposeLoan | Self::IssueBond => &[Role::Originator],
+            Self::AcceptTerms | Self::TakeLoan | Self::Repay => &[Role::Borrower],
+            Self::FundLoan | Self::AcceptRepayment | Self::OfferSale | Self::BuyBond => &FUNDS,
+            Self::Pay | Self::Claim => &HOLDERS,
+            Self::Mint
+            | Self::Block
+            | Self::Unblock
+            | Self::Confiscate
+            | Self::Remint
+            | Self::Decrypt => &[Role::Authority],
+            Self::Reset => &[],
+        }
+    }
+
+    /// Whether the action is about one loan.
+    fn on_loan(self) -> bool {
+        matches!(
+            self,
+            Self::IssueBond
+                | Self::AcceptTerms
+                | Self::TakeLoan
+                | Self::Repay
+                | Self::FundLoan
+                | Self::AcceptRepayment
+                | Self::OfferSale
+                | Self::BuyBond
+        )
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::ProposeLoan => "Propose a loan",
+            Self::IssueBond => "Issue the bond",
+            Self::AcceptTerms => "Accept the terms",
+            Self::TakeLoan => "Take the loan",
+            Self::Repay => "Repay",
+            Self::FundLoan => "Fund the loan",
+            Self::AcceptRepayment => "Accept the repayment",
+            Self::OfferSale => "Offer the bond for sale",
+            Self::BuyBond => "Buy the bond",
+            Self::Pay => "Send stablecoins",
+            Self::Claim => "Claim received notes",
+            Self::Mint => "Mint",
+            Self::Block => "Block",
+            Self::Unblock => "Unblock",
+            Self::Confiscate => "Confiscate",
+            Self::Remint => "Re-mint to the recovery account",
+            Self::Decrypt => "Decrypt",
+            Self::Reset => "Start a fresh scenario",
+        }
+    }
+
+    /// What the action does.
+    fn summary(self) -> &'static str {
+        match self {
+            Self::ProposeLoan => {
+                "Sends the terms to the borrower and the chosen fund, off-chain. Nothing goes \
+                 on-chain."
+            }
+            Self::IssueBond => {
+                "Sends a public MINT note to the network NFT faucet, which mints the bond into \
+                 the private issue SWAP note."
+            }
+            Self::AcceptTerms => "Tells the originator that the borrower accepts, off-chain.",
+            Self::TakeLoan => "Consumes the loan note the borrower found on-chain.",
+            Self::Repay => {
+                "Sends principal plus interest in a private repayment SWAP note that asks for \
+                 the bond."
+            }
+            Self::FundLoan => {
+                "Fills the issue note: takes the bond and pays the principal into a private \
+                 loan note for the borrower."
+            }
+            Self::AcceptRepayment => {
+                "Fills the repayment note: takes the repayment and sends the bond to the faucet \
+                 in a public BURN note, which the network burns."
+            }
+            Self::OfferSale => {
+                "Puts the bond into a private SWAP note that asks for the price, and sends the \
+                 other fund the terms off-chain."
+            }
+            Self::BuyBond => {
+                "Fills the sale note: takes the bond and pays the price to the seller in a \
+                 private note."
+            }
+            Self::Pay => {
+                "Sends stablecoins in a private P2ID note. The faucet's send policy decides \
+                 whether it executes."
+            }
+            Self::Claim => "Consumes the notes addressed to this account.",
+            Self::Mint => "Has the faucet mint stablecoins into a public note for an account.",
+            Self::Block => "Puts an account on the faucet's blocklist.",
+            Self::Unblock => "Takes an account off the blocklist.",
+            Self::Confiscate => {
+                "Marks part of an account's balance as confiscated. It leaves the token supply."
+            }
+            Self::Remint => "Mints a confiscated amount to the recovery account.",
+            Self::Decrypt => {
+                "Opens sealed notes with the issuer's key: one note, one transaction's notes, \
+                 or everything from a block on."
+            }
+            Self::Reset => {
+                "Creates new accounts and faucets on the same chain. The current scenario is \
+                 discarded."
+            }
+        }
+    }
+
+    /// The action with its parameters, if the role that takes it can take it now.
+    fn request(self, snapshot: &Snapshot, params: &Params) -> Result<Request, String> {
+        if self == Self::Reset {
+            return Ok(Request::new(self, Role::Originator));
+        }
+        match snapshot.phase {
+            Phase::Ready => {}
+            Phase::Provisioning => {
+                return Err("The demo accounts are still being provisioned.".into());
+            }
+            Phase::Failed => {
+                return Err("This scenario could not be provisioned. Start a fresh one.".into());
+            }
+        }
+        let role = |name: &Option<String>, among: &[Role], what: &str| -> Result<Role, String> {
+            let name = match (name, among) {
+                (Some(name), _) => name,
+                (None, [only]) => return Ok(*only),
+                (None, _) => return Err(format!("{} needs the parameter `{what}`.", self.name())),
+            };
+            Role::parse(name)
+                .filter(|role| among.contains(role))
+                .ok_or_else(|| format!("`{name}` cannot be the {what} of {}.", self.name()))
+        };
+        let actor = role(&params.actor, self.actors(), "actor")?;
+        let mut request = Request::new(self, actor);
+        let party = snapshot.party(actor);
+        let balance = party.and_then(|party| party.balance).unwrap_or(0);
+        let amount = |given: Option<u64>, what: &str, most: u64| match given {
+            Some(amount) if (1..=most).contains(&amount) => Ok(amount),
+            Some(amount) => Err(format!(
+                "The {what} must be between 1 and {most}, not {amount}."
+            )),
+            None => Err(format!("{} needs the parameter `{what}`.", self.name())),
+        };
+        let needs = |condition: bool, otherwise: &str| match condition {
+            true => Ok(()),
+            false => Err(otherwise.to_owned()),
+        };
+        let holds = |needed: u64, what: &str| {
+            needs(
+                balance >= needed,
+                &format!(
+                    "The {} holds {balance} stablecoins and the {what} is {needed}.",
+                    actor.name()
+                ),
+            )
+        };
+
+        let loan = if self.on_loan() {
+            let id = params
+                .loan
+                .as_deref()
+                .ok_or_else(|| format!("{} needs the parameter `loan`.", self.name()))?;
+            request.loan = Some(Word::try_from(id).map_err(|_| "Not a loan ID.".to_owned())?);
+            Some(
+                party
+                    .and_then(|party| party.loan(id))
+                    .ok_or_else(|| format!("The {} knows no loan {id}.", actor.name()))?,
+            )
+        } else {
+            None
+        };
+
+        match (self, loan) {
+            (Self::ProposeLoan, _) => {
+                request.amount = amount(params.principal, "principal", MAX_AMOUNT)?;
+                request.percent = match params.interest_percent {
+                    Some(percent) if percent <= 100 => percent,
+                    Some(_) => return Err("The interest is at most 100 percent.".into()),
+                    None => return Err("propose-loan needs `interestPercent`.".into()),
+                };
+                request.target = Some(role(&params.creditor, &FUNDS, "creditor")?);
+                // the demo has one borrower
+                role(&params.borrower, &[Role::Borrower], "borrower")?;
+            }
+            (Self::AcceptTerms, Some(loan)) => {
+                needs(!loan.accepted, "The borrower already accepted these terms.")?;
+            }
+            (Self::IssueBond, Some(loan)) => {
+                needs(loan.accepted, "The borrower has not accepted the terms.")?;
+                needs(
+                    loan.bond_status == Some("not issued"),
+                    "The bond was already issued.",
+                )?;
+            }
+            (Self::FundLoan, Some(loan)) => {
+                needs(
+                    loan.named_creditor,
+                    "The terms name another fund as creditor.",
+                )?;
+                needs(!loan.funded, "The loan is already funded.")?;
+                needs(
+                    loan.issue_note_seen,
+                    "The fund has not seen the issue note on-chain.",
+                )?;
+                holds(loan.principal, "principal")?;
+            }
+            (Self::TakeLoan, Some(loan)) => {
+                needs(!loan.drawn, "The borrower already took the loan.")?;
+                needs(
+                    loan.loan_note_seen,
+                    "The borrower has not seen the loan note on-chain.",
+                )?;
+            }
+            (Self::Repay, Some(loan)) => {
+                needs(loan.drawn, "The borrower has not taken the loan.")?;
+                needs(!loan.repaid, "The loan is already repaid.")?;
+                holds(loan.repayment, "repayment")?;
+            }
+            (Self::AcceptRepayment, Some(loan)) => {
+                needs(!loan.burned, "The bond is already burned.")?;
+                // a BURN note the network has not executed yet can be waited for again
+                if !loan.redeemed {
+                    needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                    needs(
+                        loan.repayment_seen,
+                        "The fund has not seen the repayment note on-chain.",
+                    )?;
+                }
+            }
+            (Self::OfferSale, Some(loan)) => {
+                needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                needs(
+                    !loan.sale.as_ref().is_some_and(|sale| sale.selling),
+                    "The fund already offered this bond.",
+                )?;
+                request.amount =
+                    amount(params.price.or(Some(loan.principal)), "price", MAX_AMOUNT)?;
+                request.target = FUNDS.into_iter().find(|fund| *fund != actor);
+            }
+            (Self::BuyBond, Some(loan)) => {
+                let sale = loan.sale.as_ref().filter(|sale| !sale.selling);
+                let sale = sale.ok_or("Nobody offered this bond to the fund.")?;
+                needs(!sale.filled, "The fund already bought this bond.")?;
+                needs(
+                    sale.on_chain,
+                    "The fund has not seen the sale note on-chain.",
+                )?;
+                holds(sale.price, "price")?;
+            }
+            (Self::Pay, _) => {
+                holds(1, "least to send")?;
+                request.amount = amount(params.amount, "amount", balance)?;
+                // without a target the payment goes to an account outside the demo
+                if params.target.is_some() {
+                    let target = role(&params.target, &HOLDERS, "target")?;
+                    needs(target != actor, "An account cannot pay itself.")?;
+                    request.target = Some(target);
+                }
+            }
+            (Self::Claim, _) => {
+                needs(
+                    party.is_some_and(|party| !party.unclaimed.is_empty()),
+                    "No unclaimed note is addressed to this account.",
+                )?;
+            }
+            (Self::Mint, _) => {
+                request.amount = amount(params.amount, "amount", MAX_AMOUNT)?;
+                request.target = Some(role(&params.target, &HOLDERS, "target")?);
+            }
+            (Self::Block | Self::Unblock | Self::Confiscate, _) => {
+                let target = role(&params.target, &HOLDERS, "target")?;
+                let customer = snapshot
+                    .authority
+                    .customer(target)
+                    .ok_or("The issuer does not know this account.")?;
+                request.target = Some(target);
+                match self {
+                    Self::Block => needs(!customer.blocked, "The account is already blocked.")?,
+                    Self::Unblock => needs(customer.blocked, "The account is not blocked.")?,
+                    _ => {
+                        // the test's order: a blocked account's balance cannot change
+                        needs(
+                            customer.blocked,
+                            "Block the account first, so that its balance cannot change.",
+                        )?;
+                        let most = customer.public_balance.map_or(MAX_AMOUNT, |balance| {
+                            balance.saturating_sub(customer.frozen + customer.confiscated)
+                        });
+                        needs(
+                            most > 0,
+                            "All of the account's balance is already restricted.",
+                        )?;
+                        request.amount = amount(params.amount, "amount", most)?;
+                    }
+                }
+            }
+            (Self::Remint, _) => {
+                let pending = snapshot.authority.pending_remint;
+                needs(pending > 0, "Nothing is confiscated and not yet re-minted.")?;
+                request.amount = amount(params.amount.or(Some(pending)), "amount", pending)?;
+                request.target = Some(Role::Recovery);
+            }
+            (Self::Decrypt, _) => {
+                let scope = match (&params.note, &params.transaction, params.from) {
+                    (Some(note), None, None) => Scope::Note(note.clone()),
+                    (None, Some(transaction), None) => Scope::Transaction(transaction.clone()),
+                    (None, None, from) => Scope::Since(from.unwrap_or(0)),
+                    _ => return Err("Choose one of `note`, `transaction` and `from`.".into()),
+                };
+                needs(
+                    Authority::sealed_in(&snapshot.authority.notes, &scope),
+                    "The issuer has seen no sealed note in this scope.",
+                )?;
+                request.scope = Some(scope);
+            }
+            _ => return Err(format!("{} cannot run.", self.name())),
+        }
+        Ok(request)
+    }
+}
+
+/// The parameters of an action, from the query string.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Params {
+    /// The role that takes the action, where several can.
+    actor: Option<String>,
+    /// The role the action addresses.
+    target: Option<String>,
+    loan: Option<String>,
+    amount: Option<u64>,
+    principal: Option<u64>,
+    interest_percent: Option<u8>,
+    creditor: Option<String>,
+    borrower: Option<String>,
+    price: Option<u64>,
+    note: Option<String>,
+    transaction: Option<String>,
+    from: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+struct Request {
+    action: Action,
+    actor: Role,
+    target: Option<Role>,
+    loan: Option<Word>,
+    amount: u64,
+    percent: u8,
+    scope: Option<Scope>,
+}
+
+impl Request {
+    fn new(action: Action, actor: Role) -> Self {
+        Self {
+            action,
+            actor,
+            target: None,
+            loan: None,
+            amount: 0,
+            percent: 0,
+            scope: None,
+        }
+    }
+}
+
+// THE DESK
+// ================================================================================================
+
+/// The roles of one scenario and the chain they share. The desk calls the role an action
+/// belongs to and carries messages between roles. It reads no role's state itself.
+struct Desk {
+    net: Net,
+    originator: Originator,
+    creditor: Fund,
+    investor: Fund,
+    borrower: Borrower,
+    authority: Authority,
+    holder: Wallet,
+    recovery: Wallet,
+    /// An account outside the demo that a holder can pay. It never needs to exist.
+    outside: AccountId,
+    delivered: Vec<Delivered>,
+    /// What each role knew at the last sync. A role whose sync fails keeps it.
+    last: Snapshot,
+}
+
+impl Desk {
+    /// Create the wallets and both faucets, and have the issuer mint the starting balances.
+    async fn provision(mut net: Net, starting: Starting) -> Result<Self> {
+        let private = AccountType::Private;
+        let issuer = net.wallet("issuer", private).await?;
+        let mut originator = net.wallet("originator", private).await?;
+        let creditor = net.wallet("creditor", private).await?;
+        let investor = net.wallet("investor", private).await?;
+        let borrower = net.wallet("borrower", private).await?;
+        // The holder and the recovery account are public, so the issuer reads their balances
+        // from the chain.
+        let holder = net.wallet("holder", AccountType::Public).await?;
+        let recovery = net.wallet("recovery", AccountType::Public).await?;
+        let outside = create_wallet(rand::random(), private, None)?.account().id();
+        let wallets = [
+            issuer.id,
+            originator.id,
+            creditor.id,
+            investor.id,
+            borrower.id,
+            holder.id,
+            recovery.id,
+        ];
+        let fees = net.fund(&wallets).await?;
+        let [issuer_fees, originator_fees, holder_fees @ ..] = fees.as_slice() else {
+            bail!("the distributor must fund every wallet");
+        };
+
+        let first = net.tip().await?.as_u32();
+        let stablecoin = Stablecoin::deploy(&mut net, issuer, issuer_fees.clone()).await?;
+        net.claim(
+            "originator-claims-fees",
+            &mut originator,
+            std::slice::from_ref(originator_fees),
+        )
+        .await?;
+        let nft_faucet = create_nft_faucet(rand::random(), originator.id, net.fee_faucet)?;
+        let nft_faucet = net
+            .deploy_network_account("nft-faucet", &mut originator, nft_faucet)
+            .await?;
+
+        let token = stablecoin.faucet_id;
+        let wallet = |role, actor| Wallet::new(role, actor, token);
+        let mut desk = Self {
+            net,
+            originator: Originator::new(originator, nft_faucet, token),
+            creditor: Fund::new(wallet(Role::Creditor, creditor)),
+            investor: Fund::new(wallet(Role::Investor, investor)),
+            borrower: Borrower::new(wallet(Role::Borrower, borrower)),
+            authority: Authority::new(stablecoin, first),
+            holder: wallet(Role::Holder, holder),
+            recovery: wallet(Role::Recovery, recovery),
+            outside,
+            delivered: Vec::new(),
+            last: Snapshot::default(),
+        };
+        desk.authority.customers = HOLDERS
+            .into_iter()
+            .map(|role| (role, desk.account(role)))
+            .collect();
+        let starting = [
+            starting.creditor,
+            starting.investor,
+            starting.borrower,
+            starting.holder,
+            0,
+        ];
+        for ((role, amount), fees) in HOLDERS.into_iter().zip(starting).zip(holder_fees) {
+            if amount > 0 {
+                let target = (role, desk.account(role));
+                let (_, outbox) = desk.authority.mint(&mut desk.net, target, amount).await?;
+                desk.deliver(outbox).await?;
+            }
+            // a wallet's first transaction deploys it and claims its fee funding
+            let (net, wallet) = desk.wallet(role)?;
+            wallet.inbox.push(fees.clone());
+            if let Done::Rejected(reason) = wallet.claim(net).await? {
+                bail!(
+                    "the {}'s first transaction was rejected: {reason}",
+                    role.name()
+                );
+            }
+        }
+        Ok(desk)
+    }
+
+    fn account(&self, role: Role) -> AccountId {
+        match role {
+            Role::Originator => self.originator.actor.id,
+            Role::Creditor => self.creditor.wallet.id(),
+            Role::Investor => self.investor.wallet.id(),
+            Role::Borrower => self.borrower.wallet.id(),
+            Role::Authority => self.authority.stablecoin.issuer.id,
+            Role::Holder => self.holder.id(),
+            Role::Recovery => self.recovery.id(),
+        }
+    }
+
+    fn wallet(&mut self, role: Role) -> Result<(&mut Net, &mut Wallet)> {
+        let wallet = match role {
+            Role::Creditor => &mut self.creditor.wallet,
+            Role::Investor => &mut self.investor.wallet,
+            Role::Borrower => &mut self.borrower.wallet,
+            Role::Holder => &mut self.holder,
+            Role::Recovery => &mut self.recovery,
+            Role::Originator | Role::Authority => bail!("the {} holds no stablecoins", role.name()),
+        };
+        Ok((&mut self.net, wallet))
+    }
+
+    fn fund(&mut self, role: Role) -> Result<(&mut Net, &mut Fund)> {
+        let fund = match role {
+            Role::Creditor => &mut self.creditor,
+            Role::Investor => &mut self.investor,
+            _ => bail!("the {} is not a fund", role.name()),
+        };
+        Ok((&mut self.net, fund))
+    }
+
+    /// Hand each message to its recipient. This is all one role ever gets from another.
+    async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
+        let tip = self.net.tip().await?.as_u32();
+        for Envelope { from, to, message } in outbox {
+            self.delivered.push(Delivered {
+                from,
+                to,
+                kind: message.kind(),
+                subject: message.subject(),
+                block: tip,
+            });
+            match (to, message) {
+                (Role::Originator, message) => self.originator.receive(from, message)?,
+                (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
+                (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
+                (Role::Investor, message) => self.investor.receive(from, message, tip)?,
+                (Role::Holder, Message::Payment { note }) => self.holder.accept(note),
+                (Role::Recovery, Message::Payment { note }) => self.recovery.accept(note),
+                (to, message) => {
+                    bail!(
+                        "the {} does not expect a {} message",
+                        to.name(),
+                        message.kind()
+                    )
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run(&mut self, request: &Request) -> Result<Done> {
+        let Request {
+            action,
+            actor,
+            amount,
+            ..
+        } = *request;
+        let loan = || request.loan.context("the action needs a loan");
+        let target = |desk: &Self| {
+            let role = request.target.context("the action needs a target")?;
+            anyhow::Ok((role, desk.account(role)))
+        };
+        let (done, outbox) = match action {
+            Action::ProposeLoan => {
+                let (borrower, creditor) = (self.account(Role::Borrower), target(self)?);
+                self.originator
+                    .propose(borrower, creditor, amount, request.percent)?
+            }
+            Action::AcceptTerms => self.borrower.accept(loan()?)?,
+            Action::IssueBond => (self.originator.issue(&mut self.net, loan()?).await?, vec![]),
+            Action::TakeLoan => (
+                self.borrower.take_loan(&mut self.net, loan()?).await?,
+                vec![],
+            ),
+            Action::Repay => (self.borrower.repay(&mut self.net, loan()?).await?, vec![]),
+            Action::FundLoan => {
+                let (net, fund) = self.fund(actor)?;
+                (fund.fund_loan(net, loan()?).await?, vec![])
+            }
+            Action::AcceptRepayment => {
+                let (net, fund) = self.fund(actor)?;
+                (fund.accept_repayment(net, loan()?).await?, vec![])
+            }
+            Action::OfferSale => {
+                let buyer = target(self)?;
+                let (net, fund) = self.fund(actor)?;
+                fund.offer_sale(net, loan()?, buyer, amount).await?
+            }
+            Action::BuyBond => {
+                let (net, fund) = self.fund(actor)?;
+                (fund.buy(net, loan()?).await?, vec![])
+            }
+            Action::Pay => {
+                let (to, account) = match request.target {
+                    Some(role) => (Some(role), self.account(role)),
+                    None => (None, self.outside),
+                };
+                let (net, wallet) = self.wallet(actor)?;
+                wallet.pay(net, to, account, amount).await?
+            }
+            Action::Claim => {
+                let (net, wallet) = self.wallet(actor)?;
+                (wallet.claim(net).await?, vec![])
+            }
+            Action::Mint => {
+                let to = target(self)?;
+                self.authority.mint(&mut self.net, to, amount).await?
+            }
+            Action::Block | Action::Unblock => {
+                let account = target(self)?;
+                let blocked = action == Action::Block;
+                let done = self
+                    .authority
+                    .set_blocked(&mut self.net, account, blocked)
+                    .await?;
+                (done, vec![])
+            }
+            Action::Confiscate => {
+                let account = target(self)?;
+                let done = self
+                    .authority
+                    .confiscate(&mut self.net, account, amount)
+                    .await?;
+                (done, vec![])
+            }
+            Action::Remint => {
+                let recovery = target(self)?;
+                self.authority
+                    .remint(&mut self.net, recovery, amount)
+                    .await?
+            }
+            Action::Decrypt => {
+                let scope = request.scope.as_ref().context("decrypt needs a scope")?;
+                (self.authority.decrypt(scope), vec![])
+            }
+            Action::Reset => bail!("reset is not a step of a scenario"),
+        };
+        self.deliver(outbox).await?;
+        Ok(done)
+    }
+
+    /// Bring every role up to date and collect what each one knows: sync its SDK client, let it
+    /// look at the chain, and read its view. A role that fails keeps its last view and shows
+    /// the error.
+    async fn refresh(&mut self) -> Snapshot {
+        let mut snapshot = std::mem::take(&mut self.last);
+        snapshot.phase = Phase::Ready;
+        snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
+        let tip = match self.net.tip().await {
+            Ok(tip) => tip.as_u32(),
+            Err(error) => {
+                for role in Role::ALL {
+                    snapshot.sync.entry(role).or_default().error =
+                        Some(format!("The node could not be reached: {error:#}"));
+                }
+                self.last = snapshot.clone();
+                return snapshot;
+            }
+        };
+        snapshot.tip = tip;
+        fn party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
+            let sync = snapshot.sync.entry(role).or_default();
+            match view {
+                Ok(view) => {
+                    *sync = SyncView {
+                        block: tip,
+                        error: None,
+                    };
+                    snapshot.parties.insert(role, view);
+                }
+                Err(error) => sync.error = Some(format!("{error:#}")),
+            }
+        }
+
+        let view = async {
+            self.originator.actor.client.sync_state().await?;
+            self.originator.observe(&self.net).await?;
+            self.originator.view()
+        };
+        party(&mut snapshot, Role::Originator, tip, view.await);
+        for fund in [&mut self.creditor, &mut self.investor] {
+            let role = fund.wallet.role;
+            let view = async {
+                fund.wallet.actor.client.sync_state().await?;
+                fund.observe(&self.net, tip).await?;
+                fund.view().await
+            };
+            party(&mut snapshot, role, tip, view.await);
+        }
+        let view = async {
+            self.borrower.wallet.actor.client.sync_state().await?;
+            self.borrower.observe(&self.net, tip).await?;
+            self.borrower.view().await
+        };
+        party(&mut snapshot, Role::Borrower, tip, view.await);
+        for wallet in [&mut self.holder, &mut self.recovery] {
+            let role = wallet.role;
+            let view = async {
+                wallet.actor.client.sync_state().await?;
+                Ok(PartyView {
+                    account: wallet.id().to_hex(),
+                    balance: Some(wallet.balance().await?),
+                    loans: vec![],
+                    unclaimed: wallet.unclaimed(),
+                })
+            };
+            party(&mut snapshot, role, tip, view.await);
+        }
+
+        // The issuer reads the new blocks and decrypts nothing until it is asked to.
+        let view: Result<AuthorityView> = async {
+            self.authority.stablecoin.issuer.client.sync_state().await?;
+            self.authority.observe(&self.net, tip).await?;
+            self.authority.view(&self.net).await
+        }
+        .await;
+        let sync = snapshot.sync.entry(Role::Authority).or_default();
+        match view {
+            Ok(view) => {
+                *sync = SyncView {
+                    block: tip,
+                    error: None,
+                };
+                snapshot.authority = view;
+            }
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
+        self.last = snapshot.clone();
+        snapshot
+    }
+}
+
+// THE SERVICE
+// ================================================================================================
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Running {
+    action: &'static str,
+    role: &'static str,
+    label: &'static str,
+    started_at: u64,
+}
+
+/// How an action ended.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Outcome {
+    action: &'static str,
+    role: &'static str,
+    label: &'static str,
+    /// `confirmed`, `rejected` by the chain's rules, or `failed`.
+    outcome: &'static str,
+    message: String,
+    started_at: u64,
+    finished_at: u64,
+}
+
+#[derive(Default)]
+struct Inner {
+    scenario: u32,
+    snapshot: Snapshot,
+    running: Option<Running>,
+    results: Vec<Outcome>,
+    delivered: Vec<Delivered>,
+    events: Arc<Mutex<Vec<Event>>>,
+}
+
+pub struct Service {
+    inner: Mutex<Inner>,
+    commands: UnboundedSender<Request>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+impl Service {
+    /// Start the worker that provisions a scenario and then executes one action at a time.
+    /// Call it inside a multi-threaded Tokio runtime.
+    pub fn start(config: Config) -> Arc<Self> {
+        let (commands, requests) = unbounded_channel();
+        let service = Arc::new(Self {
+            inner: Mutex::default(),
+            commands,
+        });
+        let worker = service.clone();
+        // The SDK's futures are not Send, so the worker keeps them on one thread.
+        tokio::task::spawn_blocking(move || {
+            Handle::current().block_on(worker.work(config, requests));
+        });
+        service
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn finish(&self, outcome: &'static str, message: String, desk: Option<(Snapshot, &Desk)>) {
+        let mut inner = self.lock();
+        if let Some((snapshot, desk)) = desk {
+            inner.snapshot = snapshot;
+            inner.delivered = desk.delivered.clone();
+        }
+        if let Some(running) = inner.running.take() {
+            inner.results.push(Outcome {
+                action: running.action,
+                role: running.role,
+                label: running.label,
+                outcome,
+                message,
+                started_at: running.started_at,
+                finished_at: now(),
+            });
+        }
+    }
+
+    async fn work(self: Arc<Self>, config: Config, mut requests: UnboundedReceiver<Request>) {
+        loop {
+            let events = Arc::<Mutex<Vec<Event>>>::default();
+            {
+                let mut inner = self.lock();
+                inner.scenario += 1;
+                inner.snapshot = Snapshot::default();
+                inner.results.clear();
+                inner.delivered.clear();
+                inner.events = events.clone();
+                inner.running = Some(Running {
+                    action: "provision",
+                    role: "system",
+                    label: "Provision the demo accounts",
+                    started_at: now(),
+                });
+            }
+            let mut desk = match provision_desk(&config, events).await {
+                Ok((desk, snapshot)) => {
+                    self.finish(
+                        "confirmed",
+                        "The wallets and both faucets are deployed, and the issuer minted the \
+                         starting balances."
+                            .into(),
+                        Some((snapshot, &desk)),
+                    );
+                    Some(desk)
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    eprintln!("provisioning failed: {message}");
+                    self.lock().snapshot = Snapshot {
+                        phase: Phase::Failed,
+                        error: Some(message.clone()),
+                        ..Snapshot::default()
+                    };
+                    self.finish("failed", message, None);
+                    None
+                }
+            };
+            loop {
+                let request = match tokio::time::timeout(SYNC_INTERVAL, requests.recv()).await {
+                    Ok(Some(request)) => request,
+                    Ok(None) => return,
+                    Err(_) => {
+                        // nothing to do: keep every role current with the chain
+                        if let Some(desk) = &mut desk {
+                            let snapshot = desk.refresh().await;
+                            self.lock().snapshot = snapshot;
+                        }
+                        continue;
+                    }
+                };
+                let (Some(desk), false) = (&mut desk, request.action == Action::Reset) else {
+                    // the next scenario replaces this one
+                    break;
+                };
+                desk.net.scope = request.action.name().to_owned();
+                let done = desk.run(&request).await;
+                // A failed action can still have confirmed transactions, so read the state
+                // again whatever happened.
+                let snapshot = desk.refresh().await;
+                let (outcome, message) = match done {
+                    Ok(Done::Confirmed(message)) => ("confirmed", message),
+                    Ok(Done::Rejected(message)) => ("rejected", message),
+                    Err(error) => ("failed", format!("{error:#}")),
+                };
+                if outcome == "failed" {
+                    eprintln!("{} failed: {message}", request.action.name());
+                }
+                self.finish(outcome, message, Some((snapshot, desk)));
+            }
+        }
+    }
+
+    pub fn router(self: Arc<Self>) -> Router {
+        Router::new()
+            .route("/state", get(state))
+            .route("/actions/{name}", post(act))
+            .with_state(self)
+    }
+}
+
+async fn provision_desk(
+    config: &Config,
+    events: Arc<Mutex<Vec<Event>>>,
+) -> Result<(Desk, Snapshot)> {
+    private_dir(&config.state)?;
+    // Scenarios of earlier runs cannot be resumed. Their accounts stay on the chain.
+    for entry in fs::read_dir(&config.state)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with("run-") {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    let dir = config.state.join(format!("run-{}", now()));
+    private_dir(&dir)?;
+    let mut net = Net::connect(&config.rpc, &dir, &config.funding_account).await?;
+    net.events = events;
+    net.scope = "provision".into();
+    let mut desk = Desk::provision(net, config.starting).await?;
+    let snapshot = desk.refresh().await;
+    Ok((desk, snapshot))
+}
+
+async fn state(State(service): State<Arc<Service>>) -> Json<Value> {
+    let inner = service.lock();
+    let log = inner
+        .events
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    Json(view(&inner, &log))
+}
+
+async fn act(
+    State(service): State<Arc<Service>>,
+    UrlPath(name): UrlPath<String>,
+    Query(params): Query<Params>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let action = Action::ALL
+        .into_iter()
+        .find(|action| action.name() == name)
+        .with_context(|| format!("There is no action `{name}`."))?;
+    let mut inner = service.lock();
+    if let Some(running) = &inner.running {
+        return Err(anyhow::anyhow!(
+            "Another step is running: {}. One step runs at a time.",
+            running.label
+        )
+        .into());
+    }
+    let request = action
+        .request(&inner.snapshot, &params)
+        .map_err(anyhow::Error::msg)?;
+    let started = json!({
+        "started": action.name(),
+        "actor": request.actor.name(),
+        "target": request.target.map(Role::name),
+        "loan": request.loan.map(|loan| loan.to_hex()),
+        "amount": request.amount,
+    });
+    let role = match action {
+        Action::Reset => "system",
+        _ => request.actor.name(),
+    };
+    service
+        .commands
+        .send(request)
+        .context("the worker stopped")?;
+    inner.running = Some(Running {
+        action: action.name(),
+        role,
+        label: action.label(),
+        started_at: now(),
+    });
+    Ok((StatusCode::ACCEPTED, Json(started)))
+}
+
+// VIEWS
+// ================================================================================================
+
+/// The three scenarios of the protocol's test, as sequences of actions with the test's amounts.
+/// They are a guide: nothing enforces their order or their amounts.
+fn presets() -> Value {
+    json!([
+        {
+            "name": "bond",
+            "test": "credit_issuance_and_repayment",
+            "steps": [
+                "originator: propose-loan principal=1000 interestPercent=5 creditor=creditor",
+                "borrower: accept-terms",
+                "originator: issue-bond",
+                "creditor: fund-loan",
+                "borrower: take-loan",
+                "borrower: repay",
+                "creditor: accept-repayment",
+            ],
+        },
+        {
+            "name": "confiscation",
+            "test": "stablecoin_confiscation_and_remint",
+            "steps": [
+                "authority: block target=holder",
+                "holder: pay amount=200 (rejected: account is blocked)",
+                "authority: confiscate target=holder amount=300",
+                "authority: remint",
+                "recovery: claim",
+                "authority: unblock target=holder",
+                "holder: pay amount=201 (rejected: exceeds the unrestricted balance)",
+                "holder: pay amount=200",
+                "authority: decrypt",
+            ],
+        },
+        {
+            "name": "tracking",
+            "test": "issuer_tracks_private_stablecoin_transfers",
+            "steps": [
+                "creditor: pay target=borrower amount=1000",
+                "authority: decrypt (the note is unspent)",
+                "borrower: claim (the issuer sees the nullifier)",
+                "borrower: pay target=creditor amount=1050",
+                "authority: decrypt",
+                "creditor: claim",
+            ],
+        },
+    ])
+}
+
+/// One role's part of the state: what it knows, the actions it can take now and why not the
+/// others, and how current it is. `busy` is whether a step that blocks it is running.
+fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
+    let ready = snapshot.phase == Phase::Ready && !busy;
+    let allowed = |action: Action, params: &Params| -> Result<(), String> {
+        if busy {
+            // a desk does not learn which step another desk runs
+            return Err("A step is running.".to_owned());
+        }
+        action.request(snapshot, params).map(|_| ())
+    };
+    // The actions the role can take that are not about one loan, with why not if not. An
+    // action that needs parameters is judged with those the page would send by default.
+    let actions = |defaults: &Params| -> Vec<Value> {
+        Action::ALL
+            .into_iter()
+            .filter(|action| !action.on_loan() && action.actors().contains(&role))
+            .map(|action| {
+                let params = Params {
+                    actor: Some(role.name().into()),
+                    ..defaults.clone()
+                };
+                let reason = allowed(action, &params).err();
+                json!({
+                    "name": action.name(),
+                    "label": action.label(),
+                    "summary": action.summary(),
+                    "available": reason.is_none(),
+                    "reason": reason,
+                })
+            })
+            .collect()
+    };
+
+    if role == Role::Authority {
+        let authority = &snapshot.authority;
+        let customers: Vec<Value> = authority
+            .customers
+            .iter()
+            .map(|customer| {
+                let mut value = json!(customer);
+                value["actions"] = [Action::Block, Action::Unblock, Action::Confiscate]
+                    .into_iter()
+                    .filter(|action| {
+                        let params = Params {
+                            target: Some(customer.role.name().into()),
+                            amount: Some(1),
+                            ..Params::default()
+                        };
+                        ready && allowed(*action, &params).is_ok()
+                    })
+                    .map(Action::name)
+                    .collect();
+                value
+            })
+            .collect();
+        let mut view = json!(authority);
+        view["role"] = json!(role);
+        view["sync"] = json!(snapshot.sync.get(&role));
+        view["customers"] = json!(customers);
+        // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and
+        // no note of the NFT faucet, and no role sends it a message.
+        view["loans"] = Value::Null;
+        view["actions"] = json!(actions(&Params {
+            target: Some("holder".into()),
+            amount: Some(1),
+            ..Params::default()
+        }));
+        return view;
+    }
+
+    let Some(party) = snapshot.party(role) else {
+        return Value::Null;
+    };
+    let mut party = party.clone();
+    for loan in &mut party.loans {
+        loan.actions = Action::ALL
+            .into_iter()
+            .filter(|action| action.on_loan() && action.actors().contains(&role))
+            .filter(|action| {
+                let params = Params {
+                    actor: Some(role.name().into()),
+                    loan: Some(loan.id.clone()),
+                    ..Params::default()
+                };
+                ready && allowed(*action, &params).is_ok()
+            })
+            .map(Action::name)
+            .collect();
+    }
+    let defaults = match role {
+        Role::Originator => Params {
+            principal: Some(1000),
+            interest_percent: Some(5),
+            creditor: Some("creditor".into()),
+            ..Params::default()
+        },
+        _ => Params {
+            amount: party.balance.filter(|balance| *balance > 0),
+            ..Params::default()
+        },
+    };
+    let mut value = json!(party);
+    value["role"] = json!(role);
+    value["sync"] = json!(snapshot.sync.get(&role));
+    value["actions"] = json!(actions(&defaults));
+    if role == Role::Originator {
+        value["nftFaucet"] = json!(snapshot.nft_faucet);
+        value["stablecoin"] = json!(snapshot.authority.faucet);
+    }
+    value
+}
+
+/// The state as each role knows it.
+fn view(inner: &Inner, log: &[Event]) -> Value {
+    let snapshot = &inner.snapshot;
+    let busy = inner.running.is_some();
+    let authority = &snapshot.authority;
+    let roles = if snapshot.phase == Phase::Ready {
+        let accounts = |roles: &[Role]| -> Vec<Value> {
+            roles
+                .iter()
+                .filter_map(|role| {
+                    let party = snapshot.party(*role)?;
+                    let public = authority.customer(*role).and_then(|c| c.public_balance);
+                    Some(json!({"role": role, "account": party.account, "balance": public}))
+                })
+                .collect()
+        };
+        let mut roles = json!({
+            // what anyone reads from the chain
+            "network": {
+                "block": snapshot.tip,
+                "stablecoinFaucet": {"account": authority.faucet, "supply": authority.supply},
+                "nftFaucet": {"account": snapshot.nft_faucet},
+                "publicAccounts": accounts(&[Role::Holder, Role::Recovery]),
+                "privateAccounts": accounts(&[
+                    Role::Originator,
+                    Role::Creditor,
+                    Role::Investor,
+                    Role::Borrower,
+                ]),
+            },
+        });
+        for role in Role::ALL {
+            roles[role.name()] = role_json(snapshot, role, busy);
+        }
+        roles
+    } else {
+        Value::Null
+    };
+    let reset = busy.then(|| "A step is running.".to_owned());
+    json!({
+        "service": "credit-demo",
+        "scenario": inner.scenario,
+        "phase": snapshot.phase,
+        "error": snapshot.error,
+        "block": snapshot.tip,
+        "running": inner.running,
+        "lastResult": inner.results.last(),
+        "results": inner.results,
+        "presets": presets(),
+        "system": {"actions": [{
+            "name": Action::Reset.name(),
+            "label": Action::Reset.label(),
+            "summary": Action::Reset.summary(),
+            "available": reset.is_none(),
+            "reason": reset,
+        }]},
+        "roles": roles,
+        // off-chain messages between roles: who told whom about what, not the content
+        "messages": inner.delivered,
+        "log": log,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        views::{AuthorityView, CustomerView, LoanView, NoteView, PartyView, SaleView},
+        *,
+    };
+
+    const LOAN: &str = "0x0100000000000000000000000000000000000000000000000000000000000000";
+
+    fn loan() -> LoanView {
+        LoanView {
+            id: LOAN.into(),
+            principal: 1000,
+            interest_percent: 5,
+            interest: 50,
+            repayment: 1050,
+            ..LoanView::default()
+        }
+    }
+
+    /// A scenario with one proposed loan that every party knows.
+    fn ready() -> Snapshot {
+        let mut snapshot = Snapshot {
+            phase: Phase::Ready,
+            ..Snapshot::default()
+        };
+        for (role, balance) in [
+            (Role::Originator, None),
+            (Role::Creditor, Some(1000)),
+            (Role::Investor, Some(1000)),
+            (Role::Borrower, Some(50)),
+            (Role::Holder, Some(500)),
+            (Role::Recovery, Some(0)),
+        ] {
+            let mut loans = vec![];
+            if matches!(role, Role::Originator | Role::Creditor | Role::Borrower) {
+                loans.push(LoanView {
+                    bond_status: (role == Role::Originator).then_some("not issued"),
+                    named_creditor: role == Role::Creditor,
+                    ..loan()
+                });
+            }
+            snapshot.parties.insert(
+                role,
+                PartyView {
+                    balance,
+                    loans,
+                    ..PartyView::default()
+                },
+            );
+        }
+        snapshot.authority = AuthorityView {
+            customers: vec![CustomerView {
+                role: Role::Holder,
+                account: String::new(),
+                public_balance: Some(500),
+                blocked: false,
+                frozen: 0,
+                confiscated: 0,
+            }],
+            ..AuthorityView::default()
+        };
+        snapshot
+    }
+
+    fn on_loan(actor: &str) -> Params {
+        Params {
+            actor: Some(actor.into()),
+            loan: Some(LOAN.into()),
+            ..Params::default()
+        }
+    }
+
+    fn the_loan(snapshot: &mut Snapshot, role: Role) -> &mut LoanView {
+        &mut snapshot.parties.get_mut(&role).unwrap().loans[0]
+    }
+
+    #[test]
+    fn a_loan_needs_terms_and_the_borrowers_acceptance() {
+        let mut snapshot = ready();
+        let propose = |principal, percent, creditor: &str| Params {
+            principal,
+            interest_percent: percent,
+            creditor: Some(creditor.into()),
+            ..Params::default()
+        };
+        let proposed = Action::ProposeLoan
+            .request(&snapshot, &propose(Some(250), Some(12), "investor"))
+            .unwrap();
+        assert_eq!(
+            (proposed.amount, proposed.percent, proposed.target),
+            (250, 12, Some(Role::Investor))
+        );
+        for bad in [
+            propose(None, Some(5), "creditor"),
+            propose(Some(0), Some(5), "creditor"),
+            propose(Some(100), Some(101), "creditor"),
+            propose(Some(100), Some(5), "borrower"),
+            Params {
+                borrower: Some("holder".into()),
+                ..propose(Some(100), Some(5), "creditor")
+            },
+        ] {
+            assert!(Action::ProposeLoan.request(&snapshot, &bad).is_err());
+        }
+
+        // the originator cannot issue before the borrower accepted
+        assert!(
+            Action::IssueBond
+                .request(&snapshot, &on_loan("originator"))
+                .is_err()
+        );
+        assert!(
+            Action::AcceptTerms
+                .request(&snapshot, &on_loan("borrower"))
+                .is_ok()
+        );
+        the_loan(&mut snapshot, Role::Borrower).accepted = true;
+        the_loan(&mut snapshot, Role::Originator).accepted = true;
+        assert!(
+            Action::AcceptTerms
+                .request(&snapshot, &on_loan("borrower"))
+                .is_err()
+        );
+        assert!(
+            Action::IssueBond
+                .request(&snapshot, &on_loan("originator"))
+                .is_ok()
+        );
+        the_loan(&mut snapshot, Role::Originator).bond_status = Some("issued");
+        assert!(
+            Action::IssueBond
+                .request(&snapshot, &on_loan("originator"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn each_party_acts_on_what_it_has_seen() {
+        let mut snapshot = ready();
+        // nothing is on-chain yet
+        for (action, actor) in [
+            (Action::FundLoan, "creditor"),
+            (Action::TakeLoan, "borrower"),
+            (Action::Repay, "borrower"),
+            (Action::AcceptRepayment, "creditor"),
+        ] {
+            assert!(
+                action.request(&snapshot, &on_loan(actor)).is_err(),
+                "{action:?}"
+            );
+        }
+        // only the fund the terms name knows the loan
+        assert!(
+            Action::FundLoan
+                .request(&snapshot, &on_loan("investor"))
+                .is_err()
+        );
+
+        the_loan(&mut snapshot, Role::Creditor).issue_note_seen = true;
+        assert!(
+            Action::FundLoan
+                .request(&snapshot, &on_loan("creditor"))
+                .is_ok()
+        );
+        snapshot.parties.get_mut(&Role::Creditor).unwrap().balance = Some(999);
+        assert!(
+            Action::FundLoan
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+
+        let borrower = the_loan(&mut snapshot, Role::Borrower);
+        borrower.loan_note_seen = true;
+        assert!(
+            Action::TakeLoan
+                .request(&snapshot, &on_loan("borrower"))
+                .is_ok()
+        );
+        the_loan(&mut snapshot, Role::Borrower).drawn = true;
+        // the borrower holds only the interest
+        assert!(
+            Action::Repay
+                .request(&snapshot, &on_loan("borrower"))
+                .is_err()
+        );
+        snapshot.parties.get_mut(&Role::Borrower).unwrap().balance = Some(1050);
+        assert!(
+            Action::Repay
+                .request(&snapshot, &on_loan("borrower"))
+                .is_ok()
+        );
+
+        let creditor = the_loan(&mut snapshot, Role::Creditor);
+        creditor.funded = true;
+        creditor.holds_bond = true;
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+        the_loan(&mut snapshot, Role::Creditor).repayment_seen = true;
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("creditor"))
+                .is_ok()
+        );
+        // a BURN note the network has not executed yet can be waited for again
+        let creditor = the_loan(&mut snapshot, Role::Creditor);
+        creditor.holds_bond = false;
+        creditor.redeemed = true;
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("creditor"))
+                .is_ok()
+        );
+        the_loan(&mut snapshot, Role::Creditor).burned = true;
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn only_the_holder_of_the_bond_sells_it() {
+        let mut snapshot = ready();
+        assert!(
+            Action::OfferSale
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+        the_loan(&mut snapshot, Role::Creditor).holds_bond = true;
+        let offer = Action::OfferSale
+            .request(
+                &snapshot,
+                &Params {
+                    price: Some(990),
+                    ..on_loan("creditor")
+                },
+            )
+            .unwrap();
+        assert_eq!((offer.amount, offer.target), (990, Some(Role::Investor)));
+
+        // the buyer learns of the loan from the seller, and buys once it sees the sale note
+        assert!(
+            Action::BuyBond
+                .request(&snapshot, &on_loan("investor"))
+                .is_err()
+        );
+        let sale = SaleView {
+            price: 990,
+            ..SaleView::default()
+        };
+        let investor = snapshot.parties.get_mut(&Role::Investor).unwrap();
+        investor.loans.push(LoanView {
+            sale: Some(sale.clone()),
+            ..loan()
+        });
+        assert!(
+            Action::BuyBond
+                .request(&snapshot, &on_loan("investor"))
+                .is_err()
+        );
+        the_loan(&mut snapshot, Role::Investor).sale = Some(SaleView {
+            on_chain: true,
+            ..sale
+        });
+        assert!(
+            Action::BuyBond
+                .request(&snapshot, &on_loan("investor"))
+                .is_ok()
+        );
+        // the buyer then collects the repayment
+        let investor = the_loan(&mut snapshot, Role::Investor);
+        investor.holds_bond = true;
+        investor.repayment_seen = true;
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("investor"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_issuer_acts_on_an_account_and_decrypts_on_request() {
+        let mut snapshot = ready();
+        let on = |amount| Params {
+            target: Some("holder".into()),
+            amount,
+            ..Params::default()
+        };
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on(Some(300)))
+                .is_err()
+        );
+        assert!(Action::Unblock.request(&snapshot, &on(None)).is_err());
+        assert!(
+            Action::Remint
+                .request(&snapshot, &Params::default())
+                .is_err()
+        );
+        assert!(Action::Block.request(&snapshot, &on(None)).is_ok());
+        snapshot.authority.customers[0].blocked = true;
+        assert!(Action::Block.request(&snapshot, &on(None)).is_err());
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on(Some(300)))
+                .is_ok()
+        );
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on(Some(501)))
+                .is_err()
+        );
+        snapshot.authority.customers[0].confiscated = 300;
+        snapshot.authority.pending_remint = 300;
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on(Some(201)))
+                .is_err()
+        );
+        assert_eq!(
+            Action::Remint
+                .request(&snapshot, &Params::default())
+                .unwrap()
+                .amount,
+            300
+        );
+
+        // The holder may try any amount it holds. The faucet's policy decides.
+        let pay = |amount| Params {
+            actor: Some("holder".into()),
+            amount: Some(amount),
+            ..Params::default()
+        };
+        assert!(Action::Pay.request(&snapshot, &pay(201)).is_ok());
+        assert!(Action::Pay.request(&snapshot, &pay(501)).is_err());
+        assert!(Action::Pay.request(&snapshot, &pay(0)).is_err());
+
+        // nothing is decrypted that the issuer was not asked to decrypt
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &Params::default())
+                .is_err()
+        );
+        snapshot.authority.notes.push(NoteView {
+            note: "0xaa".into(),
+            block: 7,
+            sender: String::new(),
+            transaction: Some("0xbb".into()),
+            state: "sealed",
+            amount: None,
+            nullifier: None,
+            spent_block: None,
+            spent_by: None,
+            spent_transaction: None,
+        });
+        let scope = |note: Option<&str>, transaction: Option<&str>, from| Params {
+            note: note.map(str::to_owned),
+            transaction: transaction.map(str::to_owned),
+            from,
+            ..Params::default()
+        };
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(Some("0xaa"), None, None))
+                .is_ok()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(Some("0xcc"), None, None))
+                .is_err()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(None, Some("0xbb"), None))
+                .is_ok()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(None, None, Some(7)))
+                .is_ok()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(None, None, Some(8)))
+                .is_err()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &scope(Some("0xaa"), None, Some(7)))
+                .is_err()
+        );
+        snapshot.authority.notes[0].state = "decrypted";
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &Params::default())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn only_a_reset_is_valid_before_the_scenario_is_ready() {
+        let provisioning = Snapshot::default();
+        assert!(
+            Action::AcceptTerms
+                .request(&provisioning, &on_loan("borrower"))
+                .is_err()
+        );
+        assert!(
+            Action::Reset
+                .request(&provisioning, &Params::default())
+                .is_ok()
+        );
+        let mut names: Vec<_> = Action::ALL.iter().map(|action| action.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Action::ALL.len());
+    }
+}

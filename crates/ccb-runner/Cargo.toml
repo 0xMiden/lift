@@ -7,9 +7,11 @@ default-run = "drex-ccb-runner"
 
 [dependencies]
 anyhow.workspace = true
+axum = { workspace = true, features = ["json", "query"] }
 clap.workspace = true
 drex-atomic-ccb = { path = "../atomic-ccb" }
 drex-borrower = { path = "../borrower" }
+drex-credit = { path = "../credit" }
 drex-fidc = { path = "../fidc" }
 drex-participant = { path = "../participant" }
 drex-scd = { path = "../scd" }
@@ -23,3 +25,6 @@ rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

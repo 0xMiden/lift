@@ -5,11 +5,12 @@
 # At or after the refund height, the FIDC can reclaim the BRL if the reserve is unspent.
 
 use {NOTE_TYPE_PRIVATE} from miden::protocol::note
-use miden::core::crypto::hashes::poseidon2
+use miden::core::crypto::hashes::eidos
 use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::native_account
 use miden::protocol::note as protocol_note
+use miden::protocol::output_note
 use miden::protocol::tx
 use miden::standards::access::ownable2step
 use miden::standards::faucets::non_fungible
@@ -28,6 +29,7 @@ const NUM_FIELDS=21
 # Append the receiving account to the 21 economic fields to verify the debtor's signature.
 const SIGNED_SUFFIX=21
 const SIGNED_PREFIX=22
+const NUM_SIGNED_FIELDS=23
 const CONSENT_DOMAIN=0x434342
 const CASH_RECIPIENT=24
 const DEBTOR_SUFFIX=32
@@ -35,20 +37,24 @@ const DEBTOR_PREFIX=33
 const DEBTOR_MESSAGE=36
 const PRIVATE_CASH_SERIAL=40
 # The reserve's private serial holds the FIDC account suffix and prefix followed
-# by two salt elements. These four fields also form the CCB note's P2ID storage.
+# by two salt elements. The two account fields also form the CCB note's P2ID storage.
 const PRIVATE_FUND=44
 const FIDC_SUFFIX=PRIVATE_FUND
 const FIDC_PREFIX=PRIVATE_FUND+1
+# A P2ID note stores its target account suffix and prefix.
+const P2ID_STORAGE_ITEMS=2
+# Index of the debtor's payment note among this transaction's outputs.
+const CASH_NOTE=48
 
 proc build_payment_recipient
     # The BRL output serial is the note argument. Use it to look up the debtor's
-    # account and salt in the advice map and compute the P2ID recipient digest.
+    # account in the advice map and compute the P2ID recipient digest.
     # The debtor's approval covers the account. The SCD's covers the recipient digest.
     padw mem_loadw_le.PRIVATE_CASH_SERIAL
     adv.push_mapval dropw
-    padw adv_loadw mem_storew_le.DEBTOR_SUFFIX dropw
+    adv_push mem_store.DEBTOR_SUFFIX adv_push mem_store.DEBTOR_PREFIX
     procref.p2id::main padw mem_loadw_le.PRIVATE_CASH_SERIAL
-    push.4 push.DEBTOR_SUFFIX exec.protocol_note::compute_and_store_recipient
+    push.P2ID_STORAGE_ITEMS push.DEBTOR_SUFFIX exec.protocol_note::compute_and_store_recipient
     mem_storew_le.CASH_RECIPIENT dropw
 end
 
@@ -58,7 +64,7 @@ proc check_approvals
     mem_load.DEBTOR_SUFFIX mem_store.SIGNED_SUFFIX
     mem_load.DEBTOR_PREFIX mem_store.SIGNED_PREFIX
     padw padw padw
-    push.CONSENT_DOMAIN push.23 push.CASH_ID exec.poseidon2::hash_elements_in_domain
+    push.NUM_SIGNED_FIELDS push.CASH_ID push.CONSENT_DOMAIN exec.eidos::hash_elements_in_domain
     mem_storew_le.DEBTOR_MESSAGE
     push.__APPROVAL_ROOT__
     mem_load.DEBTOR_PREFIX mem_load.DEBTOR_SUFFIX
@@ -69,7 +75,7 @@ proc check_approvals
     # This binds the consent to this published deposit and the opening shared with the debtor.
     padw padw padw padw mem_loadw_le.CASH_RECIPIENT
     exec.active_note::get_note_id
-    padw mem_loadw_le.DEBTOR_MESSAGE exec.poseidon2::merge exec.poseidon2::merge
+    padw mem_loadw_le.DEBTOR_MESSAGE exec.eidos::hash_double_word exec.eidos::hash_double_word
     push.__APPROVAL_ROOT__
     padw padw padw padw call.ownable2step::get_owner
     # Recover the two owner ID elements from the 16-element call frame.
@@ -84,12 +90,14 @@ proc mint_to_fund
     push.0.0
     procref.p2id::main
     # Derive a separate secret CCB serial from the fund's reserve opening.
-    push.1.1.1.1 padw mem_loadw_le.PRIVATE_FUND exec.poseidon2::merge
-    push.4 push.PRIVATE_FUND exec.protocol_note::compute_and_store_recipient
+    push.1.1.1.1 padw mem_loadw_le.PRIVATE_FUND exec.eidos::hash_double_word
+    push.P2ID_STORAGE_ITEMS push.PRIVATE_FUND exec.protocol_note::compute_and_store_recipient
     push.NOTE_TYPE_PRIVATE push.0
     push.BOND exec.asset::load
     call.non_fungible::mint_and_send
-    dropw dropw dropw dropw
+    # The note holds its NFT and is final. Sealing fixes its assets and ID.
+    exec.output_note::seal
+    dropw dropw dropw drop drop drop
 end
 
 # Debtor's payment note. Pay the full principal out of the BRL actually deposited.
@@ -107,9 +115,12 @@ proc disburse_to_debtor
     padw mem_loadw_le.CASH_RECIPIENT push.NOTE_TYPE_PRIVATE push.0
     call.wallet::create_note
     swapdw dropw dropw
+    dup mem_store.CASH_NOTE
     push.CASH_ID exec.asset::load
     call.wallet::move_asset_to_note
     dropw dropw dropw dropw
+    # The note holds the full principal and is final. Sealing fixes its assets and ID.
+    mem_load.CASH_NOTE exec.output_note::seal
 end
 
 @note_script

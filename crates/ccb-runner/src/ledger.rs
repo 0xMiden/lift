@@ -8,12 +8,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_participant::wallet::{release_discarded_input, transaction_status};
+use drex_atomic_ccb::cash::{same_details, sealed_output};
+use drex_participant::wallet::{
+    decode_transaction, encode_transaction, release_discarded_input, transaction_status,
+};
 use miden_client::{
     Client,
     builder::ClientBuilder,
     keystore::FilesystemKeyStore,
-    rpc::{Endpoint, GrpcClient, NodeRpcClient, VerifyingRpcClient},
+    rpc::{Endpoint, GrpcClient, NodeRpcClient},
     transaction::{TransactionRequest, TransactionResult, TransactionStatus},
 };
 use miden_client_sqlite_store::SqliteStore;
@@ -25,7 +28,6 @@ use miden_protocol::{
     block::BlockNumber,
     note::{Note, NoteId},
     transaction::{InputNote, RawOutputNote, TransactionId},
-    utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::note::TxFeeNote;
 use tokio::time::{Instant, interval};
@@ -36,7 +38,7 @@ use crate::files::{private_dir, save};
 /// Both belong to this transaction, so even a later transfer cannot change the result.
 pub fn verify_credit(claim: &TransactionResult, principal: FungibleAsset) -> Result<()> {
     let inputs = claim.tx_inputs();
-    let before = inputs.read_vault_asset(inputs.account().vault().root(), principal.id())?;
+    let before = inputs.account().vault().get(principal.id())?;
     let expected = match before {
         Some(asset) => principal.add(asset.as_fungible().context("expected a cash balance")?)?,
         None => principal,
@@ -52,11 +54,24 @@ pub fn verify_credit(claim: &TransactionResult, principal: FungibleAsset) -> Res
     Ok(())
 }
 
+/// A private note as the transaction sealed it. A faucet's transfer policy can attach data
+/// when a note is sealed, and the attachment is part of the note's on-chain ID. The BRL faucet
+/// attaches the note's details encrypted to its issuer.
+pub fn sealed(result: &TransactionResult, note: &Note) -> Result<Note> {
+    sealed_output(
+        note,
+        result
+            .created_notes()
+            .iter()
+            .map(|output| (output.header(), output.attachments())),
+    )
+}
+
 fn verify_result(
     stage: &str,
     account: AccountId,
     inputs: &[NoteId],
-    expected: &[NoteId],
+    expected: &[Note],
     result: &TransactionResult,
 ) -> Result<()> {
     ensure!(
@@ -68,7 +83,7 @@ fn verify_result(
                 .eq(inputs.iter().copied()),
         "{stage} belongs to a different account or consumes different input notes"
     );
-    let mut outputs = BTreeSet::new();
+    let mut outputs = Vec::new();
     let mut has_fee = false;
     for output in result.created_notes().iter() {
         if let RawOutputNote::Full(note) = output
@@ -97,11 +112,22 @@ fn verify_result(
             );
             has_fee = true;
         } else {
-            outputs.insert(output.id());
+            outputs.push(output.header());
         }
     }
+    // Each private output is one agreed note, apart from what was attached at sealing.
+    let agreed: BTreeSet<_> = expected
+        .iter()
+        .filter_map(|note| sealed(result, note).ok())
+        .map(|note| note.id())
+        .collect();
     ensure!(
-        outputs == expected.iter().copied().collect(),
+        agreed.len() == expected.len()
+            && outputs.len() == expected.len()
+            && outputs.iter().all(|output| {
+                agreed.contains(&output.id())
+                    && expected.iter().any(|note| same_details(note, output))
+            }),
         "{stage} did not produce the exact private notes agreed by the parties"
     );
     Ok(())
@@ -161,7 +187,7 @@ impl Actor {
 impl Ledger {
     pub async fn connect(url: &str, journal: &Path) -> Result<Self> {
         let endpoint = Endpoint::try_from(url).map_err(anyhow::Error::msg)?;
-        let rpc = Arc::new(VerifyingRpcClient::new(GrpcClient::new(&endpoint, 90_000)));
+        let rpc = Arc::new(GrpcClient::new(&endpoint, 90_000));
         let (header, _) = rpc
             .get_block_header_by_number(Some(BlockNumber::GENESIS), false)
             .await?;
@@ -183,14 +209,14 @@ impl Ledger {
         &self,
         faucet: &mut Actor,
         input: NoteId,
-        outputs: &[NoteId],
+        outputs: &[Note],
     ) -> Result<Option<TransactionResult>> {
         let bytes = match fs::read(self.journal.join("settlement.transaction")) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err.into()),
         };
-        let result = TransactionResult::read_from_bytes(&bytes)?;
+        let result = decode_transaction(&bytes)?;
         verify_result("settlement", faucet.id, &[input], outputs, &result)?;
         faucet.client.sync_state().await?;
         let status = transaction_status(&faucet.client, result.id()).await?;
@@ -283,11 +309,11 @@ impl Ledger {
         stage: &str,
         actor: &mut Actor,
         request: TransactionRequest,
-        expected: &[NoteId],
+        expected: &[Note],
     ) -> Result<TransactionResult> {
         let path = self.journal.join(format!("{stage}.transaction"));
         let cached = match fs::read(&path) {
-            Ok(bytes) => Some(TransactionResult::read_from_bytes(&bytes)?),
+            Ok(bytes) => Some(decode_transaction(&bytes)?),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(err.into()),
         };
@@ -352,7 +378,7 @@ impl Ledger {
         if !pending {
             // A wallet only scans new blocks. Record the exact pending payment before RPC
             // admission, so even an immediate inclusion is recognized after a restart.
-            save(&path, &result.to_bytes())?;
+            save(&path, &encode_transaction(&result))?;
             let tip = actor.client.get_sync_height().await?;
             actor.client.apply_transaction(&result, tip).await?;
         }

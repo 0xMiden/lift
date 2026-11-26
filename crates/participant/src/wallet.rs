@@ -3,21 +3,21 @@
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_atomic_ccb::messages::Role;
+use drex_atomic_ccb::{cash::runs_transfer_policy, messages::Role};
 use miden_client::{
     Client,
     builder::{ClientBuilder, DEFAULT_GRPC_TIMEOUT_MS},
     keystore::FilesystemKeyStore,
     note::NoteFile,
     rpc::{
-        AccountStateAt, GrpcClient, NodeRpcClient, VerifyingRpcClient,
-        domain::account::GetAccountRequest,
+        AccountStateAt, GrpcClient, NodeRpcClient,
+        domain::account::{AccountFetch, GetAccountRequest},
     },
     store::{
-        InputNoteRecord, InputNoteState, SettingScope, Store, TransactionFilter,
+        InputNoteRecord, InputNoteState, Store, TransactionFilter,
         input_note_states::CommittedNoteState,
     },
-    transaction::TransactionStatus,
+    transaction::{ForeignAccount, TransactionResult, TransactionStatus},
 };
 use miden_client_sqlite_store::SqliteStore;
 use miden_protocol::{
@@ -26,13 +26,13 @@ use miden_protocol::{
     block::{BlockHeader, BlockNumber, account_tree::AccountIdKey},
     note::Note,
     transaction::TransactionId,
-    utils::serde::Deserializable,
+    utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::account::auth::AuthSingleSig;
 use tokio::time::{interval, timeout};
 
 use crate::config::rpc_endpoint;
-pub use crate::funding::claim_notes;
+pub use crate::funding::{claim_notes, claim_request};
 
 pub const BRL_FAUCET: &str = "lift.brl_faucet";
 pub const CCB_ISSUER: &str = "lift.ccb_issuer";
@@ -40,12 +40,12 @@ pub(crate) const PARTICIPANT_ROLE: &str = "lift.participant_role";
 pub(crate) const DATABASE: &str = "store.sqlite3";
 pub(crate) const KEYSTORE: &str = "keystore";
 
-pub(crate) type Rpc = VerifyingRpcClient<GrpcClient>;
+pub(crate) type Rpc = GrpcClient;
 
 pub struct ParticipantWallet {
     pub client: Client<FilesystemKeyStore>,
     pub store: Arc<SqliteStore>,
-    pub rpc: Arc<VerifyingRpcClient<GrpcClient>>,
+    pub rpc: Arc<GrpcClient>,
     pub account: AccountId,
     pub genesis: Word,
 }
@@ -109,15 +109,15 @@ pub(crate) async fn wallet_identity(store: &dyn Store) -> Result<(Word, AccountI
 }
 
 pub(crate) fn rpc_client() -> Result<Arc<Rpc>> {
-    Ok(Arc::new(VerifyingRpcClient::new(GrpcClient::new(
+    Ok(Arc::new(GrpcClient::new(
         &rpc_endpoint()?,
         DEFAULT_GRPC_TIMEOUT_MS,
-    ))))
+    )))
 }
 
 pub(crate) async fn check_role(store: &dyn Store, role: Role) -> Result<()> {
     let saved = store
-        .get_setting(SettingScope::User, PARTICIPANT_ROLE.into())
+        .get_setting(PARTICIPANT_ROLE.into())
         .await?
         .map(|bytes| String::read_from_bytes(&bytes))
         .transpose()?;
@@ -126,6 +126,55 @@ pub(crate) async fn check_role(store: &dyn Store, role: Role) -> Result<()> {
         "wallet was initialized for a different role"
     );
     Ok(())
+}
+
+/// The SDK stores user settings as bytes. LIFT settings use canonical Miden serialization.
+pub async fn read_setting<T: Deserializable>(
+    client: &Client<FilesystemKeyStore>,
+    key: &str,
+) -> Result<Option<T>> {
+    let Some(bytes) = client.get_setting(key.into()).await? else {
+        return Ok(None);
+    };
+    Ok(Some(T::read_from_bytes(&bytes).with_context(|| {
+        format!("decoding wallet setting {key}")
+    })?))
+}
+
+pub(crate) async fn write_setting<T: Serializable>(
+    client: &Client<FilesystemKeyStore>,
+    key: &str,
+    value: &T,
+) -> Result<()> {
+    Ok(client.set_setting(key.into(), value.to_bytes()).await?)
+}
+
+/// Moving a token whose faucet has a transfer policy runs that policy against the faucet's
+/// public state. Name those faucets up front so the transaction loads them at its reference
+/// block. The BRL faucet is one: its policy encrypts each private BRL note to the issuer.
+pub fn policy_faucets<'a>(
+    notes: impl IntoIterator<Item = &'a Note>,
+    executor: AccountId,
+) -> Result<Vec<ForeignAccount>> {
+    let faucets: BTreeSet<_> = notes
+        .into_iter()
+        .flat_map(|note| note.assets().iter())
+        .map(|asset| asset.faucet_id())
+        .filter(|faucet| *faucet != executor && faucet.is_public() && runs_transfer_policy(*faucet))
+        .collect();
+    faucets
+        .into_iter()
+        .map(|faucet| Ok(ForeignAccount::public(faucet, AccountFetch::new())?))
+        .collect()
+}
+
+/// Journal an executed transaction in the SDK's protobuf encoding.
+pub fn encode_transaction(result: &TransactionResult) -> Vec<u8> {
+    miden_client_proto::encode(result)
+}
+
+pub fn decode_transaction(bytes: &[u8]) -> Result<TransactionResult> {
+    Ok(miden_client_proto::decode(bytes)?)
 }
 
 /// Read the key matching the account's single-signature component for LIFT approvals.

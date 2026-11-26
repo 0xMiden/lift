@@ -10,6 +10,7 @@ mod funding;
 pub mod http;
 mod inbox;
 pub mod peers;
+pub mod tracking;
 pub mod wallet;
 
 use std::{
@@ -364,15 +365,7 @@ pub async fn serve(messenger: Arc<Messenger>, operations: Router, inbox: Router)
             }
         }
     }
-    let operations = if config::demo_api() {
-        operations
-    } else {
-        let token = fs::read_to_string(messenger.state.join(API_TOKEN_FILE))?;
-        let token = token.trim();
-        ensure!(!token.is_empty(), "missing API token");
-        let auth = HeaderValue::from_str(&format!("Bearer {token}"))?;
-        operations.route_layer(middleware::from_fn_with_state(auth, authorize))
-    };
+    let operations = require_token(operations, &messenger.state)?;
     let app = operations
         .merge(inbox)
         .layer(DefaultBodyLimit::max(MAX_ENVELOPE_SIZE));
@@ -380,6 +373,19 @@ pub async fn serve(messenger: Arc<Messenger>, operations: Router, inbox: Router)
     fs::write(messenger.state.join("ready"), [])?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Require the bearer token in the state directory on every route, except in the local web
+/// demo where `LIFT_DEMO_API=1` opens the API.
+pub fn require_token(routes: Router, state: &Path) -> Result<Router> {
+    if config::demo_api() {
+        return Ok(routes);
+    }
+    let token = fs::read_to_string(state.join(API_TOKEN_FILE)).context("reading the API token")?;
+    let token = token.trim();
+    ensure!(!token.is_empty(), "missing API token");
+    let auth = HeaderValue::from_str(&format!("Bearer {token}"))?;
+    Ok(routes.route_layer(middleware::from_fn_with_state(auth, authorize)))
 }
 
 async fn authorize(State(token): State<HeaderValue>, request: Request, next: Next) -> Response {
