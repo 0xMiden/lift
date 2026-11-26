@@ -9,8 +9,8 @@ export async function generateMetadata({ params }) {
 }
 
 // One standalone page per desk. A desk shows only what its role knows and can do.
-export default async function Page({ params }) {
+export default async function Page({ params, searchParams }) {
   const { desk } = await params;
   if (!Object.hasOwn(desks, desk)) notFound();
-  return <CreditDesk desk={desk} />;
+  return <CreditDesk desk={desk} example={await searchParams} />;
 }

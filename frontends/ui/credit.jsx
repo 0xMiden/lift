@@ -276,8 +276,18 @@ function Account({ title, children }) {
   );
 }
 
-function Originator({ view, submit }) {
+// Terms the presenter can fill in with one click. The first is the protocol test's loan.
+const examples = [
+  { label: "1,000 at 5% from the fund", principal: 1000, interest: 5, creditor: "creditor" },
+  { label: "500 at 4% from the fund", principal: 500, interest: 4, creditor: "creditor" },
+  { label: "250 at 12% from the second investor", principal: 250, interest: 12, creditor: "investor" },
+];
+
+function Originator({ view, submit, example }) {
   const propose = action(view, "propose-loan");
+  const principal = /^[0-9]{1,10}$/.test(example?.principal ?? "") ? example.principal : "1000";
+  const interest = /^[0-9]{1,3}$/.test(example?.interest ?? "") ? example.interest : "5";
+  const creditor = example?.creditor === "investor" ? "investor" : "creditor";
   return (
     <>
       <section className="overview" aria-label="Overview">
@@ -294,24 +304,52 @@ function Originator({ view, submit }) {
       <section aria-label="Propose a loan">
         <Heading>Propose a loan</Heading>
         <div className="panel">
-          <p>{propose.summary}</p>
-          <Step submit={submit} name="propose-loan" label="Send the terms" reason={propose.available ? null : propose.reason}>
+          <p>
+            Every loan starts here. The terms are assumed to have been agreed between the originator, the borrower and
+            the fund outside the system. Entering them sends them to the borrower and the chosen fund, off-chain;
+            nothing goes on-chain until the borrower accepts and the bond is issued. The originator's account, its bond
+            faucet, the stablecoin and a random salt complete the terms.
+          </p>
+          <Step
+            key={`${principal}-${interest}-${creditor}`}
+            submit={submit}
+            name="propose-loan"
+            label="Send the terms"
+            reason={propose.available ? null : propose.reason}
+          >
             <label>
               Principal
-              <input type="number" name="principal" min="1" defaultValue="1000" required />
+              <input type="number" name="principal" min="1" defaultValue={principal} required />
             </label>
             <label>
               Interest %
-              <input type="number" name="interestPercent" min="0" max="100" defaultValue="5" required />
+              <input type="number" name="interestPercent" min="0" max="100" defaultValue={interest} required />
             </label>
             <label>
-              Creditor
-              <select name="creditor" defaultValue="creditor">
+              Borrower
+              <select name="borrower" defaultValue="borrower">
+                <option value="borrower">{names.borrower}</option>
+              </select>
+            </label>
+            <label>
+              Fund
+              <select name="creditor" defaultValue={creditor}>
                 <option value="creditor">{names.creditor}</option>
                 <option value="investor">{names.investor}</option>
               </select>
             </label>
           </Step>
+          <p>
+            Fill example terms:{" "}
+            {examples.map((terms, index) => (
+              <span key={terms.label}>
+                {index > 0 && " · "}
+                <a href={`/originator?principal=${terms.principal}&interest=${terms.interest}&creditor=${terms.creditor}`}>
+                  {terms.label}
+                </a>
+              </span>
+            ))}
+          </p>
         </div>
       </section>
       <Loans view={view} role="originator" submit={submit} empty="No loan proposed yet" />
@@ -545,7 +583,7 @@ function Network({ view, state, submit }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Activity} label="Chain tip at the last step" amount={quantity.format(view.block)} foot={`Scenario ${state.scenario} · ${state.log.length} steps executed`} />
+        <Hero Icon={Activity} label="Chain tip" amount={quantity.format(view.block)} foot={`Scenario ${state.scenario} · ${state.log.length} steps executed`} />
         <Account title="Public state">
           <Fact label="Stablecoin faucet">
             <Identifier value={short(view.stablecoinFaucet.account)} />
@@ -649,10 +687,10 @@ async function load() {
   }
 }
 
-function Shell({ name, online, seconds, children }) {
+function Shell({ name, online, synced, children }) {
   return (
     <>
-      <AutoRefresh seconds={seconds} />
+      <AutoRefresh seconds={2} />
       <header>
         <div className="bar">
           <div className="brand">
@@ -668,7 +706,7 @@ function Shell({ name, online, seconds, children }) {
           <span className="participant">Credit demo</span>
           <span className={"connection " + (online ? "online" : "")}>
             <i />
-            {online ? "Connected" : "Disconnected"}
+            {online ? (synced == null ? "Connected" : `Synced at block ${quantity.format(synced)}`) : "Disconnected"}
           </span>
         </div>
       </header>
@@ -720,7 +758,7 @@ function Status({ state, roles, all }) {
   );
 }
 
-export default async function CreditDesk({ desk }) {
+export default async function CreditDesk({ desk, example }) {
   const { name, title, about, roles } = desks[desk];
   const { state, error } = await load();
 
@@ -744,8 +782,11 @@ export default async function CreditDesk({ desk }) {
   }
 
   const view = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
+  // each role's backend state follows the chain by itself; the page says how far it got
+  const syncs = view ? roles.map((role) => view[role].sync).filter(Boolean) : [];
+  const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
   return (
-    <Shell name={name} online={Boolean(state)} seconds={state?.running ? 2 : 4}>
+    <Shell name={name} online={Boolean(state)} synced={synced}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
@@ -756,8 +797,16 @@ export default async function CreditDesk({ desk }) {
           {error}
         </div>
       )}
+      {syncs
+        .filter((sync) => sync.error)
+        .map((sync) => (
+          <div className="notice failed" role="alert" key={sync.error}>
+            <CircleAlert size={17} />
+            This desk could not sync with the chain and shows its state at block {quantity.format(sync.block)}: {sync.error}
+          </div>
+        ))}
       {state && <Status state={state} roles={roles} all={desk === "network"} />}
-      {view && desk === "originator" && <Originator view={view.originator} submit={submit} />}
+      {view && desk === "originator" && <Originator view={view.originator} submit={submit} example={example} />}
       {view && desk === "fund" && (
         <Party view={view.creditor} role="creditor" submit={submit} targets={["borrower", "investor"]} Icon={Layers} />
       )}
@@ -808,13 +857,13 @@ export default async function CreditDesk({ desk }) {
 export async function DeskIndex() {
   const { state } = await load();
   return (
-    <Shell name="Desks" online={Boolean(state)} seconds={5}>
+    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network.block ?? null}>
       <div className="page-heading">
         <h1>Credit issuance demo</h1>
       </div>
       <p className="lede">
-        One desk per role. Open each in its own window: a desk shows only what its role knows and can do, and refreshes
-        itself when another desk acts.
+        One desk per role. Open each in its own window: a desk shows only what its role knows and can do, and follows the
+        chain by itself. Every loan starts at the Originator desk.
       </p>
       {state && <Status state={state} roles={[]} all={false} />}
       <div className="desks">

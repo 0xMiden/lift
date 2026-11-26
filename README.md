@@ -253,12 +253,12 @@ make credit-web-up     # network, drex-credit-api and the web app
 make credit-web-down
 ```
 
-Open each desk in its own window. A desk shows only what its role knows and can do, and reloads itself, so a step taken at one desk appears at the others.
+Open each desk in its own window. A desk shows only what its role knows and can do. Every loan starts at the Originator desk, where the terms are entered; they are assumed to have been agreed outside the system. No desk has a refresh button: between steps the backend runs each role's SDK client sync and lets the role look at the chain every three seconds, and the pages poll, so a note created at one desk becomes visible and actionable at the desk that waits for it a few seconds after its block. Each desk shows the block it is synced to, and a sync error if there is one.
 
 | Desk | Local URL | What the role sees and does |
 | --- | --- | --- |
 | Index | [Desks](http://localhost:3110/) | Links to the desks. |
-| Originator | [Loan origination](http://localhost:3110/originator) | Proposes a loan (principal, interest, which fund) and issues the bond of a loan the borrower accepted. Sees how its faucet's public storage records each bond. |
+| Originator | [Loan origination](http://localhost:3110/originator) | Enters the terms of a loan (principal, interest, borrower, fund), which sends them to the borrower and that fund, and issues the bond of a loan the borrower accepted. Sees how its faucet's public storage records each bond. |
 | Fund (creditor) | [Fund portfolio](http://localhost:3110/fund) | Its balance, the loans proposed to it and the bonds it holds. Funds a loan, accepts the repayment, offers a bond to the second investor. |
 | Second investor | [Investor portfolio](http://localhost:3110/investor) | The same as the fund. It learns of a loan only when it is named as creditor or offered the bond, and collects the repayment of a bond it bought. |
 | Borrower | [My credit](http://localhost:3110/borrower) | Its balance and the terms proposed to it. Accepts terms, takes the loan, repays. |
@@ -268,7 +268,7 @@ Open each desk in its own window. A desk shows only what its role knows and can 
 
 A scenario starts with the fund and the investor holding 1,000 stablecoins each, the borrower 50 and the holder 500 (`drex-credit-api --creditor-balance`, `--investor-balance`, `--borrower-balance`, `--holder-balance`). With those, the bond scenario of the test is: propose 1,000 at 5% to the fund, accept at the borrower's desk, issue, fund, take, repay, accept the repayment. The authority mints whatever else a walkthrough needs.
 
-**This is a demo. One backend process, `drex-credit-api`, plays every party and holds all of their keys, exactly as `drex-credit-e2e` does.** It has no authentication and no host port: only the web app reaches it, on the Compose network, and the app is published on loopback. The scenario lives in memory. A restart of the backend, like the reset at the Network desk, provisions a fresh scenario on the same chain, which takes about twenty transactions and a few minutes. One step runs at a time.
+**This is a demo. One backend process, `drex-credit-api`, plays every party and holds all of their keys, exactly as `drex-credit-e2e` does.** It has no authentication and no host port: only the web app reaches it, on the Compose network, and the app is published on loopback. The scenario lives in memory. A restart of the backend, like the reset at the Network desk, provisions a fresh scenario on the same chain, which takes about twenty transactions and a few minutes. One step runs at a time: a single worker executes the steps and, between them, the syncs, so a sync never runs while a transaction of the same client is in flight.
 
 ### Roles and messages
 
@@ -285,11 +285,11 @@ The authority receives no message. In this version an acceptance is a plain valu
 
 ### API
 
-`GET /state` returns, per role, what that role knows and which actions it can take now, with the reason for each one it cannot; the step that is running; how each finished step ended (`confirmed`, `rejected` by the chain's rules, or `failed`); the delivered messages; and the log of transactions with their blocks. `POST /actions/<name>?<parameters>` starts one step and answers `202`, or `400` with the reason if the step is not valid now or another one is running.
+`GET /state` returns, per role, what that role knows and which actions it can take now, with the reason for each one it cannot; each role's sync (`sync.block`, `sync.error`); the step that is running; how each finished step ended (`confirmed`, `rejected` by the chain's rules, or `failed`); the delivered messages; and the log of transactions with their blocks. `POST /actions/<name>?<parameters>` starts one step and answers `202`, or `400` with the reason if the step is not valid now or another one is running.
 
 | Action | Role | Parameters |
 | --- | --- | --- |
-| `propose-loan` | originator | `principal`, `interestPercent`, `creditor` (`creditor` or `investor`) |
+| `propose-loan` | originator | `principal`, `interestPercent`, `creditor` (`creditor` or `investor`), `borrower` (the demo has one) |
 | `accept-terms`, `take-loan`, `repay` | borrower | `loan` |
 | `issue-bond` | originator | `loan` |
 | `fund-loan`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |

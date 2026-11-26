@@ -562,6 +562,12 @@ details[open] summary svg {
   font-size: 13px;
   margin-bottom: 4px;
 }
+.panel > p a {
+  color: var(--green);
+}
+.panel .operation + p {
+  margin-top: 14px;
+}
 .panel .operation + .operation {
   border-top: 1px solid var(--line);
   padding-top: 15px;

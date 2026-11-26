@@ -77,7 +77,7 @@ async function hold(current, role, amount) {
 /// Propose a loan and take it up to the borrower holding the principal.
 async function originate(current, principal, percent) {
   const before = new Set(current.roles.originator.loans.map((loan) => loan.id));
-  current = await act("propose-loan", { principal, interestPercent: percent, creditor: "creditor" });
+  current = await act("propose-loan", { principal, interestPercent: percent, borrower: "borrower", creditor: "creditor" });
   const loan = current.roles.originator.loans.find((loan) => !before.has(loan.id));
   check("terms", [loan.principal, loan.interest, loan.repayment], [principal, loan.interest, principal + loan.interest]);
   check("borrower and creditor received the terms", [
@@ -99,6 +99,20 @@ report(current);
 if (current.phase !== "ready") throw new Error(`the scenario is ${current.phase}: ${current.error}`);
 console.log(`scenario ${current.scenario} ready at block ${current.block}`);
 check("the issuer knows no loan", current.roles.authority.loans, null);
+{
+  // Every role follows the chain by itself: with no action, each one's sync reaches new blocks.
+  const before = current.block;
+  let now = current;
+  for (let i = 0; i < 30 && now.roles.network.block <= before + 1; i++) {
+    await sleep(2000);
+    now = await state();
+  }
+  const roles = ["originator", "creditor", "investor", "borrower", "authority", "holder", "recovery"];
+  const behind = roles.filter((role) => now.roles[role].sync.error || now.roles[role].sync.block <= before);
+  check(`roles left behind block ${before} after the chain moved on, with no action`, behind, []);
+  check("the issuer read the new blocks", now.roles.authority.readThrough > before, true);
+  current = now;
+}
 
 if (stages.includes("tracking")) {
   console.log("== tracking: issuer_tracks_private_stablecoin_transfers ==");

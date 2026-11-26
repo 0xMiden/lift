@@ -149,7 +149,15 @@ pub(super) enum Phase {
     Failed,
 }
 
-/// Everything the service shows, read after each action.
+/// How current a role's state is: the block its client last synced to, and why the last sync
+/// failed if it did.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct SyncView {
+    pub block: u32,
+    pub error: Option<String>,
+}
+
+/// Everything the service shows, read by the background sync and after each action.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Snapshot {
     pub phase: Phase,
@@ -157,6 +165,7 @@ pub(super) struct Snapshot {
     pub tip: u32,
     pub nft_faucet: String,
     pub parties: BTreeMap<Role, PartyView>,
+    pub sync: BTreeMap<Role, SyncView>,
     pub authority: AuthorityView,
 }
 

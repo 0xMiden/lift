@@ -11,6 +11,11 @@
 //! whenever the role that takes it has seen what it needs. Every action that changes the chain
 //! is a real transaction, executed by a single worker, one at a time.
 //!
+//! Between actions the worker keeps every role current: every few seconds it runs each role's
+//! SDK client sync and lets the role look at the chain, so a note created at one desk shows at
+//! the desk that waits for it without anyone asking. The same worker executes the actions, so a
+//! sync never runs while a transaction of the same client is in flight.
+//!
 //! The state is in memory. After a restart the service provisions a fresh scenario on the same
 //! chain, as it does on `reset`.
 
@@ -26,7 +31,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -55,12 +60,14 @@ use self::{
     fund::Fund,
     messages::{Delivered, Envelope, Message, Role},
     originator::Originator,
-    views::{Phase, Snapshot},
+    views::{AuthorityView, PartyView, Phase, Snapshot, SyncView},
     wallet::{Done, Wallet},
 };
 use super::{Event, Net, Stablecoin};
 use crate::files::private_dir;
 
+/// How long the worker waits for an action before it syncs every role again.
+const SYNC_INTERVAL: Duration = Duration::from_secs(3);
 /// The most one mint or one loan moves.
 const MAX_AMOUNT: u64 = 1_000_000_000;
 
@@ -346,6 +353,8 @@ impl Action {
                     None => return Err("propose-loan needs `interestPercent`.".into()),
                 };
                 request.target = Some(role(&params.creditor, &FUNDS, "creditor")?);
+                // the demo has one borrower
+                role(&params.borrower, &[Role::Borrower], "borrower")?;
             }
             (Self::AcceptTerms, Some(loan)) => {
                 needs(!loan.accepted, "The borrower already accepted these terms.")?;
@@ -497,6 +506,7 @@ pub struct Params {
     principal: Option<u64>,
     interest_percent: Option<u8>,
     creditor: Option<String>,
+    borrower: Option<String>,
     price: Option<u64>,
     note: Option<String>,
     transaction: Option<String>,
@@ -545,6 +555,8 @@ struct Desk {
     /// An account outside the demo that a holder can pay. It never needs to exist.
     outside: AccountId,
     delivered: Vec<Delivered>,
+    /// What each role knew at the last sync. A role whose sync fails keeps it.
+    last: Snapshot,
 }
 
 impl Desk {
@@ -601,6 +613,7 @@ impl Desk {
             recovery: wallet(Role::Recovery, recovery),
             outside,
             delivered: Vec::new(),
+            last: Snapshot::default(),
         };
         desk.authority.customers = HOLDERS
             .into_iter()
@@ -786,38 +799,94 @@ impl Desk {
         Ok(done)
     }
 
-    /// Let every role look at the chain, then collect what each one knows.
-    async fn snapshot(&mut self) -> Result<Snapshot> {
-        let tip = self.net.tip().await?.as_u32();
-        self.originator.observe(&self.net).await?;
-        self.creditor.observe(&self.net, tip).await?;
-        self.investor.observe(&self.net, tip).await?;
-        self.borrower.observe(&self.net, tip).await?;
-        self.authority.observe(&self.net, tip).await?;
-
-        let mut snapshot = Snapshot {
-            phase: Phase::Ready,
-            error: None,
-            tip,
-            nft_faucet: self.originator.nft_faucet.to_hex(),
-            authority: self.authority.view(&self.net).await?,
-            ..Snapshot::default()
+    /// Bring every role up to date and collect what each one knows: sync its SDK client, let it
+    /// look at the chain, and read its view. A role that fails keeps its last view and shows
+    /// the error.
+    async fn refresh(&mut self) -> Snapshot {
+        let mut snapshot = std::mem::take(&mut self.last);
+        snapshot.phase = Phase::Ready;
+        snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
+        let tip = match self.net.tip().await {
+            Ok(tip) => tip.as_u32(),
+            Err(error) => {
+                for role in Role::ALL {
+                    snapshot.sync.entry(role).or_default().error =
+                        Some(format!("The node could not be reached: {error:#}"));
+                }
+                self.last = snapshot.clone();
+                return snapshot;
+            }
         };
-        let parties = &mut snapshot.parties;
-        parties.insert(Role::Originator, self.originator.view()?);
-        parties.insert(Role::Creditor, self.creditor.view().await?);
-        parties.insert(Role::Investor, self.investor.view().await?);
-        parties.insert(Role::Borrower, self.borrower.view().await?);
-        for wallet in [&self.holder, &self.recovery] {
-            let view = views::PartyView {
-                account: wallet.id().to_hex(),
-                balance: Some(wallet.balance().await?),
-                loans: vec![],
-                unclaimed: wallet.unclaimed(),
-            };
-            parties.insert(wallet.role, view);
+        snapshot.tip = tip;
+        fn party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
+            let sync = snapshot.sync.entry(role).or_default();
+            match view {
+                Ok(view) => {
+                    *sync = SyncView {
+                        block: tip,
+                        error: None,
+                    };
+                    snapshot.parties.insert(role, view);
+                }
+                Err(error) => sync.error = Some(format!("{error:#}")),
+            }
         }
-        Ok(snapshot)
+
+        let view = async {
+            self.originator.actor.client.sync_state().await?;
+            self.originator.observe(&self.net).await?;
+            self.originator.view()
+        };
+        party(&mut snapshot, Role::Originator, tip, view.await);
+        for fund in [&mut self.creditor, &mut self.investor] {
+            let role = fund.wallet.role;
+            let view = async {
+                fund.wallet.actor.client.sync_state().await?;
+                fund.observe(&self.net, tip).await?;
+                fund.view().await
+            };
+            party(&mut snapshot, role, tip, view.await);
+        }
+        let view = async {
+            self.borrower.wallet.actor.client.sync_state().await?;
+            self.borrower.observe(&self.net, tip).await?;
+            self.borrower.view().await
+        };
+        party(&mut snapshot, Role::Borrower, tip, view.await);
+        for wallet in [&mut self.holder, &mut self.recovery] {
+            let role = wallet.role;
+            let view = async {
+                wallet.actor.client.sync_state().await?;
+                Ok(PartyView {
+                    account: wallet.id().to_hex(),
+                    balance: Some(wallet.balance().await?),
+                    loans: vec![],
+                    unclaimed: wallet.unclaimed(),
+                })
+            };
+            party(&mut snapshot, role, tip, view.await);
+        }
+
+        // The issuer reads the new blocks and decrypts nothing until it is asked to.
+        let view: Result<AuthorityView> = async {
+            self.authority.stablecoin.issuer.client.sync_state().await?;
+            self.authority.observe(&self.net, tip).await?;
+            self.authority.view(&self.net).await
+        }
+        .await;
+        let sync = snapshot.sync.entry(Role::Authority).or_default();
+        match view {
+            Ok(view) => {
+                *sync = SyncView {
+                    block: tip,
+                    error: None,
+                };
+                snapshot.authority = view;
+            }
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
+        self.last = snapshot.clone();
+        snapshot
     }
 }
 
@@ -951,8 +1020,17 @@ impl Service {
                 }
             };
             loop {
-                let Some(request) = requests.recv().await else {
-                    return;
+                let request = match tokio::time::timeout(SYNC_INTERVAL, requests.recv()).await {
+                    Ok(Some(request)) => request,
+                    Ok(None) => return,
+                    Err(_) => {
+                        // nothing to do: keep every role current with the chain
+                        if let Some(desk) = &mut desk {
+                            let snapshot = desk.refresh().await;
+                            self.lock().snapshot = snapshot;
+                        }
+                        continue;
+                    }
                 };
                 let (Some(desk), false) = (&mut desk, request.action == Action::Reset) else {
                     // the next scenario replaces this one
@@ -962,8 +1040,8 @@ impl Service {
                 let done = desk.run(&request).await;
                 // A failed action can still have confirmed transactions, so read the state
                 // again whatever happened.
-                let snapshot = desk.snapshot().await;
-                let (outcome, mut message) = match done {
+                let snapshot = desk.refresh().await;
+                let (outcome, message) = match done {
                     Ok(Done::Confirmed(message)) => ("confirmed", message),
                     Ok(Done::Rejected(message)) => ("rejected", message),
                     Err(error) => ("failed", format!("{error:#}")),
@@ -971,13 +1049,7 @@ impl Service {
                 if outcome == "failed" {
                     eprintln!("{} failed: {message}", request.action.name());
                 }
-                match snapshot {
-                    Ok(snapshot) => self.finish(outcome, message, Some((snapshot, desk))),
-                    Err(error) => {
-                        message.push_str(&format!(" The state could not be read again: {error:#}"));
-                        self.finish(outcome, message, None);
-                    }
-                }
+                self.finish(outcome, message, Some((snapshot, desk)));
             }
         }
     }
@@ -1005,7 +1077,7 @@ async fn provision(config: &Config, events: Arc<Mutex<Vec<Event>>>) -> Result<(D
     net.events = events;
     net.scope = "provision".into();
     let mut desk = Desk::provision(net, config.starting).await?;
-    let snapshot = desk.snapshot().await?;
+    let snapshot = desk.refresh().await;
     Ok((desk, snapshot))
 }
 
@@ -1168,6 +1240,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         }
         let mut value = json!(party);
         value["role"] = json!(role);
+        value["sync"] = json!(snapshot.sync.get(&role));
         value["actions"] = json!(actions(role, defaults));
         value
     };
@@ -1206,6 +1279,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         .collect();
     let mut authority_view = json!(authority);
     authority_view["role"] = json!(Role::Authority);
+    authority_view["sync"] = json!(snapshot.sync.get(&Role::Authority));
     authority_view["customers"] = json!(customers);
     // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and no
     // note of the NFT faucet, and no role sends it a message.
@@ -1381,6 +1455,10 @@ mod tests {
             propose(Some(0), Some(5), "creditor"),
             propose(Some(100), Some(101), "creditor"),
             propose(Some(100), Some(5), "borrower"),
+            Params {
+                borrower: Some("holder".into()),
+                ..propose(Some(100), Some(5), "creditor")
+            },
         ] {
             assert!(Action::ProposeLoan.request(&snapshot, &bad).is_err());
         }
