@@ -182,6 +182,25 @@ impl Net {
         })
     }
 
+    /// The chain as one party sees it, with that party's wallet and without the distributor.
+    /// `dir` is the party's own private directory.
+    pub async fn open(rpc: &str, dir: &Path, wallet: &AccountFile) -> Result<(Self, Actor)> {
+        let ledger = Ledger::connect(rpc, dir).await?;
+        let actor = ledger.actor(&dir.join("wallets"), wallet).await?;
+        let fee_faucet = fee_faucet(&actor.client).await?;
+        let net = Self {
+            ledger,
+            dir: dir.to_owned(),
+            fee_faucet,
+            distributor: None,
+            step: 0,
+            events: Arc::default(),
+            scope: String::new(),
+            blocks: Mutex::default(),
+        };
+        Ok((net, actor))
+    }
+
     pub fn rpc(&self) -> &dyn NodeRpcClient {
         self.ledger.rpc()
     }
@@ -663,6 +682,16 @@ impl Stablecoin {
         net.claim("issuer-claims-fees", &mut issuer, &[issuer_fees])
             .await?;
         let secret_key = SecretKey::with_rng(&mut rand::rng());
+        Self::deploy_faucet(net, issuer, secret_key).await
+    }
+
+    /// Deploy the stablecoin faucet that the funded `issuer` wallet controls and that encrypts
+    /// to `secret_key`'s public half.
+    pub async fn deploy_faucet(
+        net: &mut Net,
+        mut issuer: Actor,
+        secret_key: SecretKey,
+    ) -> Result<Self> {
         let faucet = create_stablecoin_faucet(
             rand::random(),
             issuer.id,

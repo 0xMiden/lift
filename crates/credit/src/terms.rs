@@ -8,6 +8,9 @@ use miden_protocol::note::{
     Note, NoteAssets, NoteAttachments, NoteHeader, NoteMetadata, NoteTag, NoteType,
     PartialNoteMetadata,
 };
+use miden_protocol::utils::serde::{
+    ByteReader, ByteWriter, Deserializable, DeserializationError, Serializable,
+};
 use miden_protocol::{Hasher, Word};
 use miden_standards::account::faucets::NonFungibleFaucet;
 use miden_standards::note::{BurnNote, MintNote, MintNoteStorage, P2idNoteStorage, SwapNote};
@@ -25,6 +28,35 @@ pub struct CreditTerms {
     /// Fixed interest, regardless of the time passed until repayment.
     pub interest_percent: u8,
     pub salt: Word,
+}
+
+// The terms travel between the parties off-chain and are kept in each party's own files.
+impl Serializable for CreditTerms {
+    fn write_into<W: ByteWriter>(&self, target: &mut W) {
+        self.originator_id.write_into(target);
+        self.nft_faucet_id.write_into(target);
+        self.stablecoin_faucet_id.write_into(target);
+        self.borrower_id.write_into(target);
+        self.creditor_id.write_into(target);
+        self.principal.write_into(target);
+        target.write_u8(self.interest_percent);
+        self.salt.write_into(target);
+    }
+}
+
+impl Deserializable for CreditTerms {
+    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
+        Ok(Self {
+            originator_id: AccountId::read_from(source)?,
+            nft_faucet_id: AccountId::read_from(source)?,
+            stablecoin_faucet_id: AccountId::read_from(source)?,
+            borrower_id: AccountId::read_from(source)?,
+            creditor_id: AccountId::read_from(source)?,
+            principal: AssetAmount::read_from(source)?,
+            interest_percent: source.read_u8()?,
+            salt: Word::read_from(source)?,
+        })
+    }
 }
 
 /// The notes of the flow whose serial numbers are derived from the [`CreditTerms`]. The

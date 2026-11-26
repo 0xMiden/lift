@@ -11,6 +11,9 @@ use miden_protocol::asset::{Asset, AssetAmount, FungibleAsset, NonFungibleAsset}
 use miden_protocol::note::{
     Note, NoteAssets, NoteAttachments, NoteMetadata, NoteTag, NoteType, PartialNoteMetadata,
 };
+use miden_protocol::utils::serde::{
+    ByteReader, ByteWriter, Deserializable, DeserializationError, Serializable,
+};
 use miden_protocol::{Hasher, Word};
 use miden_standards::note::{P2idNoteStorage, SwapNote};
 
@@ -23,6 +26,31 @@ pub struct BondSale {
     pub stablecoin_faucet_id: AccountId,
     pub price: AssetAmount,
     pub salt: Word,
+}
+
+// The details of a sale travel from the seller to the buyer off-chain.
+impl Serializable for BondSale {
+    fn write_into<W: ByteWriter>(&self, target: &mut W) {
+        self.seller_id.write_into(target);
+        self.buyer_id.write_into(target);
+        self.bond.write_into(target);
+        self.stablecoin_faucet_id.write_into(target);
+        self.price.write_into(target);
+        self.salt.write_into(target);
+    }
+}
+
+impl Deserializable for BondSale {
+    fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
+        Ok(Self {
+            seller_id: AccountId::read_from(source)?,
+            buyer_id: AccountId::read_from(source)?,
+            bond: NonFungibleAsset::read_from(source)?,
+            stablecoin_faucet_id: AccountId::read_from(source)?,
+            price: AssetAmount::read_from(source)?,
+            salt: Word::read_from(source)?,
+        })
+    }
 }
 
 impl BondSale {
