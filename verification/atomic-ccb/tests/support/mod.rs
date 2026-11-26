@@ -1,5 +1,10 @@
 //! Local wallets and transaction execution for the LIFT issuance tests.
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result};
+use drex_atomic_ccb::cash::{
+    create_brl_faucet, fresh_seal_seed, runs_transfer_policy, same_details, sealed_output,
+};
 use drex_atomic_ccb::contracts::CcbContracts;
 use drex_atomic_ccb::loan::{
     Approval, FundOpening, LoanTerms, ccb_asset, open_reserve, private_brl_note,
@@ -9,12 +14,12 @@ use drex_atomic_ccb::offer::Offer;
 use miden_protocol::account::auth::AuthSecretKey;
 use miden_protocol::account::{Account, AccountComponent, AccountId, AccountType};
 use miden_protocol::asset::{FungibleAsset, NonFungibleAsset};
-use miden_protocol::note::{Note, NoteRecipient};
-use miden_protocol::testing::account_id::{
-    ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
-};
+use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
+use miden_protocol::note::{Note, NoteRecipient, NoteType, PartialNote};
+use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::transaction::{
-    ExecutedTransaction, InputNote, InputNotes, ProvenTransaction, TransactionVerifier,
+    ExecutedTransaction, InputNote, InputNotes, ProvenTransaction, RawOutputNote,
+    TransactionVerifier,
 };
 use miden_protocol::{MIN_PROOF_SECURITY_LEVEL, ONE, Word};
 use miden_standards::account::auth::{
@@ -22,20 +27,43 @@ use miden_standards::account::auth::{
 };
 use miden_standards::account::faucets::{AssetStatus, NonFungibleFaucet};
 use miden_standards::account::wallets::BasicWallet;
+use miden_standards::note::P2idNote;
 use miden_standards::tx_script::SendNotesTransactionScript;
-use miden_testing::{MockChain, MockTransactionBuilder};
+use miden_testing::{MockChain, MockChainNote, MockTransactionBuilder};
 use miden_tx::auth::BasicAuthenticator;
 use miden_tx::{LocalTransactionProver, TransactionExecutor};
 
 pub(super) const PRINCIPAL: u64 = 1_000_000_000; // 1,000 BRL in base units.
 pub(super) const EXPIRY: u32 = 12;
 
-pub(super) fn brl(amount: u64) -> FungibleAsset {
-    FungibleAsset::new(
-        ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET.try_into().unwrap(),
-        amount,
+/// What the fund holds before any loan.
+pub(super) const FUND_BALANCE: u64 = 2 * PRINCIPAL;
+
+/// The BRL faucet as provisioning builds it, with a fixed issuer decryption key. Every test
+/// chain starts from this same undeployed account.
+static BRL: LazyLock<(Account, AuthSecretKey)> = LazyLock::new(|| {
+    let key = AuthSecretKey::new_falcon512_eidos();
+    let mut faucet = create_brl_faucet(
+        [5; 32],
+        Approver::from(&key.public_key()),
+        issuer_key().public_key(),
     )
-    .unwrap()
+    .unwrap();
+    fund_fees(&mut faucet).unwrap();
+    (faucet, key)
+});
+
+/// The secret only the BRL issuer holds.
+pub(super) fn issuer_key() -> SecretKey {
+    SecretKey::from_bytes(&[7; 40]).unwrap()
+}
+
+pub(super) fn brl_faucet() -> AccountId {
+    BRL.0.id()
+}
+
+pub(super) fn brl(amount: u64) -> FungibleAsset {
+    FungibleAsset::new(brl_faucet(), amount).unwrap()
 }
 
 pub(super) struct Wallet {
@@ -67,8 +95,16 @@ impl Wallet {
         )
     }
 
+    /// Receiving a token whose faucet runs transfer callbacks reads that faucet's state.
     pub async fn claim(&self, chain: &MockChain, note: &Note) -> Result<ExecutedTransaction> {
-        consume_private(chain, self.transaction(chain), note).await
+        let mut faucets = Vec::new();
+        for asset in note.assets().iter() {
+            if runs_transfer_policy(asset.faucet_id()) {
+                faucets.push(chain.get_foreign_account_inputs(asset.faucet_id())?);
+            }
+        }
+        let tx = self.transaction(chain).foreign_accounts(faucets);
+        consume_private(chain, tx, note).await
     }
 
     pub fn commit(&mut self, chain: &mut MockChain, tx: ExecutedTransaction) -> Result<()> {
@@ -88,10 +124,35 @@ fn signed_transaction<'a>(
         FeeConversionInfo::one_to_one(fee_faucet),
         Word::from([21u32, 22, 23, 24]),
     );
+    // Only a transaction that seals a private BRL note gets an encryption seed, as in the wallets.
     builder
         .authenticator(Some(BasicAuthenticator::new(std::slice::from_ref(key))))
         .auth_args(args)
         .add_advice_map_entry(args, advice)
+        .ies_seal_seed(None)
+}
+
+/// The notes a transaction created, as the chain will record them.
+pub(super) fn sealed(note: &Note, tx: &ExecutedTransaction) -> Result<Note> {
+    sealed_output(
+        note,
+        tx.output_notes()
+            .iter()
+            .map(|output| (output.header(), output.attachments())),
+    )
+}
+
+/// Whether any confirmed note has these contents, whatever was attached when it was sealed.
+pub(super) fn is_published(chain: &MockChain, note: &Note) -> bool {
+    chain.committed_notes().values().any(|published| {
+        same_details(
+            note,
+            match published {
+                MockChainNote::Private(note, _) => note.header(),
+                MockChainNote::Public(note, _) => note.header(),
+            },
+        )
+    })
 }
 
 fn fund_fees(account: &mut Account) -> Result<()> {
@@ -129,17 +190,19 @@ pub(super) struct Market {
     faucet_key: AuthSecretKey,
     pub contracts: CcbContracts,
     pub bond: NonFungibleAsset,
+    /// The fund's initial BRL as the faucet's mint transaction sealed it.
+    #[allow(dead_code)]
+    pub mint: Note,
 }
 
 impl Market {
-    pub fn new() -> Result<Self> {
-        let contracts = CcbContracts::compile(ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET.try_into()?)?;
+    /// Deploy the accounts, then mint the fund's BRL and claim it in two transactions, the way
+    /// provisioning funds the FIDC.
+    pub async fn new() -> Result<Self> {
+        let contracts = CcbContracts::compile(brl_faucet())?;
         let approval = Some(contracts.approval_component());
         let debtor = Wallet::new(1, AccountType::Private, approval)?;
         let mut fund = Wallet::new(2, AccountType::Private, None)?;
-        fund.account
-            .vault_mut()
-            .add_asset(brl(2 * PRINCIPAL).into())?;
         let scd = Wallet::new(3, AccountType::Private, approval)?;
         let faucet_key = AuthSecretKey::new_falcon512_eidos();
         let mut faucet = contracts.create_faucet(
@@ -154,11 +217,51 @@ impl Market {
             Word::from([39u32, 28, 17, 96]),
         );
         let mut chain = MockChain::builder().verification_base_fee(500);
-        for account in [&debtor.account, &fund.account, &scd.account, &faucet] {
+        for account in [
+            &debtor.account,
+            &fund.account,
+            &scd.account,
+            &faucet,
+            &BRL.0,
+        ] {
             chain.add_account(account.clone())?;
         }
+        let mut chain = chain.build()?;
+
+        let note: Note = P2idNote::builder()
+            .sender(brl_faucet())
+            .target(fund.account.id())
+            .asset(brl(FUND_BALANCE))
+            .note_type(NoteType::Private)
+            .serial_number(Word::from([11u32, 12, 13, 14]))
+            .build()?
+            .into();
+        let script = SendNotesTransactionScript::new(
+            &BRL.0.code_interface(),
+            &[PartialNote::from(note.clone())],
+        )?;
+        let tx = signed_transaction(
+            chain.build_transaction(brl_faucet()),
+            chain.fee_faucet_id(),
+            &BRL.1,
+        )
+        .send_notes_script(&script)
+        .expected_output_note(RawOutputNote::Full(note.clone()))
+        .ies_seal_seed(Some(fresh_seal_seed()))
+        .build()?
+        .execute()
+        .await?;
+        let mint = sealed(&note, &tx)?;
+        chain.add_pending_executed_transaction(&tx)?;
+        chain.prove_next_block()?;
+        let tx = fund.claim(&chain, &mint).await?;
+        chain.add_pending_executed_transaction(&tx)?;
+        chain.prove_next_block()?;
+        fund.account.apply_patch(tx.account_patch())?;
+
         Ok(Self {
-            chain: chain.build()?,
+            chain,
+            mint,
             debtor,
             fund,
             scd,
@@ -205,21 +308,35 @@ impl Market {
         reserve: &NoteRecipient,
         amount: FungibleAsset,
     ) -> Result<Note> {
+        let tx = self.funding(reserve, amount)?.build()?.execute().await?;
+        let payment = private_brl_note(self.fund.account.id(), reserve.digest(), amount)?;
+        // The BRL faucet's attachment gives the reserve its ID. The FIDC reads it from its own
+        // transaction before handing the note to the SCD.
+        let note = sealed(&open_reserve(payment, reserve)?, &tx)?;
+        self.fund.commit(&mut self.chain, tx)?;
+        assert!(self.chain.is_note_committed(&note.id()));
+        Ok(note)
+    }
+
+    /// The FIDC's funding transaction. Sending BRL runs the faucet's policy, which needs the
+    /// faucet's state, the reserve's spending rules and an encryption seed.
+    pub fn funding(
+        &self,
+        reserve: &NoteRecipient,
+        amount: FungibleAsset,
+    ) -> Result<MockTransactionBuilder<'_>> {
         let payment = private_brl_note(self.fund.account.id(), reserve.digest(), amount)?;
         let script = SendNotesTransactionScript::new(
             &self.fund.account.code_interface(),
             std::slice::from_ref(&payment),
         )?;
-        let tx = self
+        Ok(self
             .fund
             .transaction(&self.chain)
             .send_notes_script(&script)
-            .build()?
-            .execute()
-            .await?;
-        self.fund.commit(&mut self.chain, tx)?;
-        assert!(self.chain.is_note_committed(&payment.id()));
-        open_reserve(payment, reserve)
+            .expected_output_note(RawOutputNote::Full(open_reserve(payment, reserve)?))
+            .foreign_accounts([self.chain.get_foreign_account_inputs(brl_faucet())?])
+            .ies_seal_seed(Some(fresh_seal_seed())))
     }
 
     pub async fn settle(
@@ -256,7 +373,9 @@ impl Market {
                     .get_foreign_account_inputs(self.debtor.account.clone())?,
                 self.chain
                     .get_foreign_account_inputs(self.scd.account.clone())?,
-            ]))
+                self.chain.get_foreign_account_inputs(brl_faucet())?,
+            ])
+            .ies_seal_seed(Some(fresh_seal_seed())))
     }
 
     pub fn status(&self) -> Result<AssetStatus> {
