@@ -321,7 +321,7 @@ async fn bare_mint_without_brl_fails_the_issuer_policy() -> Result<()> {
     let mint: Note = MintNote::builder()
         .sender(m.scd.account.id())
         .serial_number(Word::from([9u32, 10, 11, 12]))
-        .mint_storage(MintNoteStorage::new_private(
+        .mint_storage(MintNoteStorage::new_private_output(
             recipient.digest(),
             m.bond,
             NoteTag::new(0),

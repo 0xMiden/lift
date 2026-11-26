@@ -10,6 +10,7 @@ use miden::protocol::active_note
 use miden::protocol::asset
 use miden::protocol::native_account
 use miden::protocol::note as protocol_note
+use miden::protocol::output_note
 use miden::protocol::tx
 use miden::standards::access::ownable2step
 use miden::standards::faucets::non_fungible
@@ -42,6 +43,8 @@ const FIDC_SUFFIX=PRIVATE_FUND
 const FIDC_PREFIX=PRIVATE_FUND+1
 # A P2ID note stores its target account suffix and prefix.
 const P2ID_STORAGE_ITEMS=2
+# Index of the debtor's payment note among this transaction's outputs.
+const CASH_NOTE=48
 
 proc build_payment_recipient
     # The BRL output serial is the note argument. Use it to look up the debtor's
@@ -92,7 +95,9 @@ proc mint_to_fund
     push.NOTE_TYPE_PRIVATE push.0
     push.BOND exec.asset::load
     call.non_fungible::mint_and_send
-    dropw dropw dropw dropw
+    # The note holds its NFT and is final. Sealing fixes its assets and ID.
+    exec.output_note::seal
+    dropw dropw dropw drop drop drop
 end
 
 # Debtor's payment note. Pay the full principal out of the BRL actually deposited.
@@ -110,9 +115,12 @@ proc disburse_to_debtor
     padw mem_loadw_le.CASH_RECIPIENT push.NOTE_TYPE_PRIVATE push.0
     call.wallet::create_note
     swapdw dropw dropw
+    dup mem_store.CASH_NOTE
     push.CASH_ID exec.asset::load
     call.wallet::move_asset_to_note
     dropw dropw dropw dropw
+    # The note holds the full principal and is final. Sealing fixes its assets and ID.
+    mem_load.CASH_NOTE exec.output_note::seal
 end
 
 @note_script
