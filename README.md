@@ -44,12 +44,12 @@ From `frontends/`, run `npm run dev -w @lift/scd` (or `@lift/fidc`, `@lift/debto
 
 ## Work with local wallets
 
-From the project root, start the Miden v0.18.3 network with Docker Compose, run the one-time LIFT setup, then issue a loan with Rust 1.98.1.
+From the project root, start the Miden v0.18.3 network with Docker Compose, run the one-time LIFT setup, then issue a loan with Rust 1.99.1.
 
 ```sh
 make up
 make setup
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local
 ```
 
 The native RPC listens on `127.0.0.1:57393`. `make up` starts the published Miden network. Once it is ready, `make setup` uses the local USDCx distributor to fund and deploy a BRL faucet, the SCD's private wallet and its private CCB faucet, two private funds and two private borrowers. The SCD wallet and CCB faucet each have their own signing key. Each fund receives 100,000 BRL. The loan uses the first fund and borrower. Setup saves the account files under `.drex/lift/accounts/`, and `make accounts` lists their IDs. Rerunning `make setup` resumes an interrupted setup or reports that the accounts are ready. Miden encodes account privacy in the account ID, so deployments with public SCD or CCB accounts require fresh account directories and fresh loan terms.
@@ -60,7 +60,7 @@ The issuer's mint policy pins the funding script. To start a separate demo along
 export COMPOSE_PROJECT_NAME=lift-drex-fresh LIFT_RPC_PORT=57396 LIFT_DIR=.drex/lift-fresh
 make up
 make setup
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- \
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- \
   --rpc "http://127.0.0.1:$LIFT_RPC_PORT" --accounts "$LIFT_DIR/accounts" \
   --wallets "$LIFT_DIR/wallets" --loan-dir "$LIFT_DIR/loan"
 ```
@@ -189,7 +189,7 @@ On a running local roles project, `make roles-upgrade-check COMPAT_REF=<deployed
 The local-wallet command gives each transacting account a separate persistent SDK store. Repeating the command with the same loan directory reuses confirmed transactions. If the node discards a stale proof, rerun with that directory while the reserve is still valid. To issue a different CCB, supply its document and a fresh loan directory.
 
 ```sh
-cargo +1.98.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- --document path/to/ccb.pdf --loan-dir .drex/lift/loan-002
+cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-ccb-local -- --document path/to/ccb.pdf --loan-dir .drex/lift/loan-002
 ```
 
 An FIDC with an unspent reserve can reclaim it from the agreed block onward by adding `--refund --loan-dir <directory>`. It needs its own wallet, the saved `fidc-reserve.note` and access to the original network.
@@ -201,7 +201,7 @@ An FIDC with an unspent reserve can reclaim it from the agreed block onward by a
 The [integration tests](verification/atomic-ccb/tests/settlement.rs) run the production MASM on Miden's in-process chain, including rejected settlements and recovery of an expired reserve.
 
 ```sh
-cargo +1.98.1 test --release --locked -p drex-atomic-ccb-verification
+cargo +1.99.1 test --release --locked -p drex-atomic-ccb-verification
 ```
 
 The isolated Compose run verifies primary issuance and all-or-nothing settlement (D8). Controlled composability, privacy and token-authority assessments (D9), and reconciliation of a later payment to the current holder after a transfer (D10) remain open. The protocol's public note header identifies the account that created each note. [LIFT development scope, D8–D10](https://midengroup.slack.com/files/U0BML2EQVQS/F0CHF1WKBD4/lift_learning_____development_scope_v0.6.pdf)

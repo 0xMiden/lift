@@ -23,6 +23,6 @@ tonic = { version = "0.14", features = ["tls-native-roots", "tls-ring"] }
 tonic-prost = "0.14"
 
 [build-dependencies]
-miden-node-proto-build = "=0.18.2"
+miden-node-proto-build.workspace = true
 miden-objects.workspace = true
 tonic-prost-build = "0.14"
