@@ -62,6 +62,12 @@ pub(super) fn brl_faucet() -> AccountId {
     BRL.0.id()
 }
 
+/// The faucet's transaction signing key, which provisioning holds.
+#[allow(dead_code)]
+pub(super) fn brl_signer() -> &'static AuthSecretKey {
+    &BRL.1
+}
+
 pub(super) fn brl(amount: u64) -> FungibleAsset {
     FungibleAsset::new(brl_faucet(), amount).unwrap()
 }
@@ -376,6 +382,11 @@ impl Market {
                 self.chain.get_foreign_account_inputs(brl_faucet())?,
             ])
             .ies_seal_seed(Some(fresh_seal_seed())))
+    }
+
+    #[allow(dead_code)]
+    pub fn faucet_key(&self) -> &AuthSecretKey {
+        &self.faucet_key
     }
 
     pub fn status(&self) -> Result<AssetStatus> {

@@ -59,7 +59,7 @@ fn audit(chain: &MockChain, key: &SecretKey) -> Vec<(NoteId, AccountId, u64)> {
 fn track(tracker: &mut Tracker, chain: &MockChain) -> Result<()> {
     for block in chain.proven_blocks() {
         if block.header().block_num().as_u32() >= tracker.next_block() {
-            tracker.apply(&issuer_key(), block)?;
+            tracker.apply(&issuer_key(), block.header().block_num(), block.body())?;
         }
     }
     Ok(())
@@ -212,7 +212,7 @@ async fn issuer_key_reads_the_mint_reserve_and_payment_and_tracks_both_claims() 
     // A key that opens nothing sees no BRL at all.
     let mut blind = Tracker::new(brl_faucet(), 0);
     for block in m.chain.proven_blocks() {
-        blind.apply(&stranger, block)?;
+        blind.apply(&stranger, block.header().block_num(), block.body())?;
     }
     assert_eq!(blind.movements(), []);
     assert_eq!(blind.circulating(), 0);
@@ -238,8 +238,9 @@ async fn issuer_sees_a_refunded_reserve_return_to_the_fund() -> Result<()> {
     assert_eq!(tracker.open_amount(), 0);
     assert_eq!(tracker.circulating(), circulating_supply(&m.chain)?);
     // Reading a block twice or out of order would count its notes twice.
+    let latest = m.chain.latest_block();
     assert_rejected(
-        tracker.apply(&issuer_key(), &m.chain.latest_block()),
+        tracker.apply(&issuer_key(), latest.header().block_num(), latest.body()),
         "expected block",
     );
     Ok(())

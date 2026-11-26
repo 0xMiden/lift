@@ -14,6 +14,12 @@ miden-testing = { workspace = true, features = ["std"] }
 miden-tx = { workspace = true, features = ["concurrent"] }
 tokio = { version = "1", features = ["macros", "net", "rt"] }
 drex-ccb-runner = { path = "../../crates/ccb-runner" }
+drex-fidc = { path = "../../crates/fidc" }
+drex-participant = { path = "../../crates/participant" }
+drex-scd = { path = "../../crates/scd" }
+miden-client-sqlite-store.workspace = true
+rand = "0.10"
+tempfile = "3"
 miden-client = { workspace = true, features = ["testing"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http2"] }
