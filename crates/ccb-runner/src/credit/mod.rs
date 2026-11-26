@@ -203,6 +203,7 @@ impl Net {
         self.step += 1;
         let step = format!("{:02}-{label}", self.step);
         party.client.sync_state().await?;
+        let started = Instant::now();
         let result = party
             .client
             .execute_transaction(party.id, request)
@@ -220,7 +221,15 @@ impl Net {
             .client
             .submit_proven_transaction(proof, &result)
             .await
-            .with_context(|| format!("submitting {label}"))?;
+            .with_context(|| {
+                // A transaction that reads a transfer policy or a fee policy expires 20 blocks
+                // after its reference block, and the proof has to be ready before that.
+                format!(
+                    "submitting {label}, {}s after executing it at reference block {}",
+                    started.elapsed().as_secs(),
+                    result.block_num()
+                )
+            })?;
 
         let deadline = Instant::now() + COMMIT_TIMEOUT;
         let block = loop {
