@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { participantApi } from "./api";
+import { Brand } from "./brand";
 import { Operation, Refresh } from "./controls";
 
 const roles = {
@@ -310,14 +311,7 @@ export default async function Desk({ role }) {
     <>
       <header>
         <div className="bar">
-          <div className="brand">
-            <span className="mark" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            LIFT
-          </div>
+          <Brand />
           <span className="divider" />
           <span className="participant">{name}</span>
           <span className={"connection " + (data ? "online" : "")}>
