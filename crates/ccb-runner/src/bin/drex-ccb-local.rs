@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use drex_atomic_ccb::{
-    cash::{fresh_seal_seed, same_details},
+    cash::same_details,
     contracts::CcbContracts,
     loan::{LoanTerms, open_reserve, private_brl_note},
     offer::{Offer, decode_message},
@@ -24,7 +24,7 @@ use drex_ccb_runner::{
     setup,
     state::Agreement,
 };
-use drex_fidc::refund_principal;
+use drex_fidc::{refund_principal, reserve_request};
 use drex_participant::wallet::policy_faucets;
 use drex_scd::settlement_request;
 use miden_client::transaction::TransactionRequestBuilder;
@@ -36,7 +36,6 @@ use miden_protocol::{
     note::Note,
     utils::serde::{Deserializable, Serializable},
 };
-use miden_standards::tx_script::SendNotesTransactionScript;
 
 const PRINCIPAL: u64 = 1_000_000_000; // 1,000 BRL at six decimal places.
 const EXAMPLE_CCB: &[u8] = b"CCB-001|BRL 1000.000000";
@@ -175,17 +174,9 @@ async fn main() -> Result<()> {
         }
         Err(error) => return Err(error.into()),
     }
-    let send =
-        SendNotesTransactionScript::new(&fund.account().await?.code_interface(), &[deposit])?;
     // Sending BRL runs the BRL faucet's policy. It encrypts the reserve's details to the
-    // issuer, so it needs the faucet's state, the reserve's spending rules and a seed.
-    let request = TransactionRequestBuilder::new()
-        .custom_script(send.tx_script().clone())
-        .script_arg(send.tx_script_args())
-        .expected_output_recipients([reserve_opening.clone()])
-        .foreign_accounts(policy_faucets([&prepared], fund.id)?)
-        .ies_seal_seed(fresh_seal_seed())
-        .build()?;
+    // issuer, so the request names the faucet and the reserve's spending rules and has a seed.
+    let request = reserve_request(&fund.account().await?, &deposit, &prepared)?;
     if !options.loan_dir.join("funding.transaction").exists() {
         ensure!(
             terms.refund_height.saturating_sub(height) >= 4,

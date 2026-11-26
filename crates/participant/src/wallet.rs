@@ -32,7 +32,7 @@ use miden_standards::account::auth::AuthSingleSig;
 use tokio::time::{interval, timeout};
 
 use crate::config::rpc_endpoint;
-pub use crate::funding::claim_notes;
+pub use crate::funding::{claim_notes, claim_request};
 
 pub const BRL_FAUCET: &str = "lift.brl_faucet";
 pub const CCB_ISSUER: &str = "lift.ccb_issuer";

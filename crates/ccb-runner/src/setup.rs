@@ -10,12 +10,18 @@ use drex_participant::{
     bootstrap::{CCB_USER_FAUCET, create_ccb_faucet, create_wallet, load_or_create_account},
     wallet::policy_faucets,
 };
-use miden_client::{Client, keystore::FilesystemKeyStore, transaction::TransactionRequestBuilder};
+use miden_client::{
+    Client,
+    keystore::FilesystemKeyStore,
+    transaction::{TransactionRequest, TransactionRequestBuilder},
+};
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
+    Word,
     account::{AccountId, AccountType, auth::AuthSecretKey},
     asset::{Asset, FungibleAsset},
     note::{Note, NoteType},
+    transaction::InputNote,
     utils::serde::{Deserializable, Serializable},
 };
 use miden_standards::{
@@ -214,18 +220,28 @@ pub(crate) async fn claim_seed_notes<'a>(
     for note in &notes {
         inputs.push((ledger.input(actor, note).await?, None));
     }
+    let request = seed_request(inputs, notes, outputs, actor.id)?;
+    let result = ledger.transaction(stage, actor, request, outputs).await?;
+    outputs.iter().map(|note| sealed(&result, note)).collect()
+}
+
+/// Consume `inputs`, the authenticated forms of `notes`, and create `outputs`. The BRL
+/// faucet mints its first notes this way.
+pub fn seed_request(
+    inputs: Vec<(InputNote, Option<Word>)>,
+    notes: Vec<&Note>,
+    outputs: &[Note],
+    account: AccountId,
+) -> Result<TransactionRequest> {
     let mut request = TransactionRequestBuilder::new()
         .explicit_input_notes(inputs)
         .own_output_notes(outputs.iter().cloned())
-        .foreign_accounts(policy_faucets(notes, actor.id)?);
+        .foreign_accounts(policy_faucets(notes, account)?);
     if !outputs.is_empty() {
         // Minting BRL encrypts each private note's details to the issuer.
         request = request.ies_seal_seed(fresh_seal_seed());
     }
-    let result = ledger
-        .transaction(stage, actor, request.build()?, outputs)
-        .await?;
-    outputs.iter().map(|note| sealed(&result, note)).collect()
+    Ok(request.build()?)
 }
 
 /// File holding the BRL issuer's decryption key, next to the faucet's account file.

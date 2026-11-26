@@ -7,9 +7,12 @@ use miden_client::{
     ClientError,
     rpc::NodeRpcClient,
     store::TransactionFilter,
-    transaction::{TransactionRequestBuilder, TransactionResult, TransactionStatus},
+    transaction::{
+        TransactionRequest, TransactionRequestBuilder, TransactionResult, TransactionStatus,
+    },
 };
 use miden_protocol::{
+    account::AccountId,
     block::BlockNumber,
     note::Note,
     transaction::{ToInputNoteCommitments, TransactionId},
@@ -146,15 +149,21 @@ pub async fn claim_notes(
     execute(journal, wallet, notes).await
 }
 
+/// Consume private notes into `account`. Receiving a token whose faucet has a transfer
+/// policy, such as BRL, runs that policy against the faucet's public state.
+pub fn claim_request(notes: &[&Note], account: AccountId) -> Result<TransactionRequest> {
+    Ok(TransactionRequestBuilder::new()
+        .expiration_delta(CLAIM_EXPIRATION_BLOCKS)
+        .foreign_accounts(policy_faucets(notes.iter().copied(), account)?)
+        .build_consume_notes(notes.iter().map(|note| (*note).clone()).collect())?)
+}
+
 async fn execute(
     journal: &Path,
     wallet: &mut ParticipantWallet,
     notes: &[&Note],
 ) -> Result<Receipt> {
-    let request = TransactionRequestBuilder::new()
-        .expiration_delta(CLAIM_EXPIRATION_BLOCKS)
-        .foreign_accounts(policy_faucets(notes.iter().copied(), wallet.account)?)
-        .build_consume_notes(notes.iter().map(|note| (*note).clone()).collect())?;
+    let request = claim_request(notes, wallet.account)?;
     let result = wallet
         .client
         .execute_transaction(wallet.account, request)

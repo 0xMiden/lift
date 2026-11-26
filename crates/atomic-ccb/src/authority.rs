@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, ensure};
 use miden_protocol::account::AccountId;
-use miden_protocol::block::ProvenBlock;
+use miden_protocol::block::{BlockBody, BlockNumber};
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::note::{NoteAssets, NoteHeader, NoteId, Nullifier};
 use miden_protocol::transaction::{OutputNote, TransactionId};
@@ -138,14 +138,13 @@ impl Tracker {
     }
 
     /// Read the next block. `key` decrypts the private notes that hold this faucet's token.
-    pub fn apply(&mut self, key: &SecretKey, block: &ProvenBlock) -> Result<()> {
-        let height = block.header().block_num().as_u32();
+    pub fn apply(&mut self, key: &SecretKey, block: BlockNumber, body: &BlockBody) -> Result<()> {
+        let height = block.as_u32();
         ensure!(
             height == self.next_block,
             "expected block {} and got block {height}",
             self.next_block
         );
-        let body = block.body();
         let mut recorded = BTreeSet::new();
         for (_, note) in body.output_notes() {
             recorded.insert(note.id());

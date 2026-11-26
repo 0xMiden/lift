@@ -2,24 +2,24 @@
 use std::{fs, io::ErrorKind, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_atomic_ccb::cash::{check_cash_note, fresh_seal_seed, sealed_output};
+use drex_atomic_ccb::cash::{check_cash_note, sealed_output};
+use drex_fidc::reserve_request;
 use drex_participant::{
     files::save,
-    wallet::{decode_transaction, encode_transaction, policy_faucets, wait_for_transaction},
+    wallet::{decode_transaction, encode_transaction, wait_for_transaction},
 };
 use miden_client::{
     Client, ClientError,
     keystore::FilesystemKeyStore,
     rpc::{NodeRpcClient, RpcError},
     store::TransactionFilter,
-    transaction::{TransactionRequestBuilder, TransactionResult, TransactionStatus},
+    transaction::{TransactionResult, TransactionStatus},
 };
 use miden_protocol::{
     block::BlockNumber,
     note::{Note, NoteId, NoteMetadata, PartialNote},
     utils::serde::Serializable,
 };
-use miden_standards::tx_script::SendNotesTransactionScript;
 
 pub(super) async fn inclusion(
     rpc: &dyn NodeRpcClient,
@@ -139,19 +139,7 @@ pub(super) async fn publish(
                 .get_account(fund)
                 .await?
                 .context("FIDC wallet is missing")?;
-            let send = SendNotesTransactionScript::new(
-                &account.code_interface(),
-                std::slice::from_ref(deposit),
-            )?;
-            // The BRL faucet's send policy encrypts the reserve's details to the issuer. It
-            // reads the faucet's state and the reserve's spending rules, and needs a seed.
-            let request = TransactionRequestBuilder::new()
-                .custom_script(send.tx_script().clone())
-                .script_arg(send.tx_script_args())
-                .expected_output_recipients([prepared.recipient().clone()])
-                .foreign_accounts(policy_faucets([prepared], fund)?)
-                .ies_seal_seed(fresh_seal_seed())
-                .build()?;
+            let request = reserve_request(&account, deposit, prepared)?;
             wallet.execute_transaction(fund, request).await?
         }
     };

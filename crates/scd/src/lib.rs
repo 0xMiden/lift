@@ -1,4 +1,5 @@
 //! SCD reserve verification and settlement.
+pub mod confirmation;
 pub mod reserve;
 pub mod submission;
 
