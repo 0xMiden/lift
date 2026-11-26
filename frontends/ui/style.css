@@ -640,3 +640,38 @@ ol.guide {
     flex-basis: 100%;
   }
 }
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.seat b {
+  color: var(--ink);
+}
+.seat .refresh {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.step input[type="password"] {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  width: 150px;
+}
+.logo {
+  display: block;
+}
+.signin {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+.signin > p {
+  margin: 0;
+}

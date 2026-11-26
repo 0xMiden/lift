@@ -370,11 +370,43 @@ A step that is running when its backend stops is not resumed, and its transactio
 
 Different roles act at the same time. One step runs at a time per role.
 
+### Desks on the internet
+
+By default the desks have no sign-in and are published on the machine's loopback only; each desk says so in its footer. `make credit-public-up` puts them behind an HTTPS front door instead, for people on other machines. It is an overlay, [compose.credit-public.yaml](compose.credit-public.yaml), and needs two settings.
+
+```sh
+CREDIT_PUBLIC_DOMAIN=203-0-113-7.sslip.io CREDIT_DESK_ENV_FILE=/path/to/credit-desk.env make credit-public-up
+make credit-public-check   # the isolation check, with the front door's part
+make credit-public-down    # back to loopback without a sign-in
+```
+
+`CREDIT_PUBLIC_DOMAIN` is the parent of the desks' hostnames: `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, `recovery.` and `network.` under it. With `<a-b-c-d>.sslip.io`, where `a.b.c.d` is the server's public IPv4 address, no domain is needed: sslip.io answers any such name with that address. One Caddy container terminates TLS and obtains a certificate per hostname by itself (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact, with which Caddy can also fall back to ZeroSSL, and `CREDIT_CADDY_OPTIONS=local_certs` makes Caddy sign with its own CA for a check without a public hostname. [Caddyfile](frontends/Caddyfile.credit)
+
+`CREDIT_DESK_ENV_FILE` names a file outside the repository with the two passwords, which only the desk containers get:
+
+```dotenv
+CREDIT_DESK_PASSWORD=...        # to sign in and take a desk
+CREDIT_PRESENTER_PASSWORD=...   # to take over a desk somebody holds
+```
+
+**Sign-in and seat.** A desk is unusable until the visitor signs in with a display name and the desk password. A desk has one seat. Signing in takes it and sets a session cookie for that desk's hostname (HttpOnly, SameSite=Strict, Secure over HTTPS). While the seat is taken, everybody else gets "This desk is in use by <name>" and nothing from the backend: the page and the desk's actions both check the seat on the server. The seat is released by "Leave desk", or after 60 seconds without the holder's page polling (`CREDIT_SEAT_TIMEOUT_SECONDS`). The presenter password takes any seat over and ends the session that held it. The network desk asks for the password and has no seat. A wrong password gets the same answer after the same delay whatever the state of the desk, and a desk looks at no more than ten wrong passwords a minute. Passwords are compared in constant time and never logged. The seat lives in the desk's server process, so restarting a desk container frees its seat. [Seat](frontends/ui/seat.js)
+
+**What is reachable from the internet in this mode, and what protects it.**
+
+| Reachable | Protection |
+| --- | --- |
+| Caddy on ports 80 and 443 | Port 80 only answers the certificate challenge and redirects to HTTPS. TLS with HSTS. It serves the eight hostnames and nothing else, with a 64 KB request limit, `no-store` on pages, and headers against framing and content sniffing. It holds no password and no token, and shares a network with the desks only. |
+| The eight desks, through Caddy | The desk password, one seat per desk, the attempt limit. A desk gives an unsigned visitor no backend data. |
+
+Not reachable: the role backends and their tokens (a token goes from a backend to its own desk through a volume the two share and never leaves the server), the node's RPC, the provisioner, and every other service. The desks lose their host ports in this mode, so Caddy is the only container that publishes anything.
+
+Whoever knows the desk password can take any free desk and act as that role, with real transactions on the demo chain. The password is shared by everyone invited. This is access control for a demo, not accounts.
+
 ### Verification
 
 `make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
 
-`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with decryption by note and by transaction, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan with decryption from a block on, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan and a seizure through the eight desks in headless Chrome.
+`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with decryption by note and by transaction, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan with decryption from a block on, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan and a seizure through the eight desks in headless Chrome. Behind the front door it signs in at each desk. [`seat.mjs`](verification/credit-roles/seat.mjs) checks the sign-in and the seat with two visitors in separate browser contexts: a wrong password refused the same way whether the desk is free or taken, a second visitor kept from the page and, by replaying the holder's own request with the other visitor's cookies, from the desk's actions, release on leaving and on timeout, presenter takeover, and two viewers at the network desk.
 
 ```sh
 node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>

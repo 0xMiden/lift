@@ -4,6 +4,11 @@
 // a loan to the second investor, so that fund needs 120 stablecoins. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost <directory for screenshots>
+//
+// Behind the HTTPS front door, give the address with the desk's place marked and the desk
+// password in the environment. The walk then signs in at each desk it opens:
+//
+//   CREDIT_DESK_PASSWORD=… node ui.mjs 'https://{desk}.203-0-113-7.sslip.io' <directory>
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 const [base, out] = process.argv.slice(2);
@@ -12,6 +17,8 @@ const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const chrome = spawn(binary, [
   "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
+  // a local check of the front door uses Caddy's own certificate authority
+  ...(process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []),
   "--user-data-dir=" + out + "/chrome-profile", "about:blank",
 ], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,7 +38,31 @@ const js = async (expression) => {
   return r.result.result.value;
 };
 await send("Page.enable");
-const open = async (desk, path = "/") => { await send("Page.navigate", { url: `${base}:${ports[desk]}${path}` }); await sleep(2500); };
+const address = (desk) => (base.includes("{desk}") ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
+const password = process.env.CREDIT_DESK_PASSWORD;
+// Open a desk. Where a desk asks for it, sign in and take its seat. The seat of a desk the walk
+// left frees itself after a while, so the walk signs in again when it comes back.
+const open = async (desk, path = "/") => {
+  await send("Page.navigate", { url: address(desk) + path });
+  await sleep(2500);
+  if (!password || !(await js(`Boolean(document.querySelector('input[name="password"]'))`))) return;
+  await js(`(() => {
+    const form = document.querySelector('input[name="password"]').form;
+    const set = (field, value) => {
+      const input = form.querySelector('[name="' + field + '"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    set("name", "Browser walk");
+    set("password", ${JSON.stringify(password)});
+    form.requestSubmit();
+  })()`);
+  for (let i = 0; i < 60; i++) {
+    await sleep(500);
+    if (/(At this desk|Signed in):\s*Browser walk/.test(await js("document.body.innerText"))) return sleep(1500);
+  }
+  throw new Error(`could not sign in at the ${desk} desk`);
+};
 const text = (row) => row
   ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
   : js("document.body.innerText");

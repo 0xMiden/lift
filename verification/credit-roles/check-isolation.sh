@@ -131,6 +131,39 @@ for role in $parties observer; do
     printf '%s desk reaches only its own backend\n' "$role"
 done
 
+# Behind the HTTPS front door: only Caddy publishes ports, it reaches the desks and nothing
+# else, it holds no password and no token, and a desk gives an unsigned visitor no data.
+if [ -n "$("$@" ps --quiet credit-caddy 2>/dev/null || true)" ]; then
+    for role in $parties observer; do
+        test -z "$(docker port "$("$@" ps --quiet "credit-$role-web")")"
+        "$@" exec -T "credit-$role-web" sh -ec 'test -n "$CREDIT_DESK_PASSWORD"; test -n "$CREDIT_PRESENTER_PASSWORD"
+            test "$CREDIT_DESK_PASSWORD" != "$CREDIT_PRESENTER_PASSWORD"'
+    done
+    check_caddy=$(cat <<'SH'
+test ! -e /var/run/docker.sock
+test ! -e /var/lib/lift
+test ! -e /run/credit-token
+awk '$5 ~ /^\/(var\/lib\/lift|distributor|run\/credit-token)(\/|$)/ { exit 1 }' /proc/self/mountinfo
+test -z "$(env | grep -i -e password -e token || true)"
+for host in "$@" sequencer; do
+    if wget -q -T 4 -O /dev/null "http://$host:57331/state" 2>/dev/null; then echo "$host is reachable from Caddy" >&2; exit 1; fi
+    if nslookup "$host" >/dev/null 2>&1; then echo "$host resolves from Caddy" >&2; exit 1; fi
+done
+# a desk answers Caddy, and an unsigned visitor gets the sign-in and no data
+page=$(wget -q -T 6 -O - http://credit-creditor-web:3000/)
+echo "$page" | grep -q 'name="password"'
+if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+SH
+    )
+    backends=
+    for role in $parties observer; do backends="$backends credit-$role"; done
+    # shellcheck disable=SC2086
+    "$@" exec -T credit-caddy sh -ec "$check_caddy" sh $backends
+    published=$("$@" port credit-caddy 80; "$@" port credit-caddy 443)
+    test "$(printf '%s\n' "$published" | wc -l | tr -d ' ')" = 2
+    printf 'Front door isolation passed: only Caddy publishes ports, and it reaches only the desks\n'
+fi
+
 # The provisioner holds the distributor and no role's state.
 check_provisioner=$(cat <<'SH'
 test "$(id -u):$(id -g)" = 10001:11010

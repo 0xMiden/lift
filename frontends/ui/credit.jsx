@@ -10,12 +10,15 @@ import {
   Landmark,
   Layers,
   Lock,
+  LogIn,
   Mail,
   ShieldAlert,
   Wallet,
 } from "lucide-react";
 import { participantApi } from "./api";
-import { AutoRefresh, Step } from "./controls";
+import { Brand, Logo } from "./brand";
+import { AutoRefresh, Leave, SignIn, Step } from "./controls";
+import { leave, locked, signIn, standing } from "./seat";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
 // it, the app serves every desk from the single backend that plays all roles.
@@ -815,27 +818,32 @@ async function load() {
   }
 }
 
-function Shell({ name, online, synced, children }) {
+function Shell({ name, online, synced, seat, gated, children }) {
   return (
     <>
       <AutoRefresh seconds={2} />
       <header>
         <div className="bar">
-          <div className="brand">
-            <span className="mark" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            LIFT
-          </div>
+          <Brand />
           <span className="divider" />
           <span className="desk-role">{name}</span>
           <span className="participant">Credit demo</span>
           <span className={"connection " + (online ? "online" : "")}>
             <i />
-            {online ? (synced == null ? "Connected" : `Synced at block ${quantity.format(synced)}`) : "Disconnected"}
+            {gated
+              ? "Not signed in"
+              : online
+                ? synced == null
+                  ? "Connected"
+                  : `Synced at block ${quantity.format(synced)}`
+                : "Disconnected"}
           </span>
+          {seat?.name && (
+            <span className="seat">
+              {seat.shared ? "Signed in:" : "At this desk:"} <b>{seat.name}</b>
+              <Leave submit={seat.leave} />
+            </span>
+          )}
         </div>
       </header>
       <main>{children}</main>
@@ -843,7 +851,10 @@ function Shell({ name, online, synced, children }) {
         <footer>
           This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
           desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
-          network.
+          network.{" "}
+          {locked()
+            ? "One person at a time holds this desk's seat."
+            : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine's loopback only."}
         </footer>
       ) : (
         <footer>
@@ -894,12 +905,72 @@ function Status({ state, roles, all }) {
   );
 }
 
+// What a visitor without the seat gets: who holds it, and how to sign in. Nothing here comes
+// from the desk's backend.
+function Gate({ desk, access, enter }) {
+  const taken = access.mode === "occupied";
+  return (
+    <>
+      {taken && (
+        <div className="notice" role="status">
+          <Lock size={17} />
+          This desk is in use by {access.by}.
+        </div>
+      )}
+      <section aria-label="Sign in">
+        <div className="panel signin">
+          <Logo large />
+          <p>
+            <LogIn size={15} />{" "}
+            {desk === "network"
+              ? "Sign in with your name and the demo password to watch the network."
+              : taken
+                ? "The desk frees itself when its holder leaves or closes the page. A presenter can take it over with the presenter password."
+                : "Sign in with your name and the demo password to take this desk. One person holds a desk at a time."}
+          </p>
+          {/* a new form when the seat changes hands, so an old answer does not linger */}
+          <SignIn key={taken ? access.by : "free"} submit={enter} label={taken ? "Take the desk over" : desk === "network" ? "Sign in" : "Take this desk"} />
+        </div>
+      </section>
+    </>
+  );
+}
+
 export default async function CreditDesk({ desk, example }) {
   const { name, title, about, roles } = desks[desk];
+
+  async function enter(_, form) {
+    "use server";
+    const result = await signIn(desk, form.get("name"), form.get("password"));
+    if (result.ok) revalidatePath("/", "layout");
+    return result;
+  }
+  async function exit() {
+    "use server";
+    await leave(desk);
+    revalidatePath("/", "layout");
+  }
+  // The page's own refresh is the sign that the seat's holder is still there.
+  const access = await standing(desk, true);
+  if (access.mode === "signin" || access.mode === "occupied") {
+    return (
+      <Shell name={name} online={false} synced={null} gated>
+        <div className="page-heading">
+          <h1>{title}</h1>
+        </div>
+        <p className="lede">{about}</p>
+        <Gate desk={desk} access={access} enter={enter} />
+      </Shell>
+    );
+  }
   const { state, error } = await load();
 
   async function submit(_, form) {
     "use server";
+    // the seat is checked here as well: the page is not what keeps a visitor out
+    const allowed = await standing(desk);
+    if (allowed.mode === "occupied") return { ok: false, message: `This desk is in use by ${allowed.by}.` };
+    if (allowed.mode === "signin") return { ok: false, message: "Sign in at this desk first." };
     const action = form.get("$action");
     if (typeof action !== "string" || !/^[a-z-]{1,32}$/.test(action)) {
       return { ok: false, message: "Unknown operation." };
@@ -922,7 +993,7 @@ export default async function CreditDesk({ desk, example }) {
   const syncs = view ? roles.map((role) => view[role]?.sync).filter(Boolean) : [];
   const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
   return (
-    <Shell name={name} online={Boolean(state)} synced={synced}>
+    <Shell name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
