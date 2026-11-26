@@ -6,13 +6,13 @@ mod support;
 use std::{path::Path, sync::Arc};
 
 use anyhow::{Context, Result};
-use drex_atomic_ccb::authority::Tracker;
 use drex_atomic_ccb::cash::{check_cash_note, check_issuer_key, same_details};
 use drex_atomic_ccb::loan::{open_reserve, private_brl_note};
 use drex_ccb_runner::ledger::sealed;
 use drex_ccb_runner::reserve::ReserveVerifier;
 use drex_ccb_runner::setup::seed_request;
 use drex_fidc::reserve_request;
+use drex_participant::tracking::{Tracking, report};
 use drex_participant::wallet::{claim_request, decode_transaction, encode_transaction};
 use drex_scd::confirmation::settled;
 use drex_scd::settlement_request;
@@ -36,6 +36,7 @@ use miden_protocol::{
 };
 use miden_standards::account::faucets::FungibleFaucet;
 use miden_standards::note::P2idNote;
+use serde_json::json;
 use support::{FUND_BALANCE, Market, PRINCIPAL, brl, brl_faucet, brl_signer, issuer_key};
 
 struct Wallet {
@@ -268,7 +269,7 @@ async fn wallet_requests_mint_fund_settle_and_claim_through_sdk_clients() -> Res
 
     // Each recipient claims with only its own note.
     debtor.import(&rpc, &payment).await?;
-    debtor
+    let claim = debtor
         .submit(&rpc, claim_request(&[&payment], debtor.id)?)
         .await?;
     assert_eq!(debtor.balance().await?, EXTRA + PRINCIPAL);
@@ -282,13 +283,19 @@ async fn wallet_requests_mint_fund_settle_and_claim_through_sdk_clients() -> Res
         Some(m.bond.into())
     );
 
-    // The issuer follows every block the node serves and arrives at the wallets' balances.
-    let key = issuer_key();
-    let mut tracker = Tracker::new(brl_faucet(), 0);
-    for height in 0..=rpc.get_chain_tip_block_num().as_u32() {
-        let (block, _) = rpc.get_block_by_number(height.into(), false).await?;
-        tracker.apply(&key, block.header().block_num(), block.body())?;
-    }
+    // The issuer's service holds only the key file and the node's address. It follows every
+    // block the node serves and arrives at the wallets' balances.
+    let key_file = dir.path().join("issuer.key");
+    std::fs::write(&key_file, &issuer_key().to_bytes()[..])?;
+    let state = dir.path().join("issuer");
+    std::fs::create_dir(&state)?;
+    let mut tracking = Tracking::open(brl_faucet(), &key_file, Some(&state), 0)?;
+    tracking.sync(rpc.as_ref()).await?;
+    let tracker = tracking.tracker();
+    assert_eq!(
+        tracker.next_block(),
+        rpc.get_chain_tip_block_num().as_u32() + 1
+    );
     assert_eq!(tracker.net_flow(fund.id), i128::from(fund.balance().await?));
     assert_eq!(
         tracker.net_flow(debtor.id),
@@ -306,5 +313,63 @@ async fn wallet_requests_mint_fund_settle_and_claim_through_sdk_clients() -> Res
         .as_u64();
     assert_eq!(supply, FUND_BALANCE + EXTRA);
     assert_eq!(tracker.circulating(), i128::from(supply));
+
+    // The API's view: balances per account, largest first, and each note with its sender and
+    // spender, newest first.
+    let view = report(tracker, supply, 0);
+    assert_eq!(view["supplyMatches"], true);
+    assert_eq!(view["circulating"], supply.to_string());
+    assert_eq!(view["openAmount"], "0");
+    assert_eq!(
+        view["balances"],
+        json!([
+            {"account":debtor.id.to_hex(), "balance":(EXTRA + PRINCIPAL).to_string()},
+            {"account":fund.id.to_hex(), "balance":(FUND_BALANCE - PRINCIPAL).to_string()},
+            {"account":issuer.id.to_hex(), "balance":"0"},
+        ])
+    );
+    let notes: Vec<_> = view["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| {
+            (
+                note["id"].as_str().unwrap().to_owned(),
+                note["sender"].as_str().unwrap().to_owned(),
+                note["amount"].as_str().unwrap().to_owned(),
+                note["spentBy"].as_str().unwrap().to_owned(),
+                note["minted"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let row = |note: &Note, spender: AccountId, amount: u64| {
+        let sender = note.metadata().sender();
+        (
+            note.id().to_string(),
+            sender.to_hex(),
+            amount.to_string(),
+            spender.to_hex(),
+            sender == brl_faucet(),
+        )
+    };
+    assert_eq!(
+        notes,
+        [
+            row(&payment, debtor.id, PRINCIPAL),
+            row(&reserve, issuer.id, PRINCIPAL),
+            row(&minted, debtor.id, EXTRA),
+            row(&m.mint, fund.id, FUND_BALANCE),
+        ]
+    );
+    assert_eq!(view["notes"][0]["transaction"], claim.id().to_string());
+    // A different supply would mean BRL the issuer cannot account for.
+    assert_eq!(report(tracker, supply + 1, 0)["supplyMatches"], false);
+    assert_eq!(report(tracker, supply + 1, 1)["supplyMatches"], true);
+
+    // A restart resumes from the saved cursor and log instead of reading the chain again.
+    let resumed = Tracking::open(brl_faucet(), &key_file, Some(&state), 0)?;
+    assert_eq!(resumed.tracker(), tracker);
+    // The saved state cannot be replayed under another faucet.
+    assert!(Tracking::open(fund.id, &key_file, Some(&state), 0).is_err());
     Ok(())
 }

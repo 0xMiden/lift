@@ -19,6 +19,7 @@ drex-participant = { path = "../../crates/participant" }
 drex-scd = { path = "../../crates/scd" }
 miden-client-sqlite-store.workspace = true
 rand = "0.10"
+serde_json = "1"
 tempfile = "3"
 miden-client = { workspace = true, features = ["testing"] }
 http-body-util = "0.1"
