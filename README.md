@@ -311,6 +311,12 @@ The **secondary sale** is not in the protocol's test. The seller puts the bond i
 docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
 ```
 
+[`verification/credit-web/ui.mjs`](verification/credit-web/ui.mjs) walks the desks in headless Chrome: it clicks the real buttons at the originator's, borrower's, investor's and authority's desks and waits for each page to update by itself.
+
+```sh
+node verification/credit-web/ui.mjs http://localhost:3110 <directory for screenshots>
+```
+
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.

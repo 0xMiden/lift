@@ -1,0 +1,115 @@
+// Walk the desks of the credit demo in headless Chrome over its DevTools protocol: click the
+// real buttons, wait for the pages to update by themselves and read them. It proposes a loan to
+// the second investor, so that fund needs 120 stablecoins. Needs Node 22 or later.
+//
+//   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const [base, out] = process.argv.slice(2);
+const port = 9347;
+const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const chrome = spawn(binary, [
+  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
+  "--user-data-dir=" + out + "/chrome-profile", "about:blank",
+], { stdio: "ignore" });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let target;
+for (let i = 0; i < 50 && !target; i++) {
+  await sleep(200);
+  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
+}
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let next = 0; const waiting = new Map();
+ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
+const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+const js = async (expression) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
+  return r.result.result.value;
+};
+await send("Page.enable");
+const open = async (path) => { await send("Page.navigate", { url: base + path }); await sleep(2500); };
+const text = () => js("document.body.innerText");
+const shot = async (name) => {
+  const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+  writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
+};
+// Click the enabled button with this label, after setting inputs of its form by name.
+const click = (label, values = {}) => js(`(() => {
+  const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled);
+  if (!button) return "no enabled button: " + ${JSON.stringify(label)};
+  for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+    const input = button.form.querySelector('[name="' + name + '"]');
+    const proto = input.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  button.click();
+  return "clicked";
+})()`);
+// Wait on the open page, which reloads itself, until its text matches.
+const until = async (what, pattern, seconds = 240) => {
+  for (let i = 0; i < seconds; i++) {
+    if (pattern.test(await text())) { console.log("ok   " + what); return; }
+    await sleep(1000);
+  }
+  throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
+};
+const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
+try {
+  await open("/");
+  expect("index lists the desks", /Originator[\s\S]*Fund \(creditor\)[\s\S]*Second investor[\s\S]*Borrower[\s\S]*Stablecoin authority[\s\S]*Network/.test(await text()));
+  await shot("index");
+
+  await open("/originator");
+  const before = ((await text()).match(/Loan and bond/g) ?? []).length;
+  console.log(await click("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
+  await until("originator desk shows the proposed loan without a reload", /Proposed\. Waiting for the borrower to accept/);
+  expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
+  expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
+  await shot("originator");
+
+  await open("/fund");
+  expect("the first fund does not see a loan proposed to the investor", !/\b120\b/.test(await text()));
+  await open("/authority");
+  expect("the authority desk shows no loan", /Loans and bonds known\s*None/.test(await text()) && !/Loan and bond/.test(await text()));
+  await shot("authority");
+
+  // the investor's desk is open while the borrower acts in another tab of the same demo
+  await open("/borrower");
+  await until("borrower desk shows the proposal", /Proposed by the originator\. Not accepted yet/);
+  console.log(await click("Accept the terms"));
+  await until("borrower desk shows the acceptance", /Accepted\. Watching the chain for the loan note/);
+  await shot("borrower");
+
+  await open("/originator");
+  await until("originator desk learnt of the acceptance", /Accepted by the borrower\. The bond is not issued/);
+  console.log(await click("Issue the bond"));
+  await until("originator desk shows the running step", /Running: Issue the bond/, 20);
+  await open("/investor");
+  expect("another desk sees only that a step runs", /Another desk's step is running/.test(await text()) && !/Issue the bond/.test(await text()));
+  await until("investor desk shows the issue note by itself, without a reload", /The issue note is on-chain\. Filling it pays the principal/);
+  expect("investor can fund", /Fund the loan/.test(await text()));
+  await shot("investor");
+  console.log(await click("Fund the loan"));
+  await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
+
+  await open("/authority");
+  await until("authority sees a sealed note", /Seen, not decrypted/);
+  console.log(await click("Decrypt everything not yet decrypted"));
+  await until("authority decrypted the loan note", /120 sent by Second investor/);
+  expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
+  await shot("authority-decrypted");
+
+  await open("/network");
+  expect("timeline lists the steps", /faucet-mints-bond-into-issue-note[\s\S]*originator-sends-mint-note/.test(await text()));
+  expect("messages list who told whom", /Originator → Borrower: terms/.test(await text()) && /Borrower → Originator: acceptance/.test(await text()));
+  await shot("network");
+  await open("/holder");
+  await shot("holder");
+  console.log("ui passed");
+} finally {
+  ws.close(); chrome.kill();
+}
