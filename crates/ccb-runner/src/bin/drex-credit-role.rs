@@ -83,6 +83,15 @@ enum Command {
         #[arg(long, default_value = "0.0.0.0:57331")]
         listen: SocketAddr,
     },
+    /// Call this role's own API with its own token, from inside its container.
+    Call {
+        #[arg(long)]
+        state: PathBuf,
+        /// GET or POST.
+        method: String,
+        /// For example /state or /actions/claim.
+        path: String,
+    },
     /// Send a peer two messages this role may not send, and require that it rejects both.
     CheckForgery {
         role: String,
@@ -130,6 +139,11 @@ async fn main() -> Result<()> {
             state,
             listen,
         } => web::observe(&public, &state, listen).await,
+        Command::Call {
+            state,
+            method,
+            path,
+        } => web::call(&state, &method, &path).await,
         Command::CheckForgery { role, state } => web::check_forgery(&role, &state).await,
     }
 }

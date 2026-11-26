@@ -50,7 +50,7 @@ FROM build AS build-credit
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked \
-    build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api
+    build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
 
 FROM build AS build-issuer-api
 RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -130,3 +130,19 @@ RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit-web
 COPY --from=build-credit /out/bin/drex-credit-api /usr/local/bin/drex-credit-api
 USER 10001:11000
 ENTRYPOINT ["drex-credit-api"]
+
+FROM runtime AS credit-role
+# One image for every role of the credit demo. Each role runs under its own user, and only that
+# user can enter the role's state directory. A role shares its enrolment directory with the
+# provisioner's group, and its token directory with its own desk.
+RUN set -e; uid=11011; \
+    for role in originator creditor investor borrower authority holder recovery observer; do \
+      install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role"; \
+      install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role"; \
+      install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role"; \
+      uid=$((uid + 1)); \
+    done; \
+    install -d -m 0700 -o 10001 -g 11010 /var/lib/lift/credit-provision
+COPY --from=build-credit /out/bin/drex-credit-role /usr/local/bin/drex-credit-role
+USER 11011:11010
+ENTRYPOINT ["drex-credit-role"]

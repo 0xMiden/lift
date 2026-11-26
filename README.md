@@ -317,6 +317,58 @@ docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
 node verification/credit-web/ui.mjs http://localhost:3110 <directory for screenshots>
 ```
 
+## Credit issuance with one backend per role
+
+`make credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `make credit-web-up`.
+
+```sh
+make credit-roles-up       # network, enrolment, eight backends and eight desks
+make credit-roles-claim    # each account holder claims the starting balance the issuer minted
+make credit-roles-check    # keys, storage, API and desk isolation
+make credit-roles-verify   # every scenario through the role APIs, with a restart and forged messages
+make credit-roles-down
+```
+
+| Desk | Local URL | Backend service | User |
+| --- | --- | --- | --- |
+| Originator | [3121](http://localhost:3121) | `credit-originator` | 11011 |
+| Fund (creditor) | [3122](http://localhost:3122) | `credit-creditor` | 11012 |
+| Second investor | [3123](http://localhost:3123) | `credit-investor` | 11013 |
+| Borrower | [3124](http://localhost:3124) | `credit-borrower` | 11014 |
+| Stablecoin authority | [3125](http://localhost:3125) | `credit-authority` | 11015 |
+| Account holder | [3126](http://localhost:3126) | `credit-holder` | 11016 |
+| Network | [3127](http://localhost:3127) | `credit-observer` | 11018 |
+| Recovery account | [3128](http://localhost:3128) | `credit-recovery` | 11017 |
+
+All of them run one binary, `drex-credit-role`, as `serve <role>` or `observe`. A desk is the `credit` app with `CREDIT_DESK` set: it serves that one desk at its root and nothing else. It shares a network with its own backend only, so it cannot reach another role's API, the node or the other desks, and it presents its backend's token, which it reads from a volume only the two mount. The backends publish no host port. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs)
+
+The **network desk is a keyless observer**. Its backend has no account, no key and no contact of any role. It is given the chain's identity and the address of the public stablecoin faucet, reads blocks from the public RPC and shows what they hold: which accounts had transactions and how many notes each consumed, the headers of created notes with the script of a public one (MINT, BURN, P2ID, fee), totals, and the stablecoin's supply. It shows no message between roles and no role's private state. [Observer](crates/ccb-runner/src/credit/web/observer.rs)
+
+### Enrolment
+
+Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <role>`): it creates its wallet, message keys and API token in its own volume and publishes its contact. A provisioner that holds the genesis distributor and no role's key funds the seven wallets in one transaction and hands every role the same directory of contacts. The authority deploys the stablecoin faucet and the originator the bond faucet, each from its own wallet, and the authority mints the starting balances. A role and the provisioner exchange files in that role's enrolment volume, which no other role and no running backend mounts. [Enrolment](crates/ccb-runner/src/credit/web/enroll.rs)
+
+### Messages between backends
+
+A role tells another something by `POST /messages` on the recipient's backend, with the envelope the LIFT participants use: signed with the sender's Ed25519 key and encrypted to the recipient's X25519 key, under its own domain. The envelope's tag names the kind of message and the role that claims to send it, and the signature covers the chain, the tag, the recipient's key and the payload. A backend opens an envelope only if that role may send that kind to it and the signature verifies under the key enrolled for that role. It then checks that the content is about the enrolled accounts. [Transport](crates/ccb-runner/src/credit/web/transport.rs)
+
+| Message | Accepted from | By |
+| --- | --- | --- |
+| `terms` | originator | borrower, fund, second investor |
+| `acceptance` | borrower | originator |
+| `sale-offer` | a fund | the other fund |
+| `payment` | authority (a mint), or any account holder | any other account holder |
+
+The authority accepts no message. A role seals a message into its outbox before sending it and sends it again until the recipient acknowledges it, and a recipient applies an envelope once, so a backend that is down or in the middle of a step only delays a message.
+
+### State and restarts
+
+A backend saves what its role knows to `role-state.json` in its volume after every step and every message: its loans with their terms and the notes it found, the notes it was told about and has not claimed, the envelopes it applied, and for the authority its read cursor, the notes it saw and which it decrypted, its mints and what it confiscated and has not re-minted. The wallet's SDK store, the outbox and the inbox are in the same volume. A restart resumes from there.
+
+A step that is running when its backend stops is not resumed, and its transaction is not journalled for replay. The wallet's store keeps the transaction and the next sync settles it. From the chain the role then recovers that a MINT note was already sent, that a fund holds a bond it paid for, that a loan note was consumed and which notes in its inbox were claimed. It does not recover a repayment or a sale note sent just before the stop, a repayment accepted just before the stop, or the amount of a confiscation whose re-mint is pending. The list of finished steps and the transaction log shown at a desk are in memory and start empty.
+
+Different roles act at the same time. One step runs at a time per role.
+
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.

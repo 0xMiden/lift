@@ -1,0 +1,359 @@
+# The credit demo with one backend and one desk per role. Use it on top of compose.yaml,
+# compose.override.yaml and compose.roles.yaml, as `make credit-roles-up` does.
+#
+# Every role runs under its own user with its own private volume, which holds its wallet, its
+# keys, its message identity and its API token. No container mounts another role's volume. A
+# desk reaches only its own backend, on a network the two share with nobody, and presents that
+# backend's token, which it reads from a volume only the two mount.
+
+x-credit-runner: &credit-runner
+  build: {context: ., dockerfile: Dockerfile.roles, target: credit-role}
+  image: ${COMPOSE_PROJECT_NAME}-credit-role
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment:
+    LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+
+# Prepares a role in its volume and exits. Only this container and the provisioner mount the
+# role's enrolment volume.
+x-credit-bootstrap: &credit-bootstrap
+  <<: *credit-runner
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      umask 077
+      exec drex-credit-role bootstrap "$$1" --rpc "$$LIFT_RPC_URL" \
+        --state "/var/lib/lift/credit-roles/$$1" \
+        --enrollment "/var/lib/lift/credit-enrollment/$$1" \
+        --url "http://credit-$$1:57331"
+    - sh
+
+x-credit-role: &credit-role
+  <<: *credit-runner
+  entrypoint:
+    - sh
+    - -ec
+    - |
+      umask 077
+      install -m 0444 "/var/lib/lift/credit-roles/$$1/api.token" "/var/lib/lift/credit-token/$$1/api.token"
+      exec drex-credit-role serve "$$1" --rpc "$$LIFT_RPC_URL" --state "/var/lib/lift/credit-roles/$$1"
+    - sh
+  healthcheck:
+    test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57331"]
+    interval: 2s
+    timeout: 2s
+    retries: 3
+    start_period: 2m
+
+x-credit-desk: &credit-desk
+  build: {context: ./frontends, args: {APP: credit}}
+  image: ${COMPOSE_PROJECT_NAME}-credit-desk
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  credit-bootstrap-originator:
+    <<: *credit-bootstrap
+    user: "11011:11010"
+    command: [originator]
+    volumes:
+      - credit-originator-state:/var/lib/lift/credit-roles/originator
+      - credit-originator-enrollment:/var/lib/lift/credit-enrollment/originator
+
+  credit-originator:
+    <<: *credit-role
+    user: "11011:11010"
+    command: [originator]
+    networks: [default, credit-desk-originator]
+    volumes:
+      - credit-originator-state:/var/lib/lift/credit-roles/originator
+      - credit-originator-token:/var/lib/lift/credit-token/originator
+
+  credit-originator-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: originator
+      PARTICIPANT_API_URL: http://credit-originator:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-originator]
+    ports: ["127.0.0.1:3121:3000"]
+    volumes:
+      - credit-originator-token:/run/credit-token:ro
+
+  credit-bootstrap-creditor:
+    <<: *credit-bootstrap
+    user: "11012:11010"
+    command: [creditor]
+    volumes:
+      - credit-creditor-state:/var/lib/lift/credit-roles/creditor
+      - credit-creditor-enrollment:/var/lib/lift/credit-enrollment/creditor
+
+  credit-creditor:
+    <<: *credit-role
+    user: "11012:11010"
+    command: [creditor]
+    networks: [default, credit-desk-creditor]
+    volumes:
+      - credit-creditor-state:/var/lib/lift/credit-roles/creditor
+      - credit-creditor-token:/var/lib/lift/credit-token/creditor
+
+  credit-creditor-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: fund
+      PARTICIPANT_API_URL: http://credit-creditor:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-creditor]
+    ports: ["127.0.0.1:3122:3000"]
+    volumes:
+      - credit-creditor-token:/run/credit-token:ro
+
+  credit-bootstrap-investor:
+    <<: *credit-bootstrap
+    user: "11013:11010"
+    command: [investor]
+    volumes:
+      - credit-investor-state:/var/lib/lift/credit-roles/investor
+      - credit-investor-enrollment:/var/lib/lift/credit-enrollment/investor
+
+  credit-investor:
+    <<: *credit-role
+    user: "11013:11010"
+    command: [investor]
+    networks: [default, credit-desk-investor]
+    volumes:
+      - credit-investor-state:/var/lib/lift/credit-roles/investor
+      - credit-investor-token:/var/lib/lift/credit-token/investor
+
+  credit-investor-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: investor
+      PARTICIPANT_API_URL: http://credit-investor:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-investor]
+    ports: ["127.0.0.1:3123:3000"]
+    volumes:
+      - credit-investor-token:/run/credit-token:ro
+
+  credit-bootstrap-borrower:
+    <<: *credit-bootstrap
+    user: "11014:11010"
+    command: [borrower]
+    volumes:
+      - credit-borrower-state:/var/lib/lift/credit-roles/borrower
+      - credit-borrower-enrollment:/var/lib/lift/credit-enrollment/borrower
+
+  credit-borrower:
+    <<: *credit-role
+    user: "11014:11010"
+    command: [borrower]
+    networks: [default, credit-desk-borrower]
+    volumes:
+      - credit-borrower-state:/var/lib/lift/credit-roles/borrower
+      - credit-borrower-token:/var/lib/lift/credit-token/borrower
+
+  credit-borrower-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: borrower
+      PARTICIPANT_API_URL: http://credit-borrower:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-borrower]
+    ports: ["127.0.0.1:3124:3000"]
+    volumes:
+      - credit-borrower-token:/run/credit-token:ro
+
+  credit-bootstrap-authority:
+    <<: *credit-bootstrap
+    user: "11015:11010"
+    command: [authority]
+    volumes:
+      - credit-authority-state:/var/lib/lift/credit-roles/authority
+      - credit-authority-enrollment:/var/lib/lift/credit-enrollment/authority
+
+  credit-authority:
+    <<: *credit-role
+    user: "11015:11010"
+    command: [authority]
+    networks: [default, credit-desk-authority]
+    volumes:
+      - credit-authority-state:/var/lib/lift/credit-roles/authority
+      - credit-authority-token:/var/lib/lift/credit-token/authority
+
+  credit-authority-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: authority
+      PARTICIPANT_API_URL: http://credit-authority:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-authority]
+    ports: ["127.0.0.1:3125:3000"]
+    volumes:
+      - credit-authority-token:/run/credit-token:ro
+
+  credit-bootstrap-holder:
+    <<: *credit-bootstrap
+    user: "11016:11010"
+    command: [holder]
+    volumes:
+      - credit-holder-state:/var/lib/lift/credit-roles/holder
+      - credit-holder-enrollment:/var/lib/lift/credit-enrollment/holder
+
+  credit-holder:
+    <<: *credit-role
+    user: "11016:11010"
+    command: [holder]
+    networks: [default, credit-desk-holder]
+    volumes:
+      - credit-holder-state:/var/lib/lift/credit-roles/holder
+      - credit-holder-token:/var/lib/lift/credit-token/holder
+
+  credit-holder-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: holder
+      PARTICIPANT_API_URL: http://credit-holder:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-holder]
+    ports: ["127.0.0.1:3126:3000"]
+    volumes:
+      - credit-holder-token:/run/credit-token:ro
+
+  credit-bootstrap-recovery:
+    <<: *credit-bootstrap
+    user: "11017:11010"
+    command: [recovery]
+    volumes:
+      - credit-recovery-state:/var/lib/lift/credit-roles/recovery
+      - credit-recovery-enrollment:/var/lib/lift/credit-enrollment/recovery
+
+  credit-recovery:
+    <<: *credit-role
+    user: "11017:11010"
+    command: [recovery]
+    networks: [default, credit-desk-recovery]
+    volumes:
+      - credit-recovery-state:/var/lib/lift/credit-roles/recovery
+      - credit-recovery-token:/var/lib/lift/credit-token/recovery
+
+  credit-recovery-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: recovery
+      PARTICIPANT_API_URL: http://credit-recovery:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-recovery]
+    ports: ["127.0.0.1:3128:3000"]
+    volumes:
+      - credit-recovery-token:/run/credit-token:ro
+
+  # Funds the enrolled wallets from the genesis distributor and hands every role the same
+  # directory of public contacts. It holds the distributor's key and no role's key.
+  credit-provision:
+    <<: *credit-runner
+    user: "10001:11010"
+    volumes:
+      - credit-provision-state:/var/lib/lift/credit-provision
+      - credit-originator-enrollment:/var/lib/lift/credit-enrollment/originator
+      - credit-creditor-enrollment:/var/lib/lift/credit-enrollment/creditor
+      - credit-investor-enrollment:/var/lib/lift/credit-enrollment/investor
+      - credit-borrower-enrollment:/var/lib/lift/credit-enrollment/borrower
+      - credit-authority-enrollment:/var/lib/lift/credit-enrollment/authority
+      - credit-holder-enrollment:/var/lib/lift/credit-enrollment/holder
+      - credit-recovery-enrollment:/var/lib/lift/credit-enrollment/recovery
+      - credit-observer-enrollment:/var/lib/lift/credit-enrollment/observer
+      - type: volume
+        source: node-data
+        target: /distributor
+        read_only: true
+        volume:
+          subpath: usdcx
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        umask 077
+        exec drex-credit-role provision --rpc "$$LIFT_RPC_URL" \
+          --state /var/lib/lift/credit-provision \
+          --enrollments /var/lib/lift/credit-enrollment \
+          --funding-account /distributor/distributor.genesis.mac
+
+  # The network desk's backend. It has no key and no account, and is given only the chain's
+  # identity and the address of the public stablecoin faucet.
+  credit-observer:
+    <<: *credit-runner
+    user: "11018:11010"
+    networks: [default, credit-desk-observer]
+    volumes:
+      - credit-observer-state:/var/lib/lift/credit-roles/observer
+      - credit-observer-token:/var/lib/lift/credit-token/observer
+      - credit-observer-enrollment:/var/lib/lift/credit-enrollment/observer:ro
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        umask 077
+        token=/var/lib/lift/credit-roles/observer/api.token
+        test -s "$$token" || od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$$token"
+        install -m 0444 "$$token" /var/lib/lift/credit-token/observer/api.token
+        exec drex-credit-role observe --state /var/lib/lift/credit-roles/observer \
+          --public /var/lib/lift/credit-enrollment/observer/public.json
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57331"]
+      interval: 2s
+      timeout: 2s
+      retries: 3
+      start_period: 2m
+
+  credit-observer-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: network
+      PARTICIPANT_API_URL: http://credit-observer:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+    networks: [credit-desk-observer]
+    ports: ["127.0.0.1:3127:3000"]
+    volumes:
+      - credit-observer-token:/run/credit-token:ro
+
+networks:
+  credit-desk-originator:
+  credit-desk-creditor:
+  credit-desk-investor:
+  credit-desk-borrower:
+  credit-desk-authority:
+  credit-desk-holder:
+  credit-desk-recovery:
+  credit-desk-observer:
+
+volumes:
+  credit-provision-state:
+  credit-originator-state:
+  credit-originator-token:
+  credit-originator-enrollment:
+  credit-creditor-state:
+  credit-creditor-token:
+  credit-creditor-enrollment:
+  credit-investor-state:
+  credit-investor-token:
+  credit-investor-enrollment:
+  credit-borrower-state:
+  credit-borrower-token:
+  credit-borrower-enrollment:
+  credit-authority-state:
+  credit-authority-token:
+  credit-authority-enrollment:
+  credit-holder-state:
+  credit-holder-token:
+  credit-holder-enrollment:
+  credit-recovery-state:
+  credit-recovery-token:
+  credit-recovery-enrollment:
+  credit-observer-state:
+  credit-observer-token:
+  credit-observer-enrollment:

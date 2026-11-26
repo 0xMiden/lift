@@ -71,7 +71,7 @@ use self::{
 pub use self::{
     enroll::{bootstrap, provision},
     observer::observe,
-    role::{check_forgery, serve},
+    role::{call, check_forgery, serve},
 };
 use super::{Event, Net, Stablecoin};
 use crate::files::private_dir;

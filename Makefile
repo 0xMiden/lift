@@ -118,3 +118,36 @@ credit-web-up: $(ROLE_TOKEN)
 
 credit-web-down: $(ROLE_TOKEN)
 	@$(CREDIT_WEB) rm --stop --force credit-web credit-api
+
+# The credit demo with one backend and one desk per role, on http://127.0.0.1:3121 to 3128.
+CREDIT_PARTIES = originator creditor investor borrower authority holder recovery
+CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES)) credit-observer
+CREDIT_BOOTSTRAP = $(addprefix credit-bootstrap-,$(CREDIT_PARTIES))
+CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
+.PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down
+credit-roles-up: $(ROLE_TOKEN)
+	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
+	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_BOOTSTRAP)
+	@$(CREDIT_ROLES) run --rm --no-deps -T credit-provision
+	@set -e; for service in $(CREDIT_BOOTSTRAP); do \
+		id=$$($(CREDIT_ROLES) ps --all --quiet "$$service"); \
+		test "$$(docker wait "$$id")" = 0; \
+	done
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build --wait --wait-timeout 420 $(CREDIT_BACKENDS)
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(addsuffix -web,$(CREDIT_BACKENDS))
+	@$(CREDIT_ROLES) ps $(CREDIT_BACKENDS)
+
+# The issuer mints the starting balances at enrolment. Each account holder claims its own:
+# at its desk, or here, where each backend is asked from inside its own container.
+credit-roles-claim: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/credit-roles/claim-starting.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-verify: $(ROLE_TOKEN)
+	@$(ROLE_ENV) bash verification/credit-roles/drive.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+credit-roles-down: $(ROLE_TOKEN)
+	@$(CREDIT_ROLES) rm --stop --force $(addsuffix -web,$(CREDIT_BACKENDS)) $(CREDIT_BACKENDS) $(CREDIT_BOOTSTRAP)

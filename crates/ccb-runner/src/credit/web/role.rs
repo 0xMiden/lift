@@ -679,9 +679,9 @@ async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> Status
     }
 }
 
-/// Show that the peers authenticate their messages: this role seals terms for a fund, once
-/// under its own role and once claiming to be the originator, and the fund must reject both.
-/// The originator itself, which may send terms, claims to be the borrower in an acceptance.
+/// Show that the peers authenticate their messages: this role, which may not send terms,
+/// seals terms for a fund, once under its own role and once claiming to be the originator. The
+/// fund must reject both.
 pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
     let role = Role::parse(role).with_context(|| format!("there is no role `{role}`"))?;
     let messenger = Messenger::load(state, role)?;
@@ -698,20 +698,15 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
             salt: rand::random(),
         },
     };
-    let acceptance = Message::Acceptance {
-        loan: rand::random(),
-    };
-    let forgeries = match role {
-        Role::Originator => vec![(Role::Borrower, Role::Originator, &acceptance)],
-        _ => vec![
-            (role, Role::Creditor, &terms),
-            (Role::Originator, Role::Creditor, &terms),
-        ],
-    };
-    for (claimed, to, message) in forgeries {
-        if to == role {
-            continue;
-        }
+    ensure!(
+        !Message::allowed("terms", role, Role::Creditor),
+        "the {} may send terms, so this check proves nothing",
+        role.name()
+    );
+    for (claimed, to, message) in [
+        (role, Role::Creditor, &terms),
+        (Role::Originator, Role::Creditor, &terms),
+    ] {
         let envelope = messenger.seal_as(claimed, to, message)?;
         let status = messenger.post(to, envelope).await?;
         ensure!(
@@ -730,5 +725,22 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
             claimed.name()
         );
     }
+    Ok(())
+}
+
+/// Call this role's own API from inside its container, with its own token, and print the
+/// answer. For the operator's scripts: no other container holds the token.
+pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
+    let token = fs::read_to_string(state.join(drex_participant::API_TOKEN_FILE))?;
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(format!("http://127.0.0.1:57331{path}"))
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .body(Bytes::new())?;
+    let (status, body) = drex_participant::http::HttpClient::default()
+        .send(request, Duration::from_secs(20))
+        .await?;
+    println!("{}", String::from_utf8_lossy(&body));
+    ensure!(status.is_success(), "the API answered {status}");
     Ok(())
 }

@@ -17,6 +17,11 @@ import {
 import { participantApi } from "./api";
 import { AutoRefresh, Step } from "./controls";
 
+// With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
+// it, the app serves every desk from the single backend that plays all roles.
+export const only = process.env.CREDIT_DESK || null;
+const split = Boolean(only);
+
 // One desk per role. `roles` are the roles of the API's state the desk may read: a desk never
 // renders another role's part of the state.
 export const desks = {
@@ -57,15 +62,28 @@ export const desks = {
   },
   holder: {
     name: "Account holder",
-    title: "Holder and recovery accounts",
-    about: "The public account the authority can block and seize from, and the recovery account that receives re-minted funds.",
-    roles: ["holder", "recovery"],
+    title: split ? "Holder account" : "Holder and recovery accounts",
+    about: split
+      ? "A public account, which the authority can block and seize from."
+      : "The public account the authority can block and seize from, and the recovery account that receives re-minted funds.",
+    roles: split ? ["holder"] : ["holder", "recovery"],
     Icon: Wallet,
   },
+  ...(split && {
+    recovery: {
+      name: "Recovery account",
+      title: "Recovery account",
+      about: "The public account that receives what the authority re-mints after a confiscation.",
+      roles: ["recovery"],
+      Icon: Wallet,
+    },
+  }),
   network: {
     name: "Network",
     title: "Network and timeline",
-    about: "What anyone reads from the chain, every executed step with its transaction and block, and the demo's controls.",
+    about: split
+      ? "What anyone reads from the chain, without any key: blocks, transactions, note headers and public state."
+      : "What anyone reads from the chain, every executed step with its transaction and block, and the demo's controls.",
     roles: ["network"],
     Icon: Activity,
   },
@@ -344,7 +362,7 @@ function Originator({ view, submit, example }) {
             {examples.map((terms, index) => (
               <span key={terms.label}>
                 {index > 0 && " · "}
-                <a href={`/originator?principal=${terms.principal}&interest=${terms.interest}&creditor=${terms.creditor}`}>
+                <a href={`?principal=${terms.principal}&interest=${terms.interest}&creditor=${terms.creditor}`}>
                   {terms.label}
                 </a>
               </span>
@@ -379,6 +397,99 @@ function Party({ view, role, submit, targets, Icon }) {
         empty={role === "investor" ? "No loan proposed or offered to this fund yet" : "No loan proposed to this account yet"}
       />
       <WalletPanel view={view} role={role} submit={submit} targets={targets} title="Payments outside a loan" />
+    </>
+  );
+}
+
+// One public account's own desk, in the layout with a backend per role.
+function PublicAccount({ view, role, submit }) {
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Wallet} label="Stablecoin balance" amount={units(view.balance)} foot="A public account: its balance is readable on-chain" />
+        <Account title="Account details">
+          <Fact label="Account ID">
+            <Identifier value={view.account} />
+          </Fact>
+        </Account>
+      </section>
+      <WalletPanel view={view} role={role} submit={submit} targets={[]} title="Wallet" />
+    </>
+  );
+}
+
+// What the keyless observer read from the blocks.
+function Observer({ view }) {
+  const blocks = [...view.blocks].reverse();
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero
+          Icon={Activity}
+          label="Chain tip"
+          amount={quantity.format(view.block)}
+          foot={`Blocks ${quantity.format(view.readFrom)}–${quantity.format(view.readThrough)} read with no key`}
+        />
+        <Account title="Public state and totals">
+          <Fact label="Stablecoin faucet">
+            <Identifier value={short(view.stablecoinFaucet)} />
+          </Fact>
+          <Fact label="Stablecoin supply">{units(view.supply)}</Fact>
+          <Fact label="Transactions">{quantity.format(view.transactions)}</Fact>
+          <Fact label="Private notes created">{quantity.format(view.privateNotes)}</Fact>
+          <Fact label="Public notes created">{quantity.format(view.publicNotes)}</Fact>
+          <Fact label="Notes consumed">{quantity.format(view.consumedNotes)}</Fact>
+        </Account>
+      </section>
+      {view.error && (
+        <div className="notice failed" role="alert">
+          <CircleAlert size={17} />
+          The observer could not read the chain: {view.error}
+        </div>
+      )}
+      <div className="notice">
+        <Eye size={17} />
+        This desk has no key, no account and no message from any role. A private account shows as an ID whose state is
+        a commitment, and a private note as a header: who created it, and whether it carries an attachment. Terms,
+        amounts, recipients and what the desks tell each other are not on the chain.
+      </div>
+      <section aria-label="Blocks">
+        <Heading>Blocks with transactions</Heading>
+        <div className="records">
+          {blocks.map((block) => (
+            <article className="record" key={block.number}>
+              <div className="record-top">
+                <div className="record-name">
+                  <span className="tile">
+                    <Layers size={20} />
+                  </span>
+                  <div>
+                    <h3>Block {quantity.format(block.number)}</h3>
+                    <code>
+                      {block.transactions.length} transaction(s), {block.notes.length} note(s) created
+                    </code>
+                  </div>
+                </div>
+              </div>
+              <dl className="details">
+                {block.transactions.map((tx) => (
+                  <Fact key={tx.id} label={tx.public ? "Public account" : "Private account"}>
+                    <Identifier value={short(tx.account)} /> consumed {tx.consumed} note(s) in transaction{" "}
+                    <Identifier value={short(tx.id)} />
+                  </Fact>
+                ))}
+                {block.notes.map((note) => (
+                  <Fact key={note.id} label={note.private ? "Private note" : `Public note${note.script ? ` (${note.script})` : ""}`}>
+                    <Identifier value={short(note.id)} /> created by <Identifier value={short(note.sender)} />
+                    {note.private && note.attachments ? ", with an encrypted attachment" : ""}
+                  </Fact>
+                ))}
+              </dl>
+            </article>
+          ))}
+          {!blocks.length && <Empty Icon={Activity}>No transaction read yet</Empty>}
+        </div>
+      </section>
     </>
   );
 }
@@ -680,7 +791,10 @@ function Network({ view, state, submit }) {
 async function load() {
   try {
     const state = await (await participantApi("/state")).json();
-    if (state.service !== "credit-demo") throw new Error("This app is connected to a different backend.");
+    const expected = split ? ["credit-role", "credit-observer"] : ["credit-demo"];
+    if (!expected.includes(state.service)) throw new Error("This app is connected to a different backend.");
+    state.results ??= [];
+    state.log ??= [];
     return { state };
   } catch (cause) {
     return { error: cause.message };
@@ -711,11 +825,19 @@ function Shell({ name, online, synced, children }) {
         </div>
       </header>
       <main>{children}</main>
-      <footer>
-        This is a demo. One backend process plays every party and holds all of their keys, exactly as the{" "}
-        <code>drex-credit-e2e</code> runner does. Each desk shows only what its role knows, and every step is a real
-        transaction on the network. The scenario lives in memory: restarting the backend starts a fresh one.
-      </footer>
+      {split ? (
+        <footer>
+          This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
+          desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
+          network.
+        </footer>
+      ) : (
+        <footer>
+          This is a demo. One backend process plays every party and holds all of their keys, exactly as the{" "}
+          <code>drex-credit-e2e</code> runner does. Each desk shows only what its role knows, and every step is a real
+          transaction on the network. The scenario lives in memory: restarting the backend starts a fresh one.
+        </footer>
+      )}
     </>
   );
 }
@@ -783,7 +905,7 @@ export default async function CreditDesk({ desk, example }) {
 
   const view = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
   // each role's backend state follows the chain by itself; the page says how far it got
-  const syncs = view ? roles.map((role) => view[role].sync).filter(Boolean) : [];
+  const syncs = view ? roles.map((role) => view[role]?.sync).filter(Boolean) : [];
   const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
   return (
     <Shell name={name} online={Boolean(state)} synced={synced}>
@@ -816,9 +938,20 @@ export default async function CreditDesk({ desk, example }) {
       {view && desk === "borrower" && (
         <Party view={view.borrower} role="borrower" submit={submit} targets={["creditor", "investor"]} Icon={Wallet} />
       )}
-      {view && desk === "holder" && <Holder holder={view.holder} recovery={view.recovery} submit={submit} />}
+      {state?.undelivered > 0 && (
+        <div className="notice" role="status">
+          <Mail size={17} />
+          {state.undelivered} message(s) from this desk have not been acknowledged by their recipient yet. They are sent
+          again until they are.
+        </div>
+      )}
+      {view && desk === "holder" && !split && <Holder holder={view.holder} recovery={view.recovery} submit={submit} />}
+      {view && split && (desk === "holder" || desk === "recovery") && (
+        <PublicAccount view={view[desk]} role={desk} submit={submit} />
+      )}
+      {view && desk === "network" && split && <Observer view={view.network} />}
       {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
-      {view && desk === "network" && <Network view={view.network} state={state} submit={submit} />}
+      {view && desk === "network" && !split && <Network view={view.network} state={state} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>
           <section aria-label="Timeline">
