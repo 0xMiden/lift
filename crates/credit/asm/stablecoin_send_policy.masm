@@ -1,121 +1,22 @@
 # The send policy of the stablecoin in the credit issuance flow.
 #
-# It is the policy `stablecoin_send_policy` of the protocol's credit issuance test (protocol
-# PR 4277): the native account check of the basic blocklist policy, the native account check of
-# the supply restriction policy, then the encrypted assets policy, whose attachment list is the
-# output of the composed policy.
-#
-# STAND-IN. The pinned protocol revision (20a6bb42) predates PR 4277, which adds
-# `miden::standards::faucets::policies::transfer::supply_restriction_policy::check_native_account`.
-# At the pinned revision the same check exists only inside that module's `check_send_policy`,
-# which consumes the note index and returns no attachment, so it cannot be composed with the
-# encrypted assets policy. `supply_restriction_check_native_account` and
-# `assert_restricted_amount_not_sent` below reproduce the two procedures of the PR from the
-# public procedures of the pinned revision. Once the pin includes PR 4277, delete both and
-# `exec.supply_restriction_policy::check_native_account` instead.
+# It is the policy `stablecoin_send_policy` of the protocol's credit issuance test: the native
+# account check of the basic blocklist policy, the native account check of the supply restriction
+# policy, then the encrypted assets policy, whose attachment list is the output of the composed
+# policy.
 
-use miden::protocol::account_id
-use miden::protocol::active_account
-use miden::protocol::native_account
-use miden::standards::assets::fungible_asset
-use miden::standards::expiration
 use miden::standards::faucets::policies::transfer::basic_blocklist
 use miden::standards::faucets::policies::transfer::encrypted_assets
-use miden::standards::faucets::policies::transfer::supply_restriction
+use miden::standards::faucets::policies::transfer::supply_restriction_policy
 
-# The message of the upstream error, so the error code is the upstream one.
-const ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE = "transfer exceeds the balance of the account that is neither frozen nor confiscated"
-
-#! Rejects notes created by a blocked account and notes that spend frozen or confiscated
-#! amounts, and returns the encrypted asset attachment of a private note.
-#!
 #! Inputs:  [note_idx, pad(15)]
 #! Outputs: [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
-#!
-#! Invocation: call
 @account_procedure
 pub proc check_send_policy
     exec.basic_blocklist::check_native_account
-    exec.supply_restriction_check_native_account
+    exec.supply_restriction_policy::check_native_account
     # => [note_idx, pad(15)]
 
     exec.encrypted_assets::check_send_policy
     # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
-end
-
-#! STAND-IN for `supply_restriction_policy::check_native_account` of protocol PR 4277.
-#!
-#! Asserts that the transaction does not spend frozen or confiscated amounts of the native
-#! account on the issuing faucet. The issuing faucet itself is exempt. Limits the transaction's
-#! expiration to the standards default delta after the reference block.
-#!
-#! Inputs:  []
-#! Outputs: []
-#!
-#! Invocation: exec
-proc supply_restriction_check_native_account
-    exec.expiration::apply_default
-    # => []
-
-    exec.native_account::get_id
-    # => [account_id_suffix, account_id_prefix]
-
-    dup.1 dup.1 exec.active_account::get_id exec.account_id::eq
-    # => [is_issuer, account_id_suffix, account_id_prefix]
-
-    # the issuing faucet is exempt
-    if.true
-        drop drop
-        # => []
-    else
-        exec.assert_restricted_amount_not_sent
-        # => []
-    end
-end
-
-#! STAND-IN for the private `assert_restricted_amount_not_sent` of the supply restriction
-#! policy, which the pinned revision does not export.
-#!
-#! Asserts that the account's initial balance plus the amount received in all input notes is at
-#! least its restricted amount plus the amount sent in all output notes created so far.
-#!
-#! Inputs:  [account_id_suffix, account_id_prefix]
-#! Outputs: []
-#!
-#! Invocation: exec
-proc assert_restricted_amount_not_sent
-    # frozen plus confiscated is at most FUNGIBLE_ASSET_MAX_AMOUNT, so the sum cannot wrap around
-    exec.supply_restriction::get_restricted_amounts add
-    # => [restricted]
-
-    # skip summing up the notes for unrestricted accounts
-    dup neq.0
-    # => [is_restricted, restricted]
-
-    if.true
-        exec.active_account::get_id exec.fungible_asset::create_id
-        # => [ASSET_ID, restricted]
-
-        dupw exec.fungible_asset::get_initial_native_account_balance movdn.5
-        # => [ASSET_ID, restricted, initial_balance]
-
-        dupw exec.fungible_asset::get_received_amount
-        # => [received, ASSET_ID, restricted, initial_balance]
-
-        movup.6 add movdn.5
-        # => [ASSET_ID, restricted, initial_balance + received]
-
-        exec.fungible_asset::get_sent_amount
-        # => [sent, restricted, initial_balance + received]
-
-        add
-        # => [sent + restricted, initial_balance + received]
-
-        # assert that initial_balance + received >= sent + restricted
-        gte assert.err=ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
-        # => []
-    else
-        drop
-        # => []
-    end
 end

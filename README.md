@@ -237,11 +237,12 @@ cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-credit-e2e --
 
 The parties run in one process with a separate SDK store and key store each. The originator, creditor, borrower and issuer wallets are private, so the runner checks each one's own copy against the commitment in the block. Both faucets are network accounts that their owner deploys at runtime: the owner funds the new account with USDCx in a public P2ID note and the account's first transaction consumes it. From then on only the network transaction builder executes against them. [Runner](crates/ccb-runner/src/credit/mod.rs) · [Terms and derived notes](crates/credit/src/terms.rs)
 
-Three things differ from the protocol test, each because of the real network.
+Two things differ from the protocol test, each because of the real network.
 
 - **The stablecoin faucet is a network account.** The issuer acts by sending MINT, blocklist and supply restriction notes from its wallet. Those notes are bound to the faucet, and a wallet creating one asks the faucet for the note's fee through the fee manager that only the network account component installs. The network supplies no encryption seed, so the faucet mints into public P2ID notes. Token, policies and manager components are the test's. [Faucets](crates/credit/src/faucets.rs)
 - **The bond scenario uses that stablecoin**, where the test uses an asset without a faucet. The loan note and the repayment note therefore carry the issuer's attachment, which is part of a note's ID. The borrower and the creditor derive each note from the terms, recognize it on-chain by its contents and accept it only if the derived details and the on-chain attachment reproduce the on-chain ID.
-- **`supply_restriction_policy::check_native_account` is a local stand-in.** The pinned protocol revision predates PR 4277, which adds it. The composed send policy reproduces it from public procedures in one file, to be replaced by the upstream procedure after the next protocol bump. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
+
+The stablecoin's send policy is the test's `stablecoin_send_policy`, compiled from the same source. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
 
 ## Network and verification
 

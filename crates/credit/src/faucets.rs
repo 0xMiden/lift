@@ -29,7 +29,7 @@ const SEND_POLICY_COMPONENT: &str = "drex::credit::stablecoin_send_policy";
 pub const ERR_ACCOUNT_IS_BLOCKED: &str = "account is blocked";
 
 /// The message with which the send policy rejects a note that would spend frozen or
-/// confiscated amounts. The local stand-in raises it with the upstream message.
+/// confiscated amounts.
 pub const ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE: &str =
     "transfer exceeds the balance of the account that is neither frozen nor confiscated";
 
@@ -156,8 +156,7 @@ pub fn create_stablecoin_faucet(
 ///
 /// The policy composes the checks of the basic blocklist and supply restriction policies with
 /// the encrypted assets policy. The encrypted assets policy runs last, so the attachment list
-/// it returns is the output of the composed policy. The supply restriction check is a local
-/// stand-in for a procedure the pinned protocol revision lacks (see the MASM source).
+/// it returns is the output of the composed policy.
 pub fn stablecoin_send_policy(issuer_key: EncryptedAssetsIssuerKey) -> Result<SendPolicy> {
     let code = CodeBuilder::default().compile_component_code(
         SEND_POLICY_COMPONENT,

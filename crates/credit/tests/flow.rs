@@ -2,7 +2,7 @@
 //! chain.
 //!
 //! The protocol tests the flow itself. These tests cover what this crate adds or changes:
-//! - the composed send policy with the local stand-in for the supply restriction check: a
+//! - the composed send policy as this crate builds it for a network faucet: a
 //!   blocked sender is rejected, a confiscated amount cannot be spent, and the attachment of a
 //!   private note decrypts with the issuer's key;
 //! - the stablecoin faucet as a network account that the issuer drives with notes sent from its
