@@ -272,7 +272,6 @@ services:
       - credit-authority-enrollment:/var/lib/lift/credit-enrollment/authority
       - credit-holder-enrollment:/var/lib/lift/credit-enrollment/holder
       - credit-recovery-enrollment:/var/lib/lift/credit-enrollment/recovery
-      - credit-observer-enrollment:/var/lib/lift/credit-enrollment/observer
       - type: volume
         source: node-data
         target: /distributor
@@ -288,43 +287,6 @@ services:
           --enrollments /var/lib/lift/credit-enrollment \
           --funding-account /distributor/distributor.genesis.mac
 
-  # The network desk's backend. It has no key and no account, and is given only the chain's
-  # identity and the address of the public stablecoin faucet.
-  credit-observer:
-    <<: *credit-runner
-    user: "11018:11010"
-    networks: [default, credit-desk-observer]
-    volumes:
-      - credit-observer-state:/var/lib/lift/credit-roles/observer
-      - credit-observer-token:/var/lib/lift/credit-token/observer
-      - credit-observer-enrollment:/var/lib/lift/credit-enrollment/observer:ro
-    entrypoint: [sh, -ec]
-    command:
-      - |
-        umask 077
-        token=/var/lib/lift/credit-roles/observer/api.token
-        test -s "$$token" || od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$$token"
-        install -m 0444 "$$token" /var/lib/lift/credit-token/observer/api.token
-        exec drex-credit-role observe --state /var/lib/lift/credit-roles/observer \
-          --public /var/lib/lift/credit-enrollment/observer/public.json
-    healthcheck:
-      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/57331"]
-      interval: 2s
-      timeout: 2s
-      retries: 3
-      start_period: 2m
-
-  credit-observer-web:
-    <<: *credit-desk
-    environment:
-      CREDIT_DESK: network
-      PARTICIPANT_API_URL: http://credit-observer:57331
-      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
-    networks: [credit-desk-observer]
-    ports: ["127.0.0.1:3127:3000"]
-    volumes:
-      - credit-observer-token:/run/credit-token:ro
-
 networks:
   credit-desk-originator:
   credit-desk-creditor:
@@ -333,7 +295,6 @@ networks:
   credit-desk-authority:
   credit-desk-holder:
   credit-desk-recovery:
-  credit-desk-observer:
 
 volumes:
   credit-provision-state:
@@ -358,6 +319,3 @@ volumes:
   credit-recovery-state:
   credit-recovery-token:
   credit-recovery-enrollment:
-  credit-observer-state:
-  credit-observer-token:
-  credit-observer-enrollment:

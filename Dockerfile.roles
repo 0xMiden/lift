@@ -136,7 +136,7 @@ FROM runtime AS credit-role
 # user can enter the role's state directory. A role shares its enrolment directory with the
 # provisioner's group, and its token directory with its own desk.
 RUN set -e; uid=11011; \
-    for role in originator creditor investor borrower authority holder recovery observer; do \
+    for role in originator creditor investor borrower authority holder recovery; do \
       install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role"; \
       install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role"; \
       install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role"; \

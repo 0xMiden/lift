@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { revalidatePath } from "next/cache";
 import {
   Activity,
@@ -18,6 +19,7 @@ import {
 import { participantApi } from "./api";
 import { Brand, Logo } from "./brand";
 import { AutoRefresh, Leave, SignIn, Step } from "./controls";
+import { AccountLink, TransactionLink } from "./midenscan";
 import { leave, locked, signIn, standing } from "./seat";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
@@ -81,15 +83,15 @@ export const desks = {
       Icon: Wallet,
     },
   }),
-  network: {
-    name: "Network",
-    title: "Network and timeline",
-    about: split
-      ? "What anyone reads from the chain, without any key: blocks, transactions, note headers and public state."
-      : "What anyone reads from the chain, every executed step with its transaction and block, and the demo's controls.",
-    roles: ["network"],
-    Icon: Activity,
-  },
+  ...(!split && {
+    network: {
+      name: "Network",
+      title: "Network and timeline",
+      about: "What anyone reads from the chain, every executed step with its transaction and block, and the demo's controls.",
+      roles: ["network"],
+      Icon: Activity,
+    },
+  }),
 };
 
 const names = {
@@ -152,8 +154,10 @@ const action = (view, name) => view.actions.find((candidate) => candidate.name =
 
 // Where a bond is, in words. The originator reads this from the chain with its own key.
 function bondPlace(bond) {
-  const who = (role, account) =>
-    role ? names[role] : account ? `account ${short(account)}` : "an account the originator cannot name";
+  const who = (role, account) => {
+    if (!account) return names[role] ?? "an account the originator cannot name";
+    return <AccountLink value={account} label={names[role] ?? `account ${short(account)}`} />;
+  };
   const from = who(bond.role, bond.account);
   switch (bond.state) {
     case "issue-note":
@@ -161,13 +165,13 @@ function bondPlace(bond) {
     case "held":
       return ["Bond holder", from];
     case "in-transit":
-      return ["Bond is in transit", `From ${from} to ${who(bond.toRole, bond.toAccount)}, not yet taken`];
+      return ["Bond is in transit", <>From {from} to {who(bond.toRole, bond.toAccount)}, not yet taken</>];
     case "offered":
-      return ["Bond is in transit", `Offered by ${from} in a private note, not yet taken`];
+      return ["Bond is in transit", <>Offered by {from} in a private note, not yet taken</>];
     case "returning":
-      return ["Bond is in transit", `Returned by ${from}, waiting for the faucet to burn it`];
+      return ["Bond is in transit", <>Returned by {from}, waiting for the faucet to burn it</>];
     case "burned":
-      return ["Bond", bond.account ? `Burned. Last holder: ${from}` : "Burned"];
+      return ["Bond", bond.account ? <>Burned. Last holder: {from}</> : "Burned"];
     default:
       return ["Bond", "Not issued"];
   }
@@ -223,16 +227,16 @@ function Loan({ loan, role, submit }) {
             <Identifier value={loan.id} />
           </Fact>
           <Fact label="Borrower account">
-            <Identifier value={loan.borrower} />
+            <AccountLink value={loan.borrower} />
           </Fact>
           <Fact label="Creditor account">
-            <Identifier value={loan.creditor} />
+            <AccountLink value={loan.creditor} />
           </Fact>
           <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>
           {loan.bondStatus && <Fact label="Bond in the faucet's public record">{loan.bondStatus}</Fact>}
           {loan.bond?.account && (
             <Fact label={loan.bond.state === "held" ? "Holder's account" : "Last account to hold it"}>
-              <Identifier value={loan.bond.account} />
+              <AccountLink value={loan.bond.account} />
             </Fact>
           )}
           {loan.bond?.block != null && <Fact label="Last change seen in block">{quantity.format(loan.bond.block)}</Fact>}
@@ -351,10 +355,10 @@ function Originator({ view, submit, example }) {
         <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay off-chain between the three parties" />
         <Account title="Originator details">
           <Fact label="Account ID">
-            <Identifier value={view.account} />
+            <AccountLink value={view.account} />
           </Fact>
           <Fact label="Bond (NFT) faucet">
-            <Identifier value={view.nftFaucet} />
+            <AccountLink value={view.nftFaucet} />
           </Fact>
         </Account>
       </section>
@@ -428,7 +432,7 @@ function Party({ view, role, submit, targets, Icon }) {
         <Hero Icon={Icon} label="Stablecoin balance" amount={units(view.balance)} foot="From this account's own private state" />
         <Account title="Account details">
           <Fact label="Account ID">
-            <Identifier value={view.account} />
+            <AccountLink value={view.account} />
           </Fact>
           <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
           {role !== "borrower" && (
@@ -455,87 +459,11 @@ function PublicAccount({ view, role, submit }) {
         <Hero Icon={Wallet} label="Stablecoin balance" amount={units(view.balance)} foot="A public account: its balance is readable on-chain" />
         <Account title="Account details">
           <Fact label="Account ID">
-            <Identifier value={view.account} />
+            <AccountLink value={view.account} />
           </Fact>
         </Account>
       </section>
       <WalletPanel view={view} role={role} submit={submit} targets={[]} title="Wallet" />
-    </>
-  );
-}
-
-// What the keyless observer read from the blocks.
-function Observer({ view }) {
-  const blocks = [...view.blocks].reverse();
-  return (
-    <>
-      <section className="overview" aria-label="Overview">
-        <Hero
-          Icon={Activity}
-          label="Chain tip"
-          amount={quantity.format(view.block)}
-          foot={`Blocks ${quantity.format(view.readFrom)}–${quantity.format(view.readThrough)} read with no key`}
-        />
-        <Account title="Public state and totals">
-          <Fact label="Stablecoin faucet">
-            <Identifier value={short(view.stablecoinFaucet)} />
-          </Fact>
-          <Fact label="Stablecoin supply">{units(view.supply)}</Fact>
-          <Fact label="Transactions">{quantity.format(view.transactions)}</Fact>
-          <Fact label="Private notes created">{quantity.format(view.privateNotes)}</Fact>
-          <Fact label="Public notes created">{quantity.format(view.publicNotes)}</Fact>
-          <Fact label="Notes consumed">{quantity.format(view.consumedNotes)}</Fact>
-        </Account>
-      </section>
-      {view.error && (
-        <div className="notice failed" role="alert">
-          <CircleAlert size={17} />
-          The observer could not read the chain: {view.error}
-        </div>
-      )}
-      <div className="notice">
-        <Eye size={17} />
-        This desk has no key, no account and no message from any role. A private account shows as an ID whose state is
-        a commitment, and a private note as a header: who created it, and whether it carries an attachment. Terms,
-        amounts, recipients and what the desks tell each other are not on the chain.
-      </div>
-      <section aria-label="Blocks">
-        <Heading>Blocks with transactions</Heading>
-        <div className="records">
-          {blocks.map((block) => (
-            <article className="record" key={block.number}>
-              <div className="record-top">
-                <div className="record-name">
-                  <span className="tile">
-                    <Layers size={20} />
-                  </span>
-                  <div>
-                    <h3>Block {quantity.format(block.number)}</h3>
-                    <code>
-                      {block.transactions.length} transaction(s), {block.notes.length} note(s) created
-                    </code>
-                  </div>
-                </div>
-              </div>
-              <dl className="details">
-                {block.transactions.map((tx) => (
-                  <Fact key={tx.id} label={tx.public ? "Public account" : "Private account"}>
-                    <Identifier value={short(tx.account)} /> consumed {tx.consumed} note(s) in transaction{" "}
-                    <Identifier value={short(tx.id)} />
-                  </Fact>
-                ))}
-                {block.notes.map((note) => (
-                  <Fact key={note.id} label={note.private ? "Private note" : `Public note${note.script ? ` (${note.script})` : ""}`}>
-                    <Identifier value={short(note.id)} /> created by <Identifier value={short(note.sender)} />
-                    {note.private && note.attachments ? ", with an encrypted attachment" : ""}
-                  </Fact>
-                ))}
-              </dl>
-            </article>
-          ))}
-          {!blocks.length && <Empty Icon={Activity}>No transaction read yet</Empty>}
-        </div>
-      </section>
     </>
   );
 }
@@ -547,10 +475,10 @@ function Holder({ holder, recovery, submit }) {
         <Hero Icon={Wallet} label="Holder's stablecoin balance" amount={units(holder.balance)} foot="A public account: its balance is readable on-chain" />
         <Account title="Accounts">
           <Fact label="Holder account">
-            <Identifier value={holder.account} />
+            <AccountLink value={holder.account} />
           </Fact>
           <Fact label="Recovery account">
-            <Identifier value={recovery.account} />
+            <AccountLink value={recovery.account} />
           </Fact>
           <Fact label="Recovery balance">{units(recovery.balance)}</Fact>
         </Account>
@@ -567,20 +495,23 @@ function movementText(movement, named) {
   const from = named(movement.from);
   if (movement.minted) {
     const to = movement.to ? named(movement.to) : "an account";
-    return movement.consumedBy ? `Minted ${amount} to ${named(movement.consumedBy)}` : `Minted ${amount} for ${to}, not yet claimed`;
+    return movement.consumedBy ? <>Minted {amount} to {named(movement.consumedBy)}</> : <>Minted {amount} for {to}, not yet claimed</>;
   }
-  if (movement.burned) return `${from} returned ${amount} to the faucet, which burned it`;
-  if (movement.consumedBy) return `${from} paid ${amount} to ${named(movement.consumedBy)}`;
+  if (movement.burned) {
+    return <>{from} returned {amount} to <AccountLink value={movement.consumedBy} label="the faucet" />, which burned it</>;
+  }
+  if (movement.consumedBy) return <>{from} paid {amount} to {named(movement.consumedBy)}</>;
   if (movement.kind === "payment") {
-    return `${from} sent ${amount} to ${movement.to ? named(movement.to) : "an account the authority cannot name"}, not yet claimed`;
+    return <>{from} sent {amount} to {movement.to ? named(movement.to) : "an account the authority cannot name"}, not yet claimed</>;
   }
-  return `${from} put ${amount} into a private note that the recipient has not taken yet`;
+  return <>{from} put {amount} into a private note that the recipient has not taken yet</>;
 }
 
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the faucet";
-  const named = (account) => (account ? (who[account] ?? `account ${short(account)}`) : null);
+  const named = (account) =>
+    account ? <AccountLink value={account} label={who[account] ?? `account ${short(account)}`} /> : null;
   const mint = action(view, "mint");
   const remint = action(view, "remint");
   const decrypt = action(view, "decrypt");
@@ -602,10 +533,10 @@ function Authority({ view, submit }) {
         <Hero Icon={Banknote} label="Stablecoins in circulation" amount={units(view.supply)} foot="Token supply in the faucet's public storage" />
         <Account title="Authority details">
           <Fact label="Issuer account">
-            <Identifier value={view.account} />
+            <AccountLink value={view.account} />
           </Fact>
           <Fact label="Stablecoin faucet">
-            <Identifier value={view.faucet} />
+            <AccountLink value={view.faucet} />
           </Fact>
           <Fact label="Confiscated, not re-minted">{units(view.pendingRemint)}</Fact>
           <Fact label="Loans and bonds known">None</Fact>
@@ -663,7 +594,7 @@ function Authority({ view, submit }) {
                   <td>
                     <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
                     <br />
-                    <Identifier value={short(row.account)} />
+                    <AccountLink value={row.account} label={<code className="identifier">{short(row.account)}</code>} />
                   </td>
                   <td className="number">{balance(row)}</td>
                   <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
@@ -766,7 +697,11 @@ function Authority({ view, submit }) {
           {view.minted.length > 0 && (
             <p>
               Minted so far:{" "}
-              {view.minted.map((mint) => `${units(mint.amount)} to ${named(mint.account)} (block ${mint.block})`).join(", ")}
+              {view.minted.map((mint, index) => (
+                <Fragment key={mint.note}>
+                  {index > 0 && ", "}{units(mint.amount)} to {named(mint.account)} (block {mint.block})
+                </Fragment>
+              ))}
             </p>
           )}
         </div>
@@ -804,11 +739,11 @@ function Network({ view, state, submit }) {
         <Hero Icon={Activity} label="Chain tip" amount={quantity.format(view.block)} foot={`Scenario ${state.scenario} · ${state.log.length} steps executed`} />
         <Account title="Public state">
           <Fact label="Stablecoin faucet">
-            <Identifier value={short(view.stablecoinFaucet.account)} />
+            <AccountLink value={view.stablecoinFaucet.account} label={<Identifier value={short(view.stablecoinFaucet.account)} />} />
           </Fact>
           <Fact label="Stablecoin supply">{units(view.stablecoinFaucet.supply)}</Fact>
           <Fact label="Bond (NFT) faucet">
-            <Identifier value={short(view.nftFaucet.account)} />
+            <AccountLink value={view.nftFaucet.account} label={<Identifier value={short(view.nftFaucet.account)} />} />
           </Fact>
           {view.publicAccounts.map((account) => (
             <Fact key={account.account} label={`${names[account.role]} balance`}>
@@ -822,8 +757,8 @@ function Network({ view, state, submit }) {
       <section aria-label="Timeline">
         <Heading>Timeline</Heading>
         <div className="activity">
-          {events.map((event, index) => (
-            <div className="activity-row" key={events.length - index}>
+          {events.map((event) => (
+            <div className="activity-row" key={event.step}>
               <span className="tile">{event.kind === "rejected" ? <CircleAlert size={18} /> : <ArrowDownLeft size={18} />}</span>
               <div>
                 <h3>
@@ -832,10 +767,10 @@ function Network({ view, state, submit }) {
                     {event.kind === "network" ? "Executed by the network" : event.kind === "rejected" ? "Rejected" : "Transaction"}
                   </span>
                 </h3>
-                <Identifier value={event.transaction ?? event.detail} />
+                {event.transaction ? <TransactionLink value={event.transaction} /> : <Identifier value={event.detail} />}
                 <div className="facts">
                   <span>{event.scope}</span>
-                  <span>account {short(event.account)}</span>
+                  <span>account <AccountLink value={event.account} label={short(event.account)} /></span>
                 </div>
               </div>
               <span className="block">{event.block == null ? "Not submitted" : `Block ${quantity.format(event.block)}`}</span>
@@ -898,8 +833,8 @@ function Network({ view, state, submit }) {
 async function load() {
   try {
     const state = await (await participantApi("/state")).json();
-    const expected = split ? ["credit-role", "credit-observer"] : ["credit-demo"];
-    if (!expected.includes(state.service)) throw new Error("This app is connected to a different backend.");
+    const expected = split ? "credit-role" : "credit-demo";
+    if (state.service !== expected) throw new Error("This app is connected to a different backend.");
     state.results ??= [];
     state.log ??= [];
     return { state };
@@ -930,7 +865,7 @@ function Shell({ name, online, synced, seat, gated, children }) {
           </span>
           {seat?.name && (
             <span className="seat">
-              {seat.shared ? "Signed in:" : "At this desk:"} <b>{seat.name}</b>
+              At this desk: <b>{seat.name}</b>
               <Leave submit={seat.leave} />
             </span>
           )}
@@ -997,7 +932,7 @@ function Status({ state, roles, all }) {
 
 // What a visitor without the seat gets: who holds it, and how to sign in. Nothing here comes
 // from the desk's backend.
-function Gate({ desk, access, enter }) {
+function Gate({ access, enter }) {
   const taken = access.mode === "occupied";
   return (
     <>
@@ -1012,14 +947,12 @@ function Gate({ desk, access, enter }) {
           <Logo large />
           <p>
             <LogIn size={15} />{" "}
-            {desk === "network"
-              ? "Sign in with your name and the demo password to watch the network."
-              : taken
-                ? "The desk frees itself when its holder leaves or closes the page. A presenter can take it over with the presenter password."
-                : "Sign in with your name and the demo password to take this desk. One person holds a desk at a time."}
+            {taken
+              ? "The desk frees itself when its holder leaves or closes the page. A presenter can take it over with the presenter password."
+              : "Sign in with your name and the demo password to take this desk. One person holds a desk at a time."}
           </p>
           {/* a new form when the seat changes hands, so an old answer does not linger */}
-          <SignIn key={taken ? access.by : "free"} submit={enter} label={taken ? "Take the desk over" : desk === "network" ? "Sign in" : "Take this desk"} />
+          <SignIn key={taken ? access.by : "free"} submit={enter} label={taken ? "Take the desk over" : "Take this desk"} />
         </div>
       </section>
     </>
@@ -1049,7 +982,7 @@ export default async function CreditDesk({ desk, example }) {
           <h1>{title}</h1>
         </div>
         <p className="lede">{about}</p>
-        <Gate desk={desk} access={access} enter={enter} />
+        <Gate access={access} enter={enter} />
       </Shell>
     );
   }
@@ -1124,9 +1057,8 @@ export default async function CreditDesk({ desk, example }) {
       {view && split && (desk === "holder" || desk === "recovery") && (
         <PublicAccount view={view[desk]} role={desk} submit={submit} />
       )}
-      {view && desk === "network" && split && <Observer view={view.network} />}
       {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
-      {view && desk === "network" && !split && <Network view={view.network} state={state} submit={submit} />}
+      {view && desk === "network" && <Network view={view.network} state={state} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>
           <section aria-label="Timeline">
@@ -1139,7 +1071,7 @@ export default async function CreditDesk({ desk, example }) {
                   </span>
                   <div>
                     <h3>{event.label}</h3>
-                    <Identifier value={event.transaction ?? event.detail} />
+                    {event.transaction ? <TransactionLink value={event.transaction} /> : <Identifier value={event.detail} />}
                   </div>
                   <span className="block">Block {quantity.format(event.block)}</span>
                 </div>
@@ -1165,7 +1097,7 @@ export default async function CreditDesk({ desk, example }) {
 export async function DeskIndex() {
   const { state } = await load();
   return (
-    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network.block ?? null}>
+    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network?.block ?? null}>
       <div className="page-heading">
         <h1>Credit issuance demo</h1>
       </div>

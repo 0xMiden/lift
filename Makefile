@@ -12,6 +12,7 @@ NETWORK = LIFT_OPERATOR_TOKEN="$$(cat "$(TOKEN)")" LIFT_RPC_PORT="$(LIFT_RPC_POR
 ROLE_ENV = LIFT_OPERATOR_TOKEN="$$(cat "$(ROLE_TOKEN)")" LIFT_RPC_PORT="$(ROLE_RPC_PORT)"
 ROLE_COMPOSE = $(COMPOSE) --project-name "$(ROLE_PROJECT)" -f compose.yaml -f compose.override.yaml -f compose.roles.yaml
 ROLE_NETWORK = $(ROLE_ENV) $(ROLE_COMPOSE)
+ROLE_EXPLORER = $(ROLE_NETWORK) --profile explorer
 PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
@@ -22,8 +23,9 @@ $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
 
 network-demo: SERVICES =
+network-demo: BUILD_EXPLORER = --build
 up ccb-up network-demo: $(TOKEN)
-	@$(NETWORK) up --detach --wait --wait-timeout 420 $(SERVICES)
+	@$(NETWORK) up --detach --wait --wait-timeout 420 $(BUILD_EXPLORER) $(SERVICES)
 
 demo: roles-up
 	@$(MAKE) roles-settlement-check
@@ -91,13 +93,26 @@ credit-e2e: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) run --rm --no-deps -T credit-e2e
 
 roles-down: $(ROLE_TOKEN)
-	@$(ROLE_NETWORK) down
+	@$(ROLE_EXPLORER) down
 
 down ccb-down: $(TOKEN)
 	@$(NETWORK) down
 
-.PHONY: frontends-up frontends-down demo-loan credit-web-up credit-web-down
-frontends-up: $(ROLE_TOKEN)
+# Remove the retired observer containers when upgrading an existing role project.
+define RETIRE_CREDIT_OBSERVER
+	@set -e; for service in credit-observer-web credit-observer; do \
+		ids=$$(docker ps -aq --filter "label=com.docker.compose.project=$(ROLE_PROJECT)" --filter "label=com.docker.compose.service=$$service"); \
+		if test -n "$$ids"; then docker rm -f $$ids >/dev/null; fi; \
+	done
+endef
+
+.PHONY: roles-midenscan-up frontends-up frontends-down demo-loan credit-web-up credit-web-down
+roles-midenscan-up: $(ROLE_TOKEN)
+	@$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer explorer-frontend
+	$(RETIRE_CREDIT_OBSERVER)
+	@$(ROLE_EXPLORER) up --detach --wait router
+
+frontends-up: roles-midenscan-up
 	@$(ROLE_ENV) bash frontends/start.sh $(ROLE_COMPOSE)
 
 frontends-down: $(ROLE_TOKEN)
@@ -110,24 +125,22 @@ demo-loan: $(ROLE_TOKEN)
 
 # The credit flow as a web demo on http://127.0.0.1:3110, one page per role.
 CREDIT_WEB = $(ROLE_NETWORK) -f frontends/compose.yaml
-credit-web-up: $(ROLE_TOKEN)
+credit-web-up: roles-midenscan-up
 	@$(CREDIT_WEB) --parallel 1 build credit-api credit-web
-	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
 	@$(CREDIT_WEB) up --detach --no-build --no-deps --wait --wait-timeout 120 credit-api
 	@$(CREDIT_WEB) up --detach --no-build --no-deps credit-web
 
 credit-web-down: $(ROLE_TOKEN)
 	@$(CREDIT_WEB) rm --stop --force credit-web credit-api
 
-# The credit demo with one backend and one desk per role, on http://127.0.0.1:3121 to 3128.
+# The credit demo with one backend and one desk per role.
 CREDIT_PARTIES = originator creditor investor borrower authority holder recovery
-CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES)) credit-observer
+CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES))
 CREDIT_BOOTSTRAP = $(addprefix credit-bootstrap-,$(CREDIT_PARTIES))
 CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
 .PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down credit-roles-reset
-credit-roles-up: $(ROLE_TOKEN)
+credit-roles-up: roles-midenscan-up
 	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
-	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
 	@# A running backend holds its wallet's store, which its bootstrap opens too. On an update
 	@# the backends stop here and start again below with the new image.
 	@$(CREDIT_ROLES) stop $(CREDIT_BACKENDS)
@@ -153,11 +166,12 @@ credit-roles-verify: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash verification/credit-roles/drive.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
 
 credit-roles-down: $(ROLE_TOKEN)
+	$(RETIRE_CREDIT_OBSERVER)
 	@$(CREDIT_ROLES) rm --stop --force $(addsuffix -web,$(CREDIT_BACKENDS)) $(CREDIT_BACKENDS) $(CREDIT_BOOTSTRAP)
 
 # Discard every role's wallet, keys and state, and nothing else: the chain and the other
 # services of the project stay. `credit-roles-up` then enrols a fresh set of roles.
-CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES) observer,$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
+CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES),$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
 credit-roles-reset: credit-roles-down
 	@docker volume rm --force $(CREDIT_VOLUMES)
 
@@ -165,11 +179,21 @@ credit-roles-reset: credit-roles-down
 # CREDIT_PUBLIC_DOMAIN and CREDIT_DESK_ENV_FILE (see compose.credit-public.yaml). The roles
 # must be up. CREDIT_PUBLIC_SERVICES limits what is (re)started, for example to the desks.
 CREDIT_DESKS = $(addsuffix -web,$(CREDIT_BACKENDS))
-CREDIT_PUBLIC = $(CREDIT_ROLES) -f compose.credit-public.yaml
+CREDIT_PUBLIC = $(CREDIT_ROLES) -f compose.credit-public.yaml --profile explorer
 CREDIT_PUBLIC_SERVICES ?= $(CREDIT_DESKS) credit-caddy
 .PHONY: credit-public-up credit-public-check credit-public-down
 credit-public-up: $(ROLE_TOKEN)
-	@$(CREDIT_PUBLIC) up --detach --no-deps --no-build $(CREDIT_PUBLIC_SERVICES)
+	@set -eu; \
+		password=$$($(CREDIT_PUBLIC) run --rm --no-deps -T --entrypoint sh credit-originator-web \
+			-ec 'test -n "$$CREDIT_DESK_PASSWORD" && printf "%s\n" "$$CREDIT_DESK_PASSWORD"'); \
+		hash=$$(printf '%s\n' "$$password" | $(CREDIT_PUBLIC) run --rm --no-deps -T \
+			--entrypoint caddy credit-caddy hash-password --algorithm argon2id); \
+		unset password; \
+		test -n "$$hash"; \
+		export CREDIT_EXPLORER_AUTH_HASH="$$hash"; \
+		$(CREDIT_PUBLIC) up --detach --no-deps --no-build --wait explorer-backend explorer-frontend; \
+		$(CREDIT_PUBLIC) up --detach --no-deps --no-build $(CREDIT_PUBLIC_SERVICES)
+	@$(ROLE_EXPLORER) stop router
 
 credit-public-check: $(ROLE_TOKEN)
 	@$(ROLE_ENV) sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml -f compose.credit-public.yaml
@@ -177,4 +201,5 @@ credit-public-check: $(ROLE_TOKEN)
 # Back to desks without a sign-in on this machine's loopback.
 credit-public-down: $(ROLE_TOKEN)
 	@CREDIT_PUBLIC_DOMAIN=unused CREDIT_DESK_ENV_FILE=/dev/null $(CREDIT_PUBLIC) rm --stop --force credit-caddy
+	@$(ROLE_EXPLORER) up --detach --no-deps --no-build --wait explorer-backend explorer-frontend router
 	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_DESKS)

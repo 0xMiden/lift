@@ -1,0 +1,325 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index b024ff8..5d87558 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -9,16 +9,15 @@ repository = "https://github.com/gateway-fm/midenscan-indexer"
+
+ [dependencies]
+ tokio = { version = "1", features = ["full"] }
+-miden-node-proto = { git = "https://github.com/0xMiden/miden-node", tag = "v0.18.0" }
+-miden-protocol = { version = "=0.18.0" }
+-miden-standards = { version = "=0.18.0" }
++miden-client-grpc = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
++miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
++miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+ sqlx = { version = "0.8.6", features = [ "runtime-tokio", "postgres", "bigdecimal", "uuid", "json" ] }
+ uuid = { version = "1", features = ["v5"] }
+ anyhow = "1.0"
+ env_logger = "0.11"
+ log = "0.4"
+ num-bigint = "0.4.6"
+-tonic = { version = "0.14", features = ["tls-native-roots"] }
+ once_cell = "1.21.3"
+ dotenvy = "0.15.7"
+ axum = { version = "0.7" }
+diff --git a/src/http/health.rs b/src/http/health.rs
+index f367d6e..c0673b0 100644
+--- a/src/http/health.rs
++++ b/src/http/health.rs
+@@ -56,20 +56,15 @@ async fn check_db() -> ComponentStatus {
+ }
+
+ async fn check_rpc() -> ComponentStatus {
+-    // Try to establish a gRPC connection within a short timeout
+-    let result = tokio::time::timeout(
+-        Duration::from_secs(2),
+-        miden_node_proto::generated::miden::node::v1::node_service_client::NodeServiceClient::connect(CONFIG.rpc_url.clone()),
+-    )
++    let result = tokio::time::timeout(Duration::from_secs(2), async {
++        crate::rpc::Rpc::new(&CONFIG.rpc_url)?.latest_block().await
++    })
+     .await
+-    .map_err(|_| anyhow::anyhow!("rpc connect timeout"))
+-    .and_then(|r| {
+-        r.map(|_client| ())
+-            .map_err(|e| anyhow::anyhow!(e.to_string()))
+-    });
++    .map_err(|_| anyhow::anyhow!("RPC health check timed out"))
++    .and_then(std::convert::identity);
+
+     match result {
+-        Ok(()) => ComponentStatus {
++        Ok(_) => ComponentStatus {
+             ok: true,
+             error: None,
+         },
+diff --git a/src/indexer/backfill.rs b/src/indexer/backfill.rs
+index 6ce4894..79e2e1e 100644
+--- a/src/indexer/backfill.rs
++++ b/src/indexer/backfill.rs
+@@ -21,7 +21,7 @@ use crate::rpc;
+
+ pub async fn backfill_code_commitments() -> Result<()> {
+     let db = db::Database::new(&CONFIG.postgres_url).await;
+-    let rpc = rpc::Rpc::new(&CONFIG.rpc_url);
++    let rpc = rpc::Rpc::new(&CONFIG.rpc_url).context("Invalid RPC_URL")?;
+
+     let accounts = db::account::select_accounts_missing_code_commitment(&db.db_conn).await?;
+     info!(
+diff --git a/src/indexer/handlers/block.rs b/src/indexer/handlers/block.rs
+index ae22b3f..b368b90 100644
+--- a/src/indexer/handlers/block.rs
++++ b/src/indexer/handlers/block.rs
+@@ -17,7 +17,11 @@ pub async fn block_handler(
+             account_root: block.header().account_root().as_bytes().to_vec(),
+             nullifier_root: block.header().nullifier_root().as_bytes().to_vec(),
+             note_root: block.header().note_root().as_bytes().to_vec(),
+-            tx_commitment: block.header().tx_commitment().as_bytes().to_vec(),
++            tx_commitment: block
++                .body()
++                .compute_transactions_commitment()
++                .as_bytes()
++                .to_vec(),
+             proof_commitment: block
+                 .header()
+                 .protocol_config_commitment()
+@@ -25,7 +29,14 @@ pub async fn block_handler(
+                 .to_vec(),
+             sub_commitment: block.header().sub_commitment().as_bytes().to_vec(),
+
+-            number_of_transactions: u32::try_from(block.body().transactions().as_slice().len())?,
++            number_of_transactions: u32::try_from(
++                block
++                    .body()
++                    .transactions()
++                    .iter()
++                    .map(|batch| batch.as_slice().len())
++                    .sum::<usize>(),
++            )?,
+         },
+     )
+     .await?;
+diff --git a/src/indexer/handlers/transaction.rs b/src/indexer/handlers/transaction.rs
+index aa8dc6c..296d4c0 100644
+--- a/src/indexer/handlers/transaction.rs
++++ b/src/indexer/handlers/transaction.rs
+@@ -12,21 +12,23 @@ pub async fn transaction_handler(
+     let mut database_transaction_output_notes: Vec<db::models::DatabaseTransactionOutputNote> =
+         Vec::new();
+
+-    for (block_transaction_index, transaction_header) in
+-        block.body().transactions().as_slice().iter().enumerate()
++    for (block_transaction_index, transaction_header) in block
++        .body()
++        .transactions()
++        .iter()
++        .flat_map(|batch| batch.as_slice())
++        .enumerate()
+     {
+         let transaction_index_u32 = u32::try_from(block_transaction_index)?;
+-        let account_update_id = format!(
+-            "{}_{}",
+-            transaction_header.account_id().to_hex(),
+-            block.header().commitment().to_hex()
+-        );
++        let account_bech = utils::format::account_id_to_bech32(&transaction_header.account_id());
++        let account_update_id =
++            format!("{}_{}", account_bech, block.header().commitment().to_hex());
+
+         database_transactions.push(db::models::DatabaseTransaction {
+             transaction_id: transaction_header.id().as_bytes().to_vec(),
+
+             account_update_id,
+-            account_bech: utils::format::account_id_to_bech32(&transaction_header.account_id()),
++            account_bech,
+             block_number: block.header().block_num().as_u32(),
+             timestamp: block.header().timestamp(),
+
+diff --git a/src/indexer/manager.rs b/src/indexer/manager.rs
+index 4751af0..b446545 100644
+--- a/src/indexer/manager.rs
++++ b/src/indexer/manager.rs
+@@ -12,6 +12,7 @@ pub async fn start() {
+     info!("Starting Indexer...");
+
+     let db = db::Database::new(&CONFIG.postgres_url).await;
++    let rpc = rpc::Rpc::new(&CONFIG.rpc_url).expect("Invalid RPC_URL");
+     if let Err(e) = seed::seed_standard_components(&db).await {
+         error!("Failed to seed standard account components: {}", e);
+     }
+@@ -20,7 +21,7 @@ pub async fn start() {
+     }
+
+     loop {
+-        match run_handlers().await {
++        match run_handlers(&db, rpc.clone()).await {
+             Ok(_) => {}
+             Err(e) => {
+                 if let Some(rpc_error) = e.downcast_ref::<rpc::error::RpcError>() {
+@@ -39,10 +40,7 @@ pub async fn start() {
+     }
+ }
+
+-async fn run_handlers() -> Result<()> {
+-    let rpc: rpc::Rpc = rpc::Rpc::new(&CONFIG.rpc_url);
+-    let db = db::Database::new(&CONFIG.postgres_url).await;
+-
++async fn run_handlers(db: &db::Database, rpc: rpc::Rpc) -> Result<()> {
+     db.execute_transaction(|db_tx| {
+         Box::pin(async move {
+             let now = std::time::Instant::now();
+diff --git a/src/metrics/latest_block.rs b/src/metrics/latest_block.rs
+index 16f970f..27a6c2e 100644
+--- a/src/metrics/latest_block.rs
++++ b/src/metrics/latest_block.rs
+@@ -1,4 +1,3 @@
+-use anyhow::Result;
+ use log::error;
+
+ use std::time::Duration;
+@@ -10,20 +9,11 @@ use crate::rpc::Rpc;
+
+ const POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+-/// Returns the latest available block number on the connected node using header probes.
+-async fn get_latest_block_number(rpc: &Rpc) -> Result<u32> {
+-    let status = rpc.get_status().await;
+-    match status {
+-        Ok(s) => Ok(s.chain_tip),
+-        Err(e) => Err(anyhow::anyhow!("Could not get latest block number: {}", e)),
+-    }
+-}
+-
+ /// Background task: update `latest_block` gauge every second.
+ pub async fn run_latest_block_poller() {
+-    let rpc = Rpc::new(&config::CONFIG.rpc_url);
++    let rpc = Rpc::new(&config::CONFIG.rpc_url).expect("Invalid RPC_URL");
+     loop {
+-        match get_latest_block_number(&rpc).await {
++        match rpc.latest_block().await {
+             Ok(n) => {
+                 metrics::set_latest_block(n);
+             }
+diff --git a/src/rpc/client.rs b/src/rpc/client.rs
+index 7209935..f89efc2 100644
+--- a/src/rpc/client.rs
++++ b/src/rpc/client.rs
+@@ -1,80 +1,54 @@
++use std::sync::Arc;
++
+ use anyhow::Result;
+-use miden_node_proto::generated::miden::node::v1::{
+-    node_service_client::NodeServiceClient as ApiClient, GetBlockByNumberRequest as BlockRequest,
+-    StatusRequest, StatusResponse as RpcStatus,
++use miden_client_grpc::{
++    v1::{GetBlockByNumber, GetBlockHeaderByNumber},
++    Endpoint, GrpcClient,
+ };
+-use miden_node_proto::DecodeMessageExt;
+ use miden_protocol::block::SignedBlock;
+-use std::time::Duration;
+-use tokio::time::timeout;
+
+-#[derive(Debug, Clone)]
++use super::error::RpcError;
++
++#[derive(Clone)]
+ pub struct Rpc {
+-    pub rpc_url: String,
++    client: Arc<GrpcClient>,
+ }
+
+ impl Rpc {
+-    const TIMEOUT: Duration = Duration::from_secs(20);
+-
+-    pub fn new(url: &str) -> Self {
+-        Self {
+-            rpc_url: url.to_string(),
+-        }
++    pub fn new(url: &str) -> Result<Self> {
++        let endpoint = Endpoint::try_from(url).map_err(anyhow::Error::msg)?;
++        Ok(Self {
++            client: Arc::new(GrpcClient::new(&endpoint, 20_000)),
++        })
+     }
+
+     pub async fn get_block_by_number_with_timeout(&self, block_num: u32) -> Result<SignedBlock> {
+-        match timeout(Self::TIMEOUT, self.get_block_by_number(block_num)).await {
+-            // ───── finished in time ───────────────────────────────────────────
+-            Ok(Ok(block)) => Ok(block),
+-
+-            // ───── call returned an error before 20 s elapsed ─────────────────
+-            Ok(Err(err)) => Err(err),
+-
+-            // ───── wall-clock hit 20 s ────────────────────────────────────────
+-            Err(_) => Err(crate::rpc::error::RpcError::Timeout("get_block_by_number").into()),
+-        }
+-    }
+-
+-    pub async fn get_status_with_timeout(&self) -> Result<RpcStatus> {
+-        match timeout(Self::TIMEOUT, self.get_status()).await {
+-            // ───── finished in time ───────────────────────────────────────────
+-            Ok(Ok(status)) => Ok(status),
+-
+-            // ───── call returned an error before 20 s elapsed ─────────────────
+-            Ok(Err(err)) => Err(err),
+-
+-            // ───── wall-clock hit 20 s ────────────────────────────────────────
+-            Err(_) => Err(crate::rpc::error::RpcError::Timeout("get_status").into()),
++        let block = self
++            .client
++            .call(GetBlockByNumber {
++                block_num: block_num.into(),
++                include_proof: false,
++            })
++            .await;
++        match block {
++            Ok((block, _)) => Ok(block),
++            Err(_) if self.latest_block().await.is_ok_and(|tip| block_num > tip) => {
++                Err(RpcError::NotFound(block_num).into())
++            }
++            Err(error) => Err(error.into()),
+         }
+     }
+
+-    pub async fn get_block_by_number(&self, block_num: u32) -> Result<SignedBlock> {
+-        let mut rpc_api = ApiClient::connect(self.rpc_url.clone()).await.unwrap();
+-
+-        let request = BlockRequest {
+-            block_num,
+-            include_proof: None,
+-        };
+-        let api_response = rpc_api.get_block_by_number(request).await?.into_inner();
+-
+-        match api_response.block {
+-            Some(block) => block
+-                .decode_and_build_unchecked()
+-                .map_err(|err| anyhow::anyhow!("Could not decode block: {}", err)),
+-            None => Err(crate::rpc::error::RpcError::NotFound(block_num).into()),
+-        }
+-    }
+-
+-    pub async fn get_status(&self) -> Result<RpcStatus> {
+-        let mut rpc_api = ApiClient::connect(self.rpc_url.clone()).await.unwrap();
+-
+-        let api_response = rpc_api.status(StatusRequest {}).await;
+-        match api_response {
+-            Ok(status) => Ok(status.into_inner()),
+-            Err(err) => Err(anyhow::anyhow!(format!(
+-                "Could not get RPC status: {}",
+-                err
+-            ))),
+-        }
++    pub async fn latest_block(&self) -> Result<u32> {
++        let header = self
++            .client
++            .call(GetBlockHeaderByNumber {
++                block_num: None,
++                include_mmr_proof: false,
++                include_protocol_config: false,
++            })
++            .await?
++            .block_header;
++        Ok(header.block_num().as_u32())
+     }
+ }

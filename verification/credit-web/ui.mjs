@@ -117,6 +117,10 @@ try {
   await open("/network");
   expect("timeline lists the steps", /faucet-mints-bond-into-issue-note[\s\S]*originator-sends-mint-note/.test(await text()));
   expect("messages list who told whom", /Originator → Borrower: terms/.test(await text()) && /Borrower → Originator: acceptance/.test(await text()));
+  const receipt = await js(`Array.from(document.querySelectorAll('[aria-label="Timeline"] a'), (link) =>
+    ({ href: link.href, target: link.target, text: link.textContent.trim() })).find(({ text }) => /^0x[0-9a-f]{64}$/.test(text)) ?? null`);
+  const explorer = (process.env.MIDENSCAN_URL || "http://explorer.localhost:3127").replace(/\/+$/, "");
+  expect("the timeline transaction links to Midenscan", receipt?.target === "_blank" && receipt.href === `${explorer}/tx/${receipt.text}`);
   await shot("network");
   await open("/holder");
   await shot("holder");

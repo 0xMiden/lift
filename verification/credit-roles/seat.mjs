@@ -1,8 +1,7 @@
 // Check the desks' sign-in and seat in headless Chrome, with two visitors in separate browser
 // contexts: a wrong password is refused the same way whatever the desk's state, a second
 // visitor gets neither the page nor the desk's actions, the seat is released on leaving and
-// when its holder's page stops polling, a presenter takes a seat over, and the network desk
-// takes any number of signed-in viewers. Needs Node 22 or later.
+// when its holder's page stops polling, and a presenter takes a seat over. Needs Node 22 or later.
 //
 //   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… CREDIT_SEAT_TIMEOUT_SECONDS=20 \
 //     node seat.mjs 'https://{desk}.desk.localhost:8443' <directory for the browser profile>
@@ -197,16 +196,6 @@ try {
   await bob.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Leave desk").click()`);
   await bob.until("the presenter leaves", (text) => /Take this desk/.test(text), 20);
 
-  // the network desk: the password, and no seat
-  await alice.open("network");
-  expect("the network desk asks for the password", /Sign in/.test(await alice.text()) && !/Chain tip/.test(await alice.text()));
-  await alice.signIn("Alice", password);
-  await alice.until("the first viewer is in", (text) => /Signed in:\s*Alice/.test(text) && /Chain tip/.test(text));
-  await bob.open("network");
-  await bob.signIn("Bob", password);
-  await bob.until("a second viewer is in at the same time", (text) => /Signed in:\s*Bob/.test(text) && /Chain tip/.test(text));
-  await alice.open("network");
-  expect("and the first viewer still is", /Signed in:\s*Alice/.test(await alice.text()));
   console.log("seat passed");
 } finally {
   ws.close();

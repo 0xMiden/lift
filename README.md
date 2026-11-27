@@ -337,7 +337,7 @@ node verification/credit-web/ui.mjs http://localhost:3110 <directory for screens
 `make credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. The originator alone holds the key that opens private notes carrying a bond (`bond.key`) and the wallet that controls the bond faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `make credit-web-up`.
 
 ```sh
-make credit-roles-up       # network, enrolment, eight backends and eight desks
+make credit-roles-up       # network, enrolment, seven role desks and Midenscan
 make credit-roles-claim    # each account holder claims the starting balance the issuer minted
 make credit-roles-check    # keys, storage, API and desk isolation
 make credit-roles-verify   # every scenario through the role APIs, with a restart and forged messages
@@ -353,12 +353,11 @@ make credit-roles-reset    # discard every role's wallet and state; the next up 
 | Borrower | [3124](http://localhost:3124) | `credit-borrower` | 11014 |
 | Stablecoin authority | [3125](http://localhost:3125) | `credit-authority` | 11015 |
 | Account holder | [3126](http://localhost:3126) | `credit-holder` | 11016 |
-| Network | [3127](http://localhost:3127) | `credit-observer` | 11018 |
 | Recovery account | [3128](http://localhost:3128) | `credit-recovery` | 11017 |
 
-All of them run one binary, `drex-credit-role`, as `serve <role>` or `observe`. A desk is the `credit` app with `CREDIT_DESK` set: it serves that one desk at its root and nothing else. It shares a network with its own backend only, so it cannot reach another role's API, the node or the other desks, and it presents its backend's token, which it reads from a volume only the two mount. The backends publish no host port. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs)
+Each backend runs `drex-credit-role serve <role>`. A desk runs the `credit` app with `CREDIT_DESK` set and serves its role at the root. It uses a dedicated network and a read-only API token to reach its backend. The backends publish no host port. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs)
 
-The **network desk is a keyless observer**. Its backend has no account, no key and no contact of any role. It is given the chain's identity and the address of the public stablecoin faucet, reads blocks from the public RPC and shows what they hold: which accounts had transactions and how many notes each consumed, the headers of created notes with the script of a public one (MINT, BURN, P2ID, fee), totals, and the stablecoin's supply. It shows no message between roles and no role's private state. [Observer](crates/ccb-runner/src/credit/web/observer.rs)
+Account IDs at the role desks open the corresponding record in a new tab. The single-process demo's timeline and the participant frontends' transaction receipts also link to their Midenscan records. [Local Midenscan](http://explorer.localhost:3127)
 
 ### Enrolment
 
@@ -389,7 +388,7 @@ Different roles act at the same time. One step runs at a time per role.
 
 ### Desks on the internet
 
-By default the desks have no sign-in and are published on the machine's loopback only; each desk says so in its footer. `make credit-public-up` puts them behind an HTTPS front door instead, for people on other machines. It is an overlay, [compose.credit-public.yaml](compose.credit-public.yaml), and needs two settings.
+The local desks are published on loopback and open without a sign-in. `make credit-public-up` serves the desks and Midenscan over HTTPS for people on other machines. It uses the two settings below. [Compose overlay](compose.credit-public.yaml)
 
 ```sh
 CREDIT_PUBLIC_DOMAIN=203-0-113-7.sslip.io CREDIT_DESK_ENV_FILE=/path/to/credit-desk.env make credit-public-up
@@ -397,23 +396,26 @@ make credit-public-check   # the isolation check, with the front door's part
 make credit-public-down    # back to loopback without a sign-in
 ```
 
-`CREDIT_PUBLIC_DOMAIN` is the parent of the desks' hostnames: `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, `recovery.` and `network.` under it. With `<a-b-c-d>.sslip.io`, where `a.b.c.d` is the server's public IPv4 address, no domain is needed: sslip.io answers any such name with that address. One Caddy container terminates TLS and obtains a certificate per hostname by itself (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact, with which Caddy can also fall back to ZeroSSL, and `CREDIT_CADDY_OPTIONS=local_certs` makes Caddy sign with its own CA for a check without a public hostname. [Caddyfile](frontends/Caddyfile.credit)
+`CREDIT_PUBLIC_DOMAIN` is the parent domain for the seven desk hostnames (listed as `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, and `recovery.`) and the `network.` hostname for Midenscan. An sslip.io hostname such as `<a-b-c-d>.sslip.io` resolves to the server's public IPv4 address `a.b.c.d`. One Caddy container terminates TLS and obtains a certificate per hostname (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact and lets Caddy fall back to ZeroSSL. `CREDIT_CADDY_OPTIONS=local_certs` uses Caddy's CA for local checks. [Caddyfile](frontends/Caddyfile.credit)
 
-`CREDIT_DESK_ENV_FILE` names a file outside the repository with the two passwords, which only the desk containers get:
+`CREDIT_DESK_ENV_FILE` points to a file outside the repository with these two settings.
 
 ```dotenv
 CREDIT_DESK_PASSWORD=...        # to sign in and take a desk
 CREDIT_PRESENTER_PASSWORD=...   # to take over a desk somebody holds
 ```
 
-**Sign-in and seat.** A desk is unusable until the visitor signs in with a display name and the desk password. A desk has one seat. Signing in takes it and sets a session cookie for that desk's hostname (HttpOnly, SameSite=Strict, Secure over HTTPS). While the seat is taken, everybody else gets "This desk is in use by <name>" and nothing from the backend: the page and the desk's actions both check the seat on the server. The seat is released by "Leave desk", or after 60 seconds without the holder's page polling (`CREDIT_SEAT_TIMEOUT_SECONDS`). The presenter password takes any seat over and ends the session that held it. The network desk asks for the password and has no seat. A wrong password gets the same answer after the same delay whatever the state of the desk, and a desk looks at no more than ten wrong passwords a minute. Passwords are compared in constant time and never logged. The seat lives in the desk's server process, so restarting a desk container frees its seat. [Seat](frontends/ui/seat.js)
+**Sign-in and seat.** A desk is unusable until the visitor signs in with a display name and the desk password. A desk has one seat. Signing in takes it and sets a session cookie for that desk's hostname (HttpOnly, SameSite=Strict, Secure over HTTPS). While the seat is taken, everybody else gets "This desk is in use by <name>" and nothing from the backend: the page and the desk's actions both check the seat on the server. The seat is released by "Leave desk", or after 60 seconds without the holder's page polling (`CREDIT_SEAT_TIMEOUT_SECONDS`). The presenter password takes any seat over and ends the session that held it. A wrong password gets the same answer after the same delay whatever the state of the desk, and a desk looks at no more than ten wrong passwords a minute. Passwords are compared in constant time and never logged. The seat lives in the desk's server process, so restarting a desk container frees its seat. [Seat](frontends/ui/seat.js)
+
+At the Midenscan sign-in prompt, use `viewer` and the desk password. Multiple people can browse Midenscan at the same time.
 
 **What is reachable from the internet in this mode, and what protects it.**
 
 | Reachable | Protection |
 | --- | --- |
-| Caddy on ports 80 and 443 | Port 80 only answers the certificate challenge and redirects to HTTPS. TLS with HSTS. It serves the eight hostnames and nothing else, with a 64 KB request limit, `no-store` on pages, and headers against framing and content sniffing. It holds no password and no token, and shares a network with the desks only. |
-| The eight desks, through Caddy | The desk password, one seat per desk, the attempt limit. A desk gives an unsigned visitor no backend data. |
+| Caddy on ports 80 and 443 | Port 80 handles the certificate challenge and redirects to HTTPS. Caddy serves the eight hostnames over TLS with HSTS and reaches the desks and Midenscan over dedicated networks. |
+| The seven desks, through Caddy | Sign-in, one seat per desk, an attempt limit, and a 64 KB request limit. Desk pages have `Cache-Control: no-store`. |
+| Midenscan and its GraphQL endpoint, through Caddy | HTTP Basic authentication over HTTPS. Caddy receives an Argon2id hash of the desk password. |
 
 Not reachable: the role backends and their tokens (a token goes from a backend to its own desk through a volume the two share and never leaves the server), the node's RPC, the provisioner, and every other service. The desks lose their host ports in this mode, so Caddy is the only container that publishes anything.
 
@@ -421,9 +423,11 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key` and only the originator `bond.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
+`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key` and only the originator `bond.key`, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
 
-`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with the authority's desk before and after it decrypts, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. At rest after each step it compares the authority's ledger with every wallet's own balance and with the supply, and the bond holder the originator reads from the chain with what the funds hold. It also stops the decryption and starts it again, which must give the same ledger from the first block. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan, a secondary sale and a seizure through the eight desks in headless Chrome and reads the authority's accounts table and the originator's bond holder. Behind the front door it signs in at each desk. [`seat.mjs`](verification/credit-roles/seat.mjs) checks the sign-in and the seat with two visitors in separate browser contexts: a wrong password refused the same way whether the desk is free or taken, a second visitor kept from the page and, by replaying the holder's own request with the other visitor's cookies, from the desk's actions, release on leaving and on timeout, presenter takeover, and two viewers at the network desk.
+`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with the authority's desk before and after it decrypts, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. At rest after each step it compares the authority's ledger with every wallet's own balance and with the supply, and the bond holder the originator reads from the chain with what the funds hold. It also stops the decryption and starts it again, which must give the same ledger from the first block.
+
+[`ui.mjs`](verification/credit-roles/ui.mjs) clicks through a full loan, a secondary sale and a seizure in headless Chrome. It reads the treasury's accounts table, checks the originator's bond holder and follows the holder's account link to the local Midenscan. In public mode it signs in at each desk and checks the account link destination. [`seat.mjs`](verification/credit-roles/seat.mjs) checks wrong passwords, seat and action access, release on leaving and on timeout, and presenter takeover with two visitors in separate browser contexts.
 
 ```sh
 node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
@@ -432,6 +436,8 @@ node verification/credit-roles/ui.mjs http://localhost <directory for screenshot
 ## Network and verification
 
 `make status` shows the services. `make network-demo` adds the upstream funding service, private note transport and Midenscan to the same chain, using the upstream host ports including port 80 for [Midenscan](http://explorer.localhost). `make down` stops the network and keeps its data. Use the same Docker context for all Make commands.
+
+`make roles-midenscan-up` starts the explorer for the role network. Both credit demos and the participant frontends use it by default. Set `MIDENSCAN_URL` when serving a frontend against a different explorer. The indexer builds from a pinned Midenscan revision with a compatibility patch for this repository's Miden node. [Indexer build](explorer/Dockerfile)
 
 The [integration tests](verification/atomic-ccb/tests/settlement.rs) run the production MASM on Miden's in-process chain, including rejected settlements and recovery of an expired reserve. Their BRL faucet is the one provisioning deploys. Further tests decrypt the chain as the issuer and track the balances, and run the wallets' transaction requests through SDK clients. [Issuer's view](verification/atomic-ccb/tests/authority.rs) · [Wallet requests](verification/atomic-ccb/tests/wallets.rs)
 

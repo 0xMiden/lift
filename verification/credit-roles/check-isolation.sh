@@ -16,17 +16,15 @@ test ! -e /var/run/docker.sock
 test -z "${LIFT_OPERATOR_TOKEN+x}"
 test ! -e /distributor
 
-for owner in originator creditor investor borrower authority holder recovery observer; do
+for owner in originator creditor investor borrower authority holder recovery; do
     state=$root/$owner
     if [ "$role" = "$owner" ]; then
         test -r "$state/api.token"
-        if [ "$role" != observer ]; then
-            test -r "$state/message-identity.bin"
-            test -r "$state/peers.json"
-            test -r "$state/wallet.mac"
-            test -n "$(find "$state/wallets" -type f -path '*/keys/*' -readable -print -quit)"
-            test -n "$(find "$state/wallets" -type f -name wallet.sqlite3 -readable -print -quit)"
-        fi
+        test -r "$state/message-identity.bin"
+        test -r "$state/peers.json"
+        test -r "$state/wallet.mac"
+        test -n "$(find "$state/wallets" -type f -path '*/keys/*' -readable -print -quit)"
+        test -n "$(find "$state/wallets" -type f -name wallet.sqlite3 -readable -print -quit)"
     else
         test ! -x "$state"
         test ! -r "$state/api.token"
@@ -55,15 +53,8 @@ else
     test -z "$(find "$root/$role" -name 'bond.key' -print -quit)"
 fi
 
-# The observer has no key, no account and no contact of any role.
-if [ "$role" = observer ]; then
-    test -z "$(find "$root/observer" -type f ! -name api.token -print -quit)"
-    test "$(find /var/lib/lift/credit-enrollment/observer -type f | wc -l)" = 1
-    awk '$5 == "/var/lib/lift/credit-enrollment/observer" && $6 !~ /(^|,)ro(,|$)/ { exit 1 }' /proc/self/mountinfo
-else
-    # A running backend no longer shares anything with the provisioner.
-    awk '$5 ~ /^\/var\/lib\/lift\/credit-enrollment(\/|$)/ { exit 1 }' /proc/self/mountinfo
-fi
+# A running backend no longer shares anything with the provisioner.
+awk '$5 ~ /^\/var\/lib\/lift\/credit-enrollment(\/|$)/ { exit 1 }' /proc/self/mountinfo
 test ! -x /var/lib/lift/credit-provision
 awk '$5 ~ /^\/var\/lib\/lift\/(roles|bootstrap|enrollment|issuers|credit-web|credit-provision)(\/|$)/ { exit 1 }' /proc/self/mountinfo
 
@@ -82,16 +73,14 @@ own=$(cat "$root/$role/api.token")
 test "$(request GET /state '' '')" = 'HTTP/1.0 401 Unauthorized'
 test "$(request GET /state "$3" '')" = 'HTTP/1.0 401 Unauthorized'
 test "$(request GET /state "$own" '')" = 'HTTP/1.0 200 OK'
-if [ "$role" != observer ]; then
-    test "$(request POST /actions/claim '' '')" = 'HTTP/1.0 401 Unauthorized'
-    test "$(request POST /messages '' 'not an envelope')" = 'HTTP/1.0 400 Bad Request'
-fi
+test "$(request POST /actions/claim '' '')" = 'HTTP/1.0 401 Unauthorized'
+test "$(request POST /messages '' 'not an envelope')" = 'HTTP/1.0 400 Bad Request'
 SH
 )
 
 uid=11011
 previous=
-for role in $parties observer; do
+for role in $parties; do
     token=$("$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/api.token")
     # another role's token must not open this role's API
     other=${previous:-0000}
@@ -128,9 +117,9 @@ const probe = async (host) => {
 ' "$@"
 SH
 )
-for role in $parties observer; do
+for role in $parties; do
     others=
-    for other in $parties observer; do
+    for other in $parties; do
         if [ "$other" != "$role" ]; then others="$others credit-$other"; fi
     done
     # shellcheck disable=SC2086
@@ -138,10 +127,10 @@ for role in $parties observer; do
     printf '%s desk reaches only its own backend\n' "$role"
 done
 
-# Behind the HTTPS front door: only Caddy publishes ports, it reaches the desks and nothing
-# else, it holds no password and no token, and a desk gives an unsigned visitor no data.
+# For the public hostnames, Caddy reaches the desks and Midenscan. A desk gives an
+# unsigned visitor no data.
 if [ -n "$("$@" ps --quiet credit-caddy 2>/dev/null || true)" ]; then
-    for role in $parties observer; do
+    for role in $parties; do
         test -z "$(docker port "$("$@" ps --quiet "credit-$role-web")")"
         "$@" exec -T "credit-$role-web" sh -ec 'test -n "$CREDIT_DESK_PASSWORD"; test -n "$CREDIT_PRESENTER_PASSWORD"
             test "$CREDIT_DESK_PASSWORD" != "$CREDIT_PRESENTER_PASSWORD"'
@@ -152,7 +141,7 @@ test ! -e /var/lib/lift
 test ! -e /run/credit-token
 awk '$5 ~ /^\/(var\/lib\/lift|distributor|run\/credit-token)(\/|$)/ { exit 1 }' /proc/self/mountinfo
 test -z "$(env | grep -i -e password -e token || true)"
-for host in "$@" sequencer; do
+for host in "$@" sequencer explorer-database explorer-indexer; do
     if wget -q -T 4 -O /dev/null "http://$host:57331/state" 2>/dev/null; then echo "$host is reachable from Caddy" >&2; exit 1; fi
     if nslookup "$host" >/dev/null 2>&1; then echo "$host resolves from Caddy" >&2; exit 1; fi
 done
@@ -160,15 +149,18 @@ done
 page=$(wget -q -T 6 -O - http://credit-creditor-web:3000/)
 echo "$page" | grep -q 'name="password"'
 if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+wget -q -T 6 -O /dev/null http://explorer-frontend:3000/
+wget -q -T 6 -O /dev/null --header='Content-Type: application/json' \
+    --post-data='{"query":"{__typename}"}' http://explorer-backend:8199/graphql
 SH
     )
     backends=
-    for role in $parties observer; do backends="$backends credit-$role"; done
+    for role in $parties; do backends="$backends credit-$role"; done
     # shellcheck disable=SC2086
     "$@" exec -T credit-caddy sh -ec "$check_caddy" sh $backends
     published=$("$@" port credit-caddy 80; "$@" port credit-caddy 443)
     test "$(printf '%s\n' "$published" | wc -l | tr -d ' ')" = 2
-    printf 'Front door isolation passed: only Caddy publishes ports, and it reaches only the desks\n'
+    printf 'Front door isolation passed for the desks and Midenscan\n'
 fi
 
 # The provisioner holds the distributor and no role's state.
