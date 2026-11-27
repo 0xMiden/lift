@@ -1455,14 +1455,18 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
 
     if role == Role::Authority {
         let authority = &snapshot.authority;
-        // Keep the treasury's balance calculation exact for amounts above JavaScript's safe integer range.
-        let account_amounts =
-            |mut value: Value, held: Option<i128>, frozen: u64, confiscated: u64| {
-                value["heldAmount"] = json!(held.map(|amount| amount.to_string()));
-                value["frozenAmount"] = json!(frozen.to_string());
-                value["confiscatedAmount"] = json!(confiscated.to_string());
-                value
-            };
+        // Keep treasury amounts exact above JavaScript's safe integer range.
+        let account_amounts = |mut value: Value,
+                               held: Option<i128>,
+                               in_transit: Option<u64>,
+                               frozen: u64,
+                               confiscated: u64| {
+            value["heldAmount"] = json!(held.map(|amount| amount.to_string()));
+            value["inTransitAmount"] = json!(in_transit.map(|amount| amount.to_string()));
+            value["frozenAmount"] = json!(frozen.to_string());
+            value["confiscatedAmount"] = json!(confiscated.to_string());
+            value
+        };
         let customers: Vec<Value> = authority
             .customers
             .iter()
@@ -1471,8 +1475,13 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                     .balance
                     .map(i128::from)
                     .or_else(|| customer.public_balance.map(i128::from));
-                let mut value =
-                    account_amounts(json!(customer), held, customer.frozen, customer.confiscated);
+                let mut value = account_amounts(
+                    json!(customer),
+                    held,
+                    customer.in_transit,
+                    customer.frozen,
+                    customer.confiscated,
+                );
                 value["actions"] = [
                     Action::Block,
                     Action::Unblock,
@@ -1501,6 +1510,7 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                 account_amounts(
                     json!(account),
                     Some(i128::from(account.balance)),
+                    Some(account.in_transit),
                     account.frozen,
                     account.confiscated,
                 )
@@ -1509,6 +1519,14 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
         let mut view = json!(authority);
         view["role"] = json!(role);
         view["sync"] = json!(snapshot.sync.get(&role));
+        view["supplyAmount"] = json!(authority.supply.to_string());
+        if let Some(totals) = &authority.totals {
+            let amounts = &mut view["totals"];
+            amounts["heldAmount"] = json!(totals.held.to_string());
+            amounts["inTransitAmount"] = json!(totals.in_transit.to_string());
+            amounts["inTransitUnnamedAmount"] = json!(totals.in_transit_unnamed.to_string());
+            amounts["confiscatedAmount"] = json!(totals.confiscated.to_string());
+        }
         view["customers"] = json!(customers);
         view["others"] = json!(others);
         // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and
@@ -1549,7 +1567,7 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
             ..Params::default()
         },
         _ => Params {
-            // what the page offers to send: all the account can spend
+            // When availability is unknown, use holdings to check whether Pay can be offered.
             amount: party
                 .available()
                 .or(party.balance)
@@ -1565,6 +1583,8 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
         value["availableBalance"] = json!(available.to_string());
         value["frozenAmount"] = json!(frozen.to_string());
         value["confiscatedAmount"] = json!(confiscated.to_string());
+    } else if party.balance.is_some() {
+        value["availableBalance"] = Value::Null;
     }
     value["role"] = json!(role);
     value["sync"] = json!(snapshot.sync.get(&role));
@@ -1644,7 +1664,7 @@ mod tests {
     use miden_protocol::asset::AssetAmount;
 
     use super::{
-        views::{AuthorityView, CustomerView, LoanView, PartyView, SaleView},
+        views::{AuthorityView, CustomerView, LoanView, PartyView, SaleView, TotalsView},
         *,
     };
 
@@ -2157,17 +2177,47 @@ mod tests {
         const HELD: i64 = 18_014_398_509_482_013;
         const FROZEN: u64 = 9_007_199_254_740_993;
         const CONFISCATED: u64 = 9_007_199_254_740_995;
+        const IN_TRANSIT: u64 = 9_007_199_254_740_997;
+        const SUPPLY: u64 = HELD as u64 + IN_TRANSIT - CONFISCATED;
 
         let mut snapshot = ready();
+        snapshot.authority.supply = SUPPLY;
+        snapshot.authority.totals = Some(TotalsView {
+            held: HELD,
+            in_transit: IN_TRANSIT,
+            confiscated: CONFISCATED,
+            matches_supply: true,
+            ..TotalsView::default()
+        });
         let holder = &mut snapshot.authority.customers[0];
         holder.balance = Some(HELD);
         holder.frozen = FROZEN;
         holder.confiscated = CONFISCATED;
+        holder.in_transit = Some(IN_TRANSIT);
 
         let view = role_json(&snapshot, Role::Authority, false);
         let customer = &view["customers"][0];
 
+        assert_eq!(view["supply"].as_u64(), Some(SUPPLY));
+        assert_eq!(view["supplyAmount"].as_str(), Some("18014398509482015"));
+        assert_eq!(
+            view["totals"]["heldAmount"].as_str(),
+            Some("18014398509482013")
+        );
+        assert_eq!(
+            view["totals"]["inTransitAmount"].as_str(),
+            Some("9007199254740997")
+        );
+        assert_eq!(view["totals"]["inTransitUnnamedAmount"].as_str(), Some("0"));
+        assert_eq!(
+            view["totals"]["confiscatedAmount"].as_str(),
+            Some("9007199254740995")
+        );
         assert_eq!(customer["heldAmount"].as_str(), Some("18014398509482013"));
+        assert_eq!(
+            customer["inTransitAmount"].as_str(),
+            Some("9007199254740997")
+        );
         assert_eq!(customer["frozen"].as_u64(), Some(FROZEN));
         assert_eq!(customer["frozenAmount"].as_str(), Some("9007199254740993"));
         assert_eq!(
@@ -2185,6 +2235,12 @@ mod tests {
         let mut snapshot = ready();
         let holder = snapshot.parties.get_mut(&Role::Holder).unwrap();
         holder.balance = Some(HELD);
+
+        let unavailable = role_json(&snapshot, Role::Holder, false);
+        assert_eq!(unavailable["balance"].as_u64(), Some(HELD));
+        assert_eq!(unavailable.get("availableBalance"), Some(&Value::Null));
+
+        let holder = snapshot.parties.get_mut(&Role::Holder).unwrap();
         holder.restrictions = Some((
             AssetAmount::new(FROZEN).unwrap(),
             AssetAmount::new(CONFISCATED).unwrap(),
