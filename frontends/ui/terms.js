@@ -1,0 +1,298 @@
+// The words of the credit desks, in two vocabularies.
+//
+// `business` is for somebody who knows credit and not the ledger underneath: it names no note,
+// block, faucet, transaction or identifier, and no step of the protocol. `advanced` is the
+// vocabulary of the protocol. The desks' advanced pages keep most of their words where they are
+// rendered (ui/credit.jsx) and take what a backend reports as it is; what is here for
+// `advanced` is what the two views share a place for: the header, the status line and the
+// transaction cards.
+//
+// Business wording is made from what a backend reports as structure, never from its prose: a
+// loan's `statusCode`, a finished step's `code`, `facts` and `shape`, an action's `reasonCode`.
+import { names } from "./parties";
+
+export const VIEWS = ["business", "advanced"];
+export const viewLabels = { business: "Business", advanced: "Advanced" };
+
+const quantity = new Intl.NumberFormat("en-US");
+const units = (amount) => (amount == null ? "—" : quantity.format(amount));
+const party = (role) => names[role] ?? "an outside account";
+
+// A loan's reference as a person says it. The same loan has the same reference at every desk.
+export function reference(id) {
+  const digits = Number.parseInt(String(id ?? "").slice(2, 12), 16);
+  return Number.isFinite(digits) ? `CCB-${String(digits % 1_000_000).padStart(6, "0")}` : "CCB";
+}
+
+// THE DESKS
+// ================================================================================================
+
+// What each desk is for. `split` is the layout with a backend per role.
+const deskAbout = {
+  originator: () =>
+    `Agrees loan terms with ${names.borrower}, issues the bond (CCB) of an accepted loan, asks a fund to finance it, and follows who holds each bond.`,
+  fund: () =>
+    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It is not told who borrows.`,
+  investor: () =>
+    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It is not told who borrows.`,
+  borrower: () => "Accepts loan terms, receives the principal and repays it with interest.",
+  authority: () =>
+    "Issues the stablecoin, can block accounts, freeze or confiscate funds and re-issue them, and follows every account's balance once it opens the supervisory view.",
+  holder: (split) =>
+    split
+      ? "A public account, which the stablecoin issuer can block and seize from."
+      : "The public account the stablecoin issuer can block and seize from, and the recovery account that receives re-issued funds.",
+  recovery: () => "The public account that receives what the stablecoin issuer re-issues after a confiscation.",
+  network: () =>
+    "What an outsider can see: how much is going on and the public supply of the stablecoin. Nothing about who, what or how much.",
+};
+const deskTitle = { network: "Network: the outsider's view" };
+
+export const business = {
+  deskAbout: (desk, split) => deskAbout[desk]?.(split),
+  deskTitle: (desk, fallback) => deskTitle[desk] ?? fallback,
+  indexLede: `One desk per party. Open each in its own window: a desk shows only what its party knows and can do, and keeps itself up to date. Every loan starts at the desk of ${names.originator}.`,
+
+  // the header and the footer
+  connection: () => "Up to date",
+  footerSplit:
+    "This desk runs on a system of its own, which holds only this party's credentials. It learns from the other desks through signed and encrypted messages. Every step is settled on a live network.",
+  footerSingle:
+    "This is a demo. One system plays every party and holds all of their credentials. Each desk shows only what its party knows, and every step is settled on a live network. The scenario is kept in memory: restarting the demo starts a fresh one.",
+
+  // the status line
+  running: (label, seconds) => `${label}: settling… usually under a minute (${seconds}s).`,
+  runningElsewhere: (seconds) => `Another desk's step is settling (${seconds}s). One step is settled at a time.`,
+  provisioning: (done) => ` ${quantity.format(done)} operations so far.`,
+  provisionFailed: "The demo could not be set up. Start a fresh scenario at the network desk.",
+  outOfDate: "This desk is temporarily out of date. It catches up by itself.",
+  undelivered: (count) =>
+    `${count} message(s) from this desk have not been acknowledged by their recipient yet. They are sent again until they are.`,
+  outcome: { confirmed: "done", rejected: "refused", failed: "not completed" },
+};
+
+export const advanced = {
+  connection: (block) => `Synced at block ${quantity.format(block)}`,
+};
+
+// ACTIONS
+// ================================================================================================
+
+// What a step is called. A backend's own label is the advanced one.
+const actionLabels = {
+  provision: "Set up the demo",
+  "propose-loan": "Propose a loan",
+  "issue-bond": "Issue the bond",
+  "accept-terms": "Accept the terms",
+  "take-loan": "Receive the loan",
+  repay: "Repay",
+  "fund-loan": "Fund the loan",
+  "accept-repayment": "Accept the repayment",
+  "offer-sale": "Offer the bond for sale",
+  "buy-bond": "Buy the bond",
+  pay: "Send a confidential payment",
+  claim: "Accept incoming payments",
+  "auto-claim": "Accept payments automatically",
+  "manual-claim": "Accept payments by hand",
+  mint: "Issue",
+  block: "Block",
+  unblock: "Unblock",
+  freeze: "Freeze",
+  unfreeze: "Unfreeze",
+  confiscate: "Confiscate",
+  remint: "Re-issue to the recovery account",
+  decrypt: "Open the supervisory view",
+  "stop-decrypting": "Close the supervisory view",
+  reset: "Start a fresh scenario",
+};
+export function actionLabel(action, automatic) {
+  const label = actionLabels[action] ?? "Step";
+  return automatic ? `${label} (automatic)` : label;
+}
+
+// Why a button is disabled, from the action's `reasonCode`.
+const reasons = {
+  busy: "Another step is settling.",
+  provisioning: "The demo is still being set up.",
+  "not-provisioned": "The demo could not be set up. Start a fresh scenario.",
+  "nothing-to-claim": "No incoming payment is waiting.",
+  "nothing-to-remint": "Nothing is confiscated and waiting to be re-issued.",
+  "already-automatic": "This account already accepts payments automatically.",
+  "already-manual": "This account already accepts payments only when asked.",
+  "already-decrypting": "The supervisory view is already open.",
+  "not-decrypting": "The supervisory view is not open.",
+  "insufficient-balance": "This account does not hold enough stablecoins.",
+  "amount-out-of-range": "The amount is outside what is possible now.",
+  "missing-parameter": "Something is missing from this request.",
+  other: "Not possible right now.",
+};
+export function reason(action) {
+  if (!action || action.available || (!action.reason && !action.reasonCode)) return null;
+  return reasons[action.reasonCode] ?? reasons.other;
+}
+// What a desk's own form answered: the backend refused the request before it started a step.
+// Its answer is prose, so only the cases a page can tell apart from the outside are worded.
+export function refusal(message) {
+  const range = /must be between 1 and ([0-9]+)/.exec(message ?? "");
+  if (range) return `The amount must be between 1 and ${units(Number(range[1]))}.`;
+  if (/in use by|Sign in at this desk/.test(message ?? "")) return message;
+  return "This could not be started. Check the amount and try again.";
+}
+
+// A LOAN
+// ================================================================================================
+
+// A loan's state in words, by the kind of desk and the backend's `statusCode`.
+const statuses = {
+  originator: {
+    proposed: "Proposed. Waiting for the borrower to accept.",
+    accepted: "Accepted by the borrower, and the fund was told. The bond is not issued.",
+    "mint-sent": "Bond requested. Waiting for the registry to confirm.",
+    issued: "Bond issued. Waiting for the fund to pay the principal.",
+    funded: "Funded. The bond is with its holder.",
+    "changing-hands": "The bond is changing hands.",
+    repaid: "Repaid. The bond is being cancelled.",
+    burned: "Repaid. The bond is cancelled.",
+  },
+  borrower: {
+    proposed: "Proposed by the originator. Not accepted yet.",
+    accepted: "Accepted. Waiting for the fund to pay the principal.",
+    funded: "The principal is paid and ready to be received.",
+    drawn: "Holds the principal. The repayment is due.",
+    repaid: "Repaid principal plus interest.",
+  },
+  fund: {
+    proposed: "Asked to finance this loan. Waiting for the bond to be issued.",
+    issued: "Ready to fund. Paying the principal delivers the bond.",
+    "sale-proposed": "Offered this bond. The offer is on its way.",
+    "sale-available": "Offered this bond. It can be bought now.",
+    funded: "Holds the bond. Waiting for the repayment.",
+    "repayment-available": "Holds the bond. The repayment is ready to collect.",
+    "sale-offered": "The bond is offered for sale, waiting for the buyer.",
+    sold: "Sold the bond. The buyer collects the repayment.",
+    repaid: "Repaid. The bond is being cancelled.",
+    burned: "Repaid with interest. The bond is cancelled.",
+  },
+};
+export const loanStatus = (kind, loan) => statuses[kind]?.[loan.statusCode] ?? "In progress.";
+
+// Where a bond is, as the originator follows it: a caption and a line.
+export function bondPlace(bond) {
+  const who = (role) => (role ? names[role] : "a party the originator cannot name");
+  const from = who(bond.role);
+  switch (bond.state) {
+    case "issue-note":
+      return ["Bond", "Issued, waiting for the fund to pay the principal"];
+    case "held":
+      return ["Bond holder", from];
+    case "in-transit":
+      return ["Bond is changing hands", `From ${from} to ${who(bond.toRole)}, not yet received`];
+    case "offered":
+      return ["Bond is changing hands", `Offered for sale by ${from}, not yet bought`];
+    case "returning":
+      return ["Bond", `Handed back by ${from}, being cancelled`];
+    case "burned":
+      return ["Bond", bond.role || bond.account ? `Cancelled. Last holder: ${from}` : "Cancelled"];
+    default:
+      return ["Bond", "Not issued"];
+  }
+}
+// How the bond's public register records it.
+export const registerStatus = (status) =>
+  ({ "not issued": "Not issued", issued: "Issued", burned: "Cancelled" })[status] ?? "Issued";
+
+// A FINISHED STEP
+// ================================================================================================
+
+// What a step did, from its `code` and `facts`.
+const done = {
+  "provision.confirmed": () => "The demo is ready.",
+  "propose-loan.confirmed": (facts) =>
+    `Terms sent to ${names.borrower}. ${party(facts.target)} hears of the loan only once the borrower accepted.`,
+  "accept-terms.confirmed": () => `Terms accepted. ${names.originator} was told and now informs the fund.`,
+  "issue-bond.confirmed": () => "The bond is issued and waits for the fund to pay the principal.",
+  "fund-loan.confirmed": (facts) =>
+    `${party(facts.actor)} holds the bond, and the principal is on its way to the recipient the originator named.`,
+  "take-loan.confirmed": () => "The principal arrived in this account.",
+  "repay.confirmed": () => "Principal plus interest sent. Only the holder of the bond can collect it.",
+  "accept-repayment.confirmed": () => "Repayment collected, with interest. The bond is cancelled.",
+  "offer-sale.confirmed": (facts) => `Bond offered to ${party(facts.target)} for ${units(facts.amount)} stablecoins.`,
+  "buy-bond.confirmed": () => "Bond bought. The price was paid to the seller.",
+  "pay.confirmed": (facts) =>
+    `${units(facts.amount)} stablecoins sent to ${party(facts.target)} as a confidential payment.`,
+  "claim.confirmed": () => "Incoming payments accepted.",
+  "auto-claim.confirmed": () => "Incoming payments are accepted automatically from now on.",
+  "manual-claim.confirmed": () => "Incoming payments are accepted only when asked from now on.",
+  "mint.confirmed": (facts) =>
+    `${units(facts.amount)} stablecoins issued to ${party(facts.target)}, to be accepted by its account.`,
+  "block.confirmed": (facts) => `${party(facts.target)} is blocked.`,
+  "unblock.confirmed": (facts) => `${party(facts.target)} is unblocked.`,
+  "freeze.confirmed": (facts) => `${units(facts.amount)} stablecoins of ${party(facts.target)} are frozen.`,
+  "unfreeze.confirmed": (facts) => `${units(facts.amount)} stablecoins of ${party(facts.target)} are released.`,
+  "confiscate.confirmed": (facts) =>
+    `${units(facts.amount)} stablecoins of ${party(facts.target)} are confiscated. They no longer count towards the supply and cannot be spent.`,
+  "remint.confirmed": (facts) => `${units(facts.amount)} stablecoins re-issued to the recovery account.`,
+  "decrypt.confirmed": () =>
+    "The supervisory view is open: the issuer sees every payment in this stablecoin, and every account's balance.",
+  "stop-decrypting.confirmed": () => "The supervisory view is closed. Balances are hidden from the issuer again.",
+};
+const refused = {
+  "account-blocked": "Refused: this account is blocked. Nothing was sent.",
+  "exceeds-unrestricted-balance":
+    "Refused: the amount is more than this account may spend, because part of its balance is frozen or confiscated. Nothing was sent.",
+  other: "Refused by the rules of the network. Nothing was sent.",
+};
+// How a step was settled, from its `shape`: whether it was indivisible.
+function settled(step) {
+  const shape = step.shape ?? {};
+  const action = (step.code ?? "").split(".")[0];
+  if (step.outcome !== "confirmed") return null;
+  if (shape.transactions === 0) {
+    return shape.messages > 0 ? "Agreed between the parties in signed messages; nothing was registered publicly." : null;
+  }
+  if (action === "fund-loan") return "Bond received and loan paid out in a single, indivisible operation.";
+  if (action === "buy-bond") return "Bond received and price paid in a single, indivisible operation.";
+  if (action === "accept-repayment") {
+    return "Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later.";
+  }
+  if (shape.second === "network") return "Requested; confirmed by the registry a moment later.";
+  if (shape.transactions === 1) return "Settled in a single, indivisible operation.";
+  return null;
+}
+// A finished step in business words: its label, how it ended, what it did and how it settled.
+export function stepSummary(step) {
+  const facts = step.facts ?? {};
+  const action = (step.code ?? step.action ?? "").split(".")[0];
+  let message;
+  if (step.outcome === "rejected") message = refused[facts.rejectionCode] ?? refused.other;
+  else if (step.outcome === "failed") {
+    message = "This step could not be completed. The advanced view has the technical reason.";
+  } else message = done[step.code]?.(facts) ?? "Done.";
+  return {
+    label: actionLabel(action, facts.automatic),
+    outcome: business.outcome[step.outcome] ?? step.outcome,
+    message,
+    settled: settled(step),
+  };
+}
+
+// THE STABLECOIN ISSUER
+// ================================================================================================
+
+// One line of the issuer's log of movements. `named` gives an account's party, or nothing.
+export function movement(entry, named) {
+  const amount = units(entry.amount);
+  const who = (account) => named(account) ?? "an outside account";
+  const from = who(entry.from);
+  if (entry.minted) {
+    return entry.consumedBy
+      ? `Issued ${amount} to ${who(entry.consumedBy)}`
+      : `Issued ${amount} for ${entry.to ? who(entry.to) : "an account"}, not yet accepted`;
+  }
+  if (entry.burned) return `${from} returned ${amount}, which were retired`;
+  if (entry.consumedBy) return `${from} paid ${amount} to ${who(entry.consumedBy)}`;
+  if (entry.kind === "payment") {
+    return `${from} sent ${amount} to ${entry.to ? who(entry.to) : "a recipient the issuer cannot name"}, not yet accepted`;
+  }
+  return `${from} set ${amount} aside in an offer that its recipient has not taken yet`;
+}

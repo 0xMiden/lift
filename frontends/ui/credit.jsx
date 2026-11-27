@@ -19,10 +19,16 @@ import {
 import { participantApi } from "./api";
 import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
+import BusinessDesk, { BusinessStatus } from "./business";
 import { AutoRefresh, Leave, SignIn, Step, Tabs } from "./controls";
 import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
 import { durable, leave, locked, signIn, standing } from "./seat";
+import { ViewSwitch } from "./switch";
+import { advanced, business, refusal } from "./terms";
+import { Transactions } from "./transactions";
+import { currentView, withView } from "./view";
+import "./views.css";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
 // it, the app serves every desk from the single backend that plays all roles.
@@ -130,6 +136,9 @@ const loanTabs = {
     { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
   ],
 };
+// The parties each account can pay by name, for the business view's payment form. They are the
+// `targets` the advanced page gives each desk below.
+const payees = { creditor: ["borrower", "investor"], investor: ["borrower", "creditor"], borrower: ["creditor", "investor"] };
 const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
 function walletBalance(view) {
@@ -497,7 +506,7 @@ function Originator({ view, submit, example }) {
             {examples.map((terms, index) => (
               <span key={terms.label}>
                 {index > 0 && " · "}
-                <a href={`?principal=${terms.principal}&interest=${terms.interest}&creditor=${terms.creditor}`}>
+                <a href={withView({ principal: terms.principal, interest: terms.interest, creditor: terms.creditor }, example)}>
                   {terms.label}
                 </a>
               </span>
@@ -1010,7 +1019,8 @@ async function load() {
   }
 }
 
-function Shell({ desk, name, online, synced, seat, gated, children }) {
+function Shell({ desk, name, online, synced, seat, gated, view, query, children }) {
+  const words = view === "business" ? business : advanced;
   return (
     // the desk's colour, for everything inside: the band, the hero, the buttons
     <div className="desk" data-desk={desk ?? "index"} style={accent(desk)}>
@@ -1022,6 +1032,7 @@ function Shell({ desk, name, online, synced, seat, gated, children }) {
           <span className="divider" />
           <span className="desk-role">{name}</span>
           <span className="participant">Credit demo</span>
+          <ViewSwitch view={view} path={desk && !split ? `/${desk}` : "/"} query={query} />
           <span className={"connection " + (online ? "online" : "")}>
             <i />
             {gated
@@ -1029,7 +1040,7 @@ function Shell({ desk, name, online, synced, seat, gated, children }) {
               : online
                 ? synced == null
                   ? "Connected"
-                  : `Synced at block ${quantity.format(synced)}`
+                  : words.connection(synced)
                 : "Disconnected"}
           </span>
           {seat?.name && (
@@ -1041,7 +1052,15 @@ function Shell({ desk, name, online, synced, seat, gated, children }) {
         </div>
       </header>
       <main>{children}</main>
-      {split ? (
+      {view === "business" ? (
+        <footer>
+          {split ? business.footerSplit : business.footerSingle}{" "}
+          {split &&
+            (locked()
+              ? `One person at a time holds this desk's seat, until they leave the desk or a presenter takes it over.${durable() ? "" : " The seats are kept in memory only: restarting this desk frees its seat."}`
+              : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine only.")}
+        </footer>
+      ) : split ? (
         <footer>
           This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
           desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
@@ -1129,7 +1148,11 @@ function Gate({ access, enter }) {
 }
 
 export default async function CreditDesk({ desk, example }) {
-  const { name, title, about, roles } = desks[desk];
+  const { name, roles } = desks[desk];
+  const view = await currentView(example);
+  const plain = view === "business";
+  const title = plain ? business.deskTitle(desk, desks[desk].title) : desks[desk].title;
+  const about = plain ? business.deskAbout(desk, split) : desks[desk].about;
 
   async function enter(_, form) {
     "use server";
@@ -1147,7 +1170,7 @@ export default async function CreditDesk({ desk, example }) {
   const access = await standing(desk);
   if (access.mode === "signin" || access.mode === "occupied") {
     return (
-      <Shell desk={desk} name={name} online={false} synced={null} gated>
+      <Shell desk={desk} name={name} online={false} synced={null} gated view={view} query={example}>
         <div className="page-heading">
           <h1>{title}</h1>
         </div>
@@ -1175,18 +1198,19 @@ export default async function CreditDesk({ desk, example }) {
     try {
       await participantApi(`/actions/${action}?${params}`, "POST");
     } catch (cause) {
-      return { ok: false, message: cause.message };
+      // the backend's answer is in its own words, which the business view does not show
+      return { ok: false, message: plain ? refusal(cause.message) : cause.message };
     }
     revalidatePath("/", "layout");
     return { ok: true, message: "Started." };
   }
 
-  const view = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
+  const view_ = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
   // each role's backend state follows the chain by itself; the page says how far it got
-  const syncs = view ? roles.map((role) => view[role]?.sync).filter(Boolean) : [];
-  const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
+  const syncs = view_ ? roles.map((role) => view_[role]?.sync).filter(Boolean) : [];
+  const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view_?.network?.block ?? null);
   return (
-    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }}>
+    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }} view={view} query={example}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
@@ -1197,6 +1221,33 @@ export default async function CreditDesk({ desk, example }) {
           {error}
         </div>
       )}
+      {plain ? (
+        <BusinessDesk
+          desk={desk}
+          state={state}
+          view={view_}
+          submit={submit}
+          query={example}
+          split={split}
+          tabs={loanTabs}
+          examples={examples}
+          targets={payees}
+        />
+      ) : (
+        <Advanced desk={desk} state={state} view={view_} roles={roles} syncs={syncs} submit={submit} example={example} />
+      )}
+    </Shell>
+  );
+}
+
+// A desk's page under its heading, in the advanced view.
+function Advanced({ desk, state, view, roles, syncs, submit, example }) {
+  const all = desk === "network";
+  const mine = (step) => all || roles.includes(step.role) || step.role === "system";
+  // the network desk of the single process shows what the chain holds of every step
+  const records = view ? (all ? (view.network?.transactions ?? []) : roles.flatMap((role) => view[role]?.transactions ?? [])) : [];
+  return (
+    <>
       {syncs
         .filter((sync) => sync.error)
         .map((sync) => (
@@ -1205,7 +1256,15 @@ export default async function CreditDesk({ desk, example }) {
             This desk could not sync with the chain and shows its state at block {quantity.format(sync.block)}: {sync.error}
           </div>
         ))}
-      {state && <Status state={state} roles={roles} all={desk === "network"} />}
+      {state && <Status state={state} roles={roles} all={all} />}
+      {state && view && (
+        <Transactions
+          steps={state.results.filter(mine)}
+          records={records}
+          actors={all ? names : null}
+          title={all ? "Transactions of the latest step, as the chain holds them" : undefined}
+        />
+      )}
       {view && desk === "originator" && <Originator view={view.originator} submit={submit} example={example} />}
       {view && desk === "fund" && (
         <Party view={view.creditor} role="creditor" submit={submit} targets={["investor"]} Icon={Layers} />
@@ -1259,26 +1318,32 @@ export default async function CreditDesk({ desk, example }) {
           )}
         </>
       )}
-    </Shell>
+    </>
   );
 }
 
 // The index of the desks. Each desk is meant to be opened in its own window.
-export async function DeskIndex() {
+export async function DeskIndex({ query }) {
   const { state } = await load();
+  const view = await currentView(query);
+  const plain = view === "business";
   return (
-    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network?.block ?? null}>
+    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network?.block ?? null} view={view} query={query}>
       <div className="page-heading">
         <h1>Credit issuance demo</h1>
       </div>
-      <p className="lede">
-        One desk per role. Open each in its own window: a desk shows only what its role knows and can do, and follows the
-        chain by itself. Every loan starts at the desk of {names.originator}.
-      </p>
-      {state && <Status state={state} roles={[]} all={false} />}
+      {plain ? (
+        <p className="lede">{business.indexLede}</p>
+      ) : (
+        <p className="lede">
+          One desk per role. Open each in its own window: a desk shows only what its role knows and can do, and follows the
+          chain by itself. Every loan starts at the desk of {names.originator}.
+        </p>
+      )}
+      {state && (plain ? <BusinessStatus state={state} roles={[]} all={false} /> : <Status state={state} roles={[]} all={false} />)}
       <div className="desks">
         {Object.entries(desks).map(([path, { name, about, Icon }]) => (
-          <a href={"/" + path} key={path} style={accent(path)}>
+          <a href={"/" + path + (query?.view ? withView({}, query) : "")} key={path} style={accent(path)}>
             <article className="record">
               <div className="record-name">
                 <span className="tile">
@@ -1289,7 +1354,7 @@ export async function DeskIndex() {
                   <code>/{path}</code>
                 </div>
               </div>
-              <p>{about}</p>
+              <p>{plain ? business.deskAbout(path, split) : about}</p>
             </article>
           </a>
         ))}

@@ -1,0 +1,754 @@
+import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
+import { Step, Tabs } from "./controls";
+import { names } from "./parties";
+import { bondPlace, business, loanStatus, movement, reason, reference, registerStatus, stepSummary, actionLabel } from "./terms";
+import { withView } from "./view";
+
+// The desks in the business view: the same state and the same steps as the advanced pages in
+// ./credit.jsx, in the words of ./terms and without anything of the ledger underneath. No
+// account, loan or operation is shown by an identifier: a party's name is its identity, and a
+// loan has a reference.
+//
+// Nothing here prints a backend's prose. A status, the outcome of a step and the reason a
+// button is disabled are worded from the codes the backend reports.
+
+const quantity = new Intl.NumberFormat("en-US");
+const units = (amount) => (amount == null ? "—" : quantity.format(amount));
+
+function Fact({ label, children }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+function Empty({ Icon, children }) {
+  return (
+    <div className="empty">
+      <span className="tile">
+        <Icon size={21} />
+      </span>
+      <div>
+        <h3>{children}</h3>
+      </div>
+    </div>
+  );
+}
+function Heading({ children }) {
+  return (
+    <div className="section-heading">
+      <h2>{children}</h2>
+    </div>
+  );
+}
+function Hero({ Icon, label, amount, foot }) {
+  return (
+    <div className="hero">
+      <span className="engraving" aria-hidden="true" />
+      <div className="hero-content">
+        <div className="hero-label">
+          <Icon size={18} />
+          {label}
+        </div>
+        <div className="amount">{amount}</div>
+        <div className="hero-foot">{foot}</div>
+      </div>
+    </div>
+  );
+}
+function Account({ title, children }) {
+  return (
+    <div className="account">
+      <h2>
+        <Building2 size={17} />
+        {title}
+      </h2>
+      <dl>{children}</dl>
+    </div>
+  );
+}
+const action = (view, name) => view.actions.find((candidate) => candidate.name === name);
+const loanActions = {
+  "accept-terms": "Accept the terms",
+  "issue-bond": "Issue the bond",
+  "fund-loan": "Fund the loan",
+  "take-loan": "Receive the loan",
+  repay: "Repay",
+  "accept-repayment": "Accept the repayment",
+  "offer-sale": "Offer to the other fund",
+  "buy-bond": "Buy the bond",
+};
+
+// What is settling, and how this desk's last step ended.
+export function BusinessStatus({ state, roles, all }) {
+  const { running, phase } = state;
+  const mine = (step) => step && (all || roles.includes(step.role) || step.role === "system");
+  const last = [...state.results].reverse().find(mine);
+  const elapsed = running ? Math.max(0, Math.round(Date.now() / 1000 - running.startedAt)) : 0;
+  const summary = last && stepSummary(last);
+  return (
+    <>
+      {running && (
+        <div className="notice running" role="status">
+          <Activity size={17} className="spinning" />
+          {mine(running)
+            ? business.running(actionLabel(running.action, running.automatic), elapsed)
+            : business.runningElsewhere(elapsed)}
+          {running.action === "provision" && business.provisioning(state.log.length)}
+        </div>
+      )}
+      {phase === "failed" && (
+        <div className="notice failed" role="alert">
+          <CircleAlert size={17} />
+          {business.provisionFailed}
+        </div>
+      )}
+      {!running && summary && (
+        <div className={"notice " + (last.outcome === "confirmed" ? "running" : last.outcome === "failed" ? "failed" : "")} role="status">
+          {last.outcome === "confirmed" ? <Activity size={17} /> : <CircleAlert size={17} />}
+          <span>
+            <b>
+              {summary.label}: {summary.outcome}.
+            </b>{" "}
+            {summary.message}
+            {summary.settled && <span className="settled">{summary.settled}</span>}
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Loan({ loan, role, kind, submit, automatic }) {
+  const sale = loan.sale;
+  // an account that accepts payments by itself receives the loan without a click
+  const actions = loan.actions.filter((name) => !(automatic && name === "take-loan"));
+  const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
+  return (
+    <article className="record">
+      <div className="record-top">
+        <div className="record-name">
+          <span className="tile">
+            <FileText size={20} />
+          </span>
+          <div>
+            <h3>Loan and bond (CCB)</h3>
+            <span className="caption">Reference {reference(loan.id)}</span>
+          </div>
+        </div>
+        <span className={"pill " + (actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
+      </div>
+      <div className="record-main">
+        <div>
+          <span className="caption">Principal</span>
+          <strong>{units(loan.principal)}</strong>
+        </div>
+        <div>
+          <span className="caption">Interest ({loan.interestPercent}%)</span>
+          <b>{units(loan.interest)}</b>
+        </div>
+        <div>
+          <span className="caption">Repayment</span>
+          <b>{units(loan.repayment)}</b>
+        </div>
+        {sale && (
+          <div>
+            <span className="caption">{sale.selling ? "Offered for" : "Offered to this fund for"}</span>
+            <b>{units(sale.price)}</b>
+          </div>
+        )}
+        {loan.bond && (
+          <div className="bond-place">
+            <span className="caption">{bondLabel}</span>
+            <b>{bondText}</b>
+          </div>
+        )}
+      </div>
+      {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
+      {(loan.accepted != null || loan.bondStatus) && (
+        <details>
+          <summary>Details</summary>
+          <dl className="details">
+            {loan.accepted != null && <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
+            {loan.bondStatus && <Fact label="Bond in the public register">{registerStatus(loan.bondStatus)}</Fact>}
+          </dl>
+        </details>
+      )}
+      {actions.length < loan.actions.length && (
+        <p className="hint">This account receives the loan by itself, as it accepts every incoming payment.</p>
+      )}
+      {actions.map((name) => (
+        <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+          {name === "offer-sale" && (
+            <label>
+              Price
+              <input type="number" name="price" min="1" defaultValue={loan.principal} required />
+            </label>
+          )}
+        </Step>
+      ))}
+    </article>
+  );
+}
+
+function Loans({ view, role, submit, empty, tabs }) {
+  const kind = role === "originator" ? "originator" : role === "borrower" ? "borrower" : "fund";
+  const lists = tabs[kind]
+    .map((tab) => ({ ...tab, loans: view.loans.filter((loan) => tab.stages.includes(loan.stage)) }))
+    .filter((tab) => !tab.optional || tab.loans.length > 0)
+    .map(({ id, label, loans, empty: none }) => ({
+      id,
+      label,
+      count: loans.length,
+      panel: loans.length ? (
+        <div className="records">
+          {loans.map((loan) => (
+            <Loan key={loan.id} loan={loan} role={role} kind={kind} submit={submit} automatic={view.autoClaim === true} />
+          ))}
+        </div>
+      ) : (
+        <Empty Icon={FileText}>{view.loans.length ? none : empty}</Empty>
+      ),
+    }));
+  return (
+    <section aria-label="Loans">
+      <Heading>Loans</Heading>
+      <Tabs tabs={lists} label="Loans by stage" />
+    </section>
+  );
+}
+
+// An account's incoming and outgoing payments. `targets` are the parties it can pay by name.
+function Payments({ view, role, submit, targets, title }) {
+  const claim = action(view, "claim");
+  const pay = action(view, "pay");
+  const automatic = view.autoClaim === true;
+  const toggle = action(view, automatic ? "manual-claim" : "auto-claim");
+  const waiting = view.unclaimed.reduce((sum, payment) => sum + payment.amount, 0);
+  return (
+    <section aria-label={title}>
+      <Heading>{title}</Heading>
+      <div className="panel">
+        <div className="switch-row">
+          <span className={"pill " + (automatic ? "ready" : "")} role="status">
+            Automatic acceptance: {automatic ? "on" : "off"}
+          </span>
+          <span className="hint">
+            {automatic
+              ? "Incoming payments are accepted by themselves, a few seconds after they arrive."
+              : "Incoming payments wait until they are accepted here."}
+          </span>
+          <Step
+            submit={submit}
+            name={automatic ? "manual-claim" : "auto-claim"}
+            label={automatic ? "Switch to accepting by hand" : "Switch to automatic acceptance"}
+            fields={{ actor: role }}
+            reason={toggle?.reasonCode === "busy" ? reason(toggle) : null}
+            secondary
+          />
+        </div>
+        {view.unclaimed.length > 0 && (
+          <p>
+            Incoming and not yet accepted: {view.unclaimed.length} payment(s), {units(waiting)} stablecoins in all.
+          </p>
+        )}
+        {!automatic && (
+          <Step submit={submit} name="claim" label="Accept incoming payments" fields={{ actor: role }} reason={reason(claim)} secondary />
+        )}
+        <Step submit={submit} name="pay" label="Send a confidential payment" fields={{ actor: role }} reason={reason(pay)}>
+          <label>
+            Amount
+            <input type="number" name="amount" min="1" defaultValue={view.balance || ""} required />
+          </label>
+          <label>
+            To
+            <select name="target" defaultValue={targets[0] ?? ""}>
+              {targets.map((target) => (
+                <option key={target} value={target}>
+                  {names[target]}
+                </option>
+              ))}
+              <option value="">An outside account</option>
+            </select>
+          </label>
+        </Step>
+      </div>
+    </section>
+  );
+}
+
+function Originator({ view, submit, query, examples, tabs }) {
+  const propose = action(view, "propose-loan");
+  const principal = /^[0-9]{1,10}$/.test(query?.principal ?? "") ? query.principal : "1000";
+  const interest = /^[0-9]{1,3}$/.test(query?.interest ?? "") ? query.interest : "5";
+  const creditor = query?.creditor === "investor" ? "investor" : "creditor";
+  const count = (stage) => view.loans.filter((loan) => loan.stage === stage).length;
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay between the originator and the borrower" />
+        <Account title="Originator's loans">
+          <Fact label="Waiting for their bond">{quantity.format(count("proposed"))}</Fact>
+          <Fact label="Bond issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
+          <Fact label="Repaid">{quantity.format(count("repaid"))}</Fact>
+        </Account>
+      </section>
+      <section aria-label="Propose a loan">
+        <Heading>Propose a loan</Heading>
+        <div className="panel">
+          <p>
+            Every loan starts here. Entering the terms sends them to the borrower, confidentially. Nothing is registered
+            publicly until the borrower accepts and the bond is issued. The chosen fund hears of the loan only once the
+            borrower accepted, and then gets the amounts and where to pay the principal, without learning who borrows.
+          </p>
+          <Step
+            key={`${principal}-${interest}-${creditor}`}
+            submit={submit}
+            name="propose-loan"
+            label="Send the terms"
+            reason={propose.available ? null : reason(propose)}
+          >
+            <label>
+              Principal
+              <input type="number" name="principal" min="1" defaultValue={principal} required />
+            </label>
+            <label>
+              Interest %
+              <input type="number" name="interestPercent" min="0" max="100" defaultValue={interest} required />
+            </label>
+            <label>
+              Borrower
+              <select name="borrower" defaultValue="borrower">
+                <option value="borrower">{names.borrower}</option>
+              </select>
+            </label>
+            <label>
+              Fund
+              <select name="creditor" defaultValue={creditor}>
+                <option value="creditor">{names.creditor}</option>
+                <option value="investor">{names.investor}</option>
+              </select>
+            </label>
+          </Step>
+          <p>
+            Fill example terms:{" "}
+            {examples.map((terms, index) => (
+              <span key={terms.label}>
+                {index > 0 && " · "}
+                <a href={withView({ principal: terms.principal, interest: terms.interest, creditor: terms.creditor }, query)}>
+                  {terms.label}
+                </a>
+              </span>
+            ))}
+          </p>
+        </div>
+      </section>
+      <div className="notice">
+        <Eye size={17} />
+        The originator follows every bond it issued. Nobody reports a sale to it: the bond's register tells the
+        originator, and nobody else, who holds each bond. It cannot see what was paid, because payments in stablecoins
+        are visible only to the stablecoin issuer.
+      </div>
+      <Loans view={view} role="originator" submit={submit} empty="No loan proposed yet" tabs={tabs} />
+    </>
+  );
+}
+
+function Party({ view, role, submit, targets, Icon, tabs }) {
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Icon} label="Stablecoin balance" amount={units(view.balance)} foot="Known to this account and to nobody else, except the stablecoin issuer" />
+        <Account title="Account details">
+          <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
+          {role !== "borrower" && (
+            <Fact label="Bonds held">{quantity.format(view.loans.filter((loan) => loan.holdsBond).length)}</Fact>
+          )}
+          <Fact label="Incoming payments waiting">{quantity.format(view.unclaimed.length)}</Fact>
+        </Account>
+      </section>
+      {role !== "borrower" && (
+        <div className="notice">
+          <Eye size={17} />
+          A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
+          pays the principal to a recipient the originator and the borrower agreed on, without learning who that is. It
+          recognizes the repayment by its amount and the bond it asks for, whoever sends it.
+        </div>
+      )}
+      <Loans
+        view={view}
+        role={role}
+        submit={submit}
+        tabs={tabs}
+        empty={role === "borrower" ? "No loan proposed to this account yet" : "No loan to finance and no bond offered to this fund yet"}
+      />
+      <Payments view={view} role={role} submit={submit} targets={targets} title="Payments outside a loan" />
+    </>
+  );
+}
+
+// A public account's own desk.
+function PublicAccount({ view, role, submit, label = "Stablecoin balance", title = "Payments", children }) {
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Wallet} label={label} amount={units(view.balance)} foot="A public account: anyone can read its balance" />
+        <Account title="Account details">
+          <Fact label="Kind of account">Public</Fact>
+          <Fact label="Incoming payments waiting">{quantity.format(view.unclaimed.length)}</Fact>
+          {children}
+        </Account>
+      </section>
+      <Payments view={view} role={role} submit={submit} targets={[]} title={title} />
+    </>
+  );
+}
+
+function Authority({ view, submit }) {
+  const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
+  who[view.faucet] = "the issuer";
+  const named = (account) => (account ? (who[account] ?? null) : null);
+  const mint = action(view, "mint");
+  const remint = action(view, "remint");
+  const open = action(view, "decrypt");
+  const close = action(view, "stop-decrypting");
+  const tracking = view.tracking;
+  const totals = view.totals;
+  const busy = (candidate) => (candidate?.reasonCode === "busy" ? reason(candidate) : null);
+  const rows = [
+    ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
+    ...view.others.map((other, index) => ({ ...other, name: `Outside account ${index + 1}`, actions: [] })),
+  ];
+  const balance = (row) => {
+    if (row.balance != null) return units(row.balance);
+    return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Hidden";
+  };
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Banknote} label="Stablecoins in circulation" amount={units(view.supply)} foot="The public supply, which anyone can read" />
+        <Account title="Issuer details">
+          <Fact label="Confiscated, not re-issued">{units(view.pendingRemint)}</Fact>
+          <Fact label="Supervisory view">{tracking.decrypting ? (tracking.caughtUp ? "Open" : "Open, catching up") : "Closed"}</Fact>
+          <Fact label="Loans and bonds known">None</Fact>
+        </Account>
+      </section>
+      <div className="notice">
+        <Eye size={17} />
+        Payments are confidential: nobody else sees an amount or who pays whom. Every payment in this stablecoin also
+        carries a sealed copy for its issuer, which the supervisory view opens. With that, the issuer works out every
+        account's balance. It receives no loan terms and no message from the other desks, and it cannot see bonds.
+      </div>
+
+      <section aria-label="Accounts">
+        <Heading>Accounts</Heading>
+        <div className="panel">
+          {tracking.decrypting ? (
+            <>
+              <p>
+                {tracking.caughtUp
+                  ? "The supervisory view is open and up to date."
+                  : "The supervisory view is open and still catching up. The balances are complete once it is up to date."}{" "}
+                Of {quantity.format(tracking.privateNotes)} confidential items on the network, {quantity.format(tracking.opened)}{" "}
+                are payments in this stablecoin, which the issuer sees. The other {quantity.format(tracking.notOurs)} are
+                not and stay closed.
+              </p>
+              <Step submit={submit} name="stop-decrypting" label="Close the supervisory view" reason={busy(close)} secondary />
+            </>
+          ) : (
+            <>
+              <p>
+                The supervisory view is closed. The network holds {quantity.format(tracking.privateNotes)} confidential
+                items. Anyone can see that they exist, and nobody can see what they carry. The supervisory view opens every
+                one that is a payment in this stablecoin, and keeps doing so for new ones.
+              </p>
+              <Step submit={submit} name="decrypt" label="Open the supervisory view" reason={busy(open)} />
+            </>
+          )}
+        </div>
+        <div className="activity ledger" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="number" title="What the account holds, as the supervisory view works it out">Balance</th>
+                <th className="number" title="Sent to the account and not yet accepted by it">In transit to it</th>
+                <th className="number" title="Part of the balance the issuer has frozen for now. It cannot be spent until it is released">Frozen</th>
+                <th className="number" title="Part of the balance the issuer seized. It stays in the account and cannot be spent">Confiscated</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr className="activity-row" key={row.account}>
+                  <td>
+                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
+                  </td>
+                  <td className="number">{balance(row)}</td>
+                  <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
+                  <td className="number">{units(row.frozenAmount == null ? row.frozen : BigInt(row.frozenAmount))}</td>
+                  <td className="number">{units(row.confiscated)}</td>
+                  <td>
+                    <div className="row-actions">
+                      {row.actions.includes("block") && (
+                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
+                      )}
+                      {row.actions.includes("unblock") && (
+                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
+                      )}
+                      <Step
+                        submit={submit}
+                        fields={{ target: row.role }}
+                        buttons={[
+                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
+                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
+                        ]}
+                        secondary
+                      >
+                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
+                      </Step>
+                      {row.actions.includes("confiscate") && (
+                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
+                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
+                        </Step>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            {totals && (
+              <tfoot>
+                {totals.inTransitUnnamed > 0 && (
+                  <tr>
+                    <td>In payments to recipients the issuer cannot name</td>
+                    <td className="number" />
+                    <td className="number">{units(totals.inTransitUnnamed)}</td>
+                    <td className="number" />
+                    <td className="number" />
+                    <td />
+                  </tr>
+                )}
+                <tr>
+                  <td>
+                    <b>Total</b>
+                  </td>
+                  <td className="number">{units(totals.held)}</td>
+                  <td className="number">{units(totals.inTransit)}</td>
+                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0))}</td>
+                  <td className="number">{units(totals.confiscated)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+        {totals && (
+          <p className="reconciliation">
+            <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
+              {totals.matchesSupply ? "Adds up" : tracking.caughtUp ? "Does not add up" : "Still catching up"}
+            </span>{" "}
+            Balances {units(totals.held)} + in transit {units(totals.inTransit)} − confiscated {units(totals.confiscated)} ={" "}
+            {units(totals.held + totals.inTransit - totals.confiscated)}. The public supply is {units(view.supply)}.
+          </p>
+        )}
+      </section>
+
+      <section aria-label="Issuance">
+        <Heading>Issuance</Heading>
+        <div className="panel">
+          <Step submit={submit} name="mint" label="Issue" reason={busy(mint)}>
+            <label>
+              Amount
+              <input type="number" name="amount" min="1" defaultValue="50" required />
+            </label>
+            <label>
+              To
+              <select name="target" defaultValue="borrower">
+                {view.customers
+                  .filter((customer) => customer.role !== "recovery")
+                  .map((customer) => (
+                    <option key={customer.role} value={customer.role}>
+                      {names[customer.role]}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </Step>
+          <Step
+            submit={submit}
+            name="remint"
+            label={`Re-issue ${units(view.pendingRemint)} to the recovery account`}
+            reason={reason(remint)}
+            secondary
+          />
+          {view.minted.length > 0 && (
+            <p>
+              Issued so far:{" "}
+              {view.minted.map((issued) => `${units(issued.amount)} to ${named(issued.account) ?? "an outside account"}`).join(", ")}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {tracking.decrypting && (
+        <section aria-label="Movements">
+          <Heading>Latest movements</Heading>
+          <div className="activity movements">
+            {view.movements.map((entry) => (
+              <div className="activity-row" key={entry.note}>
+                <span className="tile">{entry.consumedBy ? <ArrowDownLeft size={16} /> : <ArrowRight size={16} />}</span>
+                <div>
+                  <h3>{movement(entry, named)}</h3>
+                </div>
+              </div>
+            ))}
+            {!view.movements.length && <Empty Icon={Lock}>No stablecoin has moved yet</Empty>}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Count({ amount, children }) {
+  return (
+    <article className="record">
+      <strong>{quantity.format(amount)}</strong>
+      <span>{children}</span>
+    </article>
+  );
+}
+function Outsider({ children }) {
+  return (
+    <>
+      <div className="notice">
+        <Eye size={17} />
+        This is all an outsider learns. It can count what happens and read what is public. Who took part, the amounts,
+        the terms of a loan and what the desks tell each other stay hidden from it.
+      </div>
+      <section aria-label="What an outsider can see">
+        <Heading>What an outsider can see</Heading>
+        <div className="outsider">{children}</div>
+      </section>
+    </>
+  );
+}
+
+// The network with a backend of its own, which reads it with no credentials at all.
+function Observer({ view }) {
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Activity} label="Operations on the network" amount={quantity.format(view.transactions)} foot="Counted by a desk that has no credentials and receives no message" />
+        <Account title="Public figures">
+          <Fact label="Stablecoin supply">{units(view.supply)}</Fact>
+        </Account>
+      </section>
+      {view.error && (
+        <div className="notice failed" role="alert">
+          <CircleAlert size={17} />
+          {business.outOfDate}
+        </div>
+      )}
+      <Outsider>
+        <Count amount={view.transactions}>operations, of contents hidden unless public</Count>
+        <Count amount={view.privateNotes}>confidential items created: payments, offers, bonds changing hands</Count>
+        <Count amount={view.publicNotes}>public instructions, such as an issuance</Count>
+        <Count amount={view.consumedNotes}>items received or settled</Count>
+      </Outsider>
+    </>
+  );
+}
+
+// The network desk of the demo that plays every party in one system.
+function Network({ view, state, submit }) {
+  const reset = state.system.actions[0];
+  const executed = state.log.filter((event) => event.kind !== "rejected");
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Activity} label="Operations on the network" amount={quantity.format(executed.length)} foot={`Scenario ${state.scenario}`} />
+        <Account title="Public figures">
+          <Fact label="Stablecoin supply">{units(view.stablecoinFaucet.supply)}</Fact>
+          {view.publicAccounts.map((account) => (
+            <Fact key={account.role} label={`${names[account.role]} balance`}>
+              {units(account.balance)}
+            </Fact>
+          ))}
+          <Fact label="Confidential accounts">{view.privateAccounts.length} (nothing visible)</Fact>
+        </Account>
+      </section>
+      <Outsider>
+        <Count amount={executed.length}>operations, of contents hidden unless public</Count>
+        <Count amount={executed.filter((event) => event.kind === "network").length}>of them confirmed by a registry by itself</Count>
+        <Count amount={view.privateAccounts.length}>confidential accounts, of which nothing is visible</Count>
+        <Count amount={view.publicAccounts.length}>public accounts, with a readable balance</Count>
+      </Outsider>
+      <section aria-label="Demo controls">
+        <Heading>Demo controls</Heading>
+        <div className="panel">
+          <p>Starts a fresh demo with new accounts. The current scenario is discarded. Setting up takes a few minutes.</p>
+          <Step submit={submit} name="reset" label="Start a fresh scenario" reason={reason(reset)} secondary />
+        </div>
+      </section>
+    </>
+  );
+}
+
+// A desk's page under its heading, in the business view. `view` holds the roles this desk may
+// read, `split` says whether each role has a backend of its own, and `tabs` and `examples` are
+// the advanced page's.
+export default function BusinessDesk({ desk, state, view, submit, query, split, tabs, examples, targets }) {
+  const syncs = view ? Object.values(view).map((role) => role?.sync).filter(Boolean) : [];
+  return (
+    <>
+      {syncs.some((sync) => sync.error) && (
+        <div className="notice failed" role="alert">
+          <CircleAlert size={17} />
+          {business.outOfDate}
+        </div>
+      )}
+      {state && <BusinessStatus state={state} roles={Object.keys(view ?? {})} all={desk === "network"} />}
+      {view && desk === "originator" && <Originator view={view.originator} submit={submit} query={query} examples={examples} tabs={tabs} />}
+      {view && desk === "fund" && <Party view={view.creditor} role="creditor" submit={submit} targets={targets.creditor} Icon={Layers} tabs={tabs} />}
+      {view && desk === "investor" && <Party view={view.investor} role="investor" submit={submit} targets={targets.investor} Icon={Layers} tabs={tabs} />}
+      {view && desk === "borrower" && <Party view={view.borrower} role="borrower" submit={submit} targets={targets.borrower} Icon={Wallet} tabs={tabs} />}
+      {state?.undelivered > 0 && (
+        <div className="notice" role="status">
+          <Mail size={17} />
+          {business.undelivered(state.undelivered)}
+        </div>
+      )}
+      {view && desk === "holder" && !split && (
+        <>
+          <PublicAccount view={view.holder} role="holder" submit={submit} label="Company B's stablecoin balance" title="Company B's payments">
+            <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
+          </PublicAccount>
+          <Payments view={view.recovery} role="recovery" submit={submit} targets={[]} title="Recovery account's payments" />
+        </>
+      )}
+      {view && split && (desk === "holder" || desk === "recovery") && <PublicAccount view={view[desk]} role={desk} submit={submit} />}
+      {view && desk === "network" && split && <Observer view={view.network} />}
+      {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
+      {view && desk === "network" && !split && <Network view={view.network} state={state} submit={submit} />}
+      {state && !view && desk === "network" && state.phase !== "ready" && (
+        <>
+          <section aria-label="Setting up">
+            <Heading>Setting up</Heading>
+            <Empty Icon={Activity}>{quantity.format(state.log.length)} operations done so far</Empty>
+          </section>
+          {state.phase === "failed" && (
+            <section aria-label="Demo controls">
+              <Heading>Demo controls</Heading>
+              <div className="panel">
+                <Step submit={submit} name="reset" label="Start a fresh scenario" reason={reason(state.system.actions[0])} secondary />
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </>
+  );
+}
