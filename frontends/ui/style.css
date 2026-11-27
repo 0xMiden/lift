@@ -12,6 +12,11 @@
   --green: #11624e;
   --line: #d9e1dc;
   --paper: #ffffff;
+  /* The accent's companions. A credit desk sets all five for its own colour (ui/parties.js). */
+  --accent-deep: #103e34;
+  --accent-mid: #185b49;
+  --accent-tint: #e9f3ec;
+  --accent-rule: #7daf93;
 }
 * {
   box-sizing: border-box;
@@ -34,7 +39,7 @@ summary {
 button:focus-visible,
 summary:focus-visible,
 .explorer-link:focus-visible {
-  outline: 3px solid #289579;
+  outline: 3px solid var(--accent-rule);
   outline-offset: 4px;
 }
 button:disabled {
@@ -181,7 +186,7 @@ h3 {
   font-size: 13px;
 }
 .refresh:hover {
-  background: #eef4ef;
+  background: var(--accent-tint);
 }
 .overview {
   display: grid;
@@ -203,7 +208,7 @@ h3 {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  background: linear-gradient(110deg, #103e34 5%, #185b49 100%);
+  background: linear-gradient(110deg, var(--accent-deep) 5%, var(--accent-mid) 100%);
   border-color: transparent;
 }
 .engraving {
@@ -215,7 +220,7 @@ h3 {
   background: repeating-radial-gradient(
     ellipse 24% 98% at 97% 145%,
     transparent 0 9px,
-    #7daf93 10px,
+    var(--accent-rule) 10px,
     transparent 11px 16px
   );
   mask-image: linear-gradient(95deg, transparent 28%, #000 105%);
@@ -224,7 +229,7 @@ h3 {
   padding: 26px 30px;
 }
 .hero-label {
-  color: #d5e8dc;
+  color: rgb(255 255 255 / 0.86);
   font-size: 13px;
   font-weight: 520;
 }
@@ -262,7 +267,7 @@ h3 {
 }
 .hero-foot,
 .hero .balance-restrictions {
-  color: #d1e4d8;
+  color: rgb(255 255 255 / 0.84);
   font-size: 12px;
 }
 .account {
@@ -330,7 +335,7 @@ code {
   flex: none;
   display: grid;
   place-items: center;
-  background: #e9f3ec;
+  background: var(--accent-tint);
   color: var(--green);
   border-radius: 9px;
   width: 41px;
@@ -417,7 +422,8 @@ details[open] summary svg {
   border-color: var(--green);
 }
 .primary:hover {
-  background: #0a4939;
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
 }
 .success,
 .error {
@@ -707,6 +713,49 @@ ol.guide {
 .signin > p {
   margin: 0;
 }
+.ledger {
+  overflow-x: auto;
+}
+.ledger table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ledger th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--muted);
+  padding: 13px 16px 11px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.ledger td {
+  padding: 13px 16px;
+  vertical-align: middle;
+}
+.ledger th:first-child,
+.ledger td:first-child {
+  padding-left: 24px;
+}
+.ledger .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ledger tr.activity-row {
+  display: table-row;
+}
+.ledger tbody tr + tr td,
+.ledger tfoot td {
+  border-top: 1px solid var(--line);
+}
+.ledger tfoot td {
+  color: var(--muted);
+  font-size: 13px;
+}
+.ledger tfoot tr:last-child td {
+  color: var(--ink);
+}
 .reconciliation {
   margin-top: 10px;
   font-size: 13px;
@@ -721,4 +770,105 @@ ol.guide {
 }
 .bond-place b {
   font-size: 15px;
+}
+.ledger th:last-child,
+.ledger td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.ledger .row-actions {
+  flex-wrap: nowrap;
+}
+.ledger .row-actions .step {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.ledger .row-actions .step input[type="number"] {
+  width: 84px;
+}
+
+/* A credit desk in its own colour: a band across the top, and its party's name on the accent. */
+.band {
+  height: 10px;
+  background: linear-gradient(90deg, var(--accent-deep), var(--green) 45%, var(--accent-mid));
+}
+.desk .desk-role {
+  background: var(--green);
+  color: #fff;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.desk .page-heading h1 {
+  color: var(--accent-deep);
+}
+.desks a {
+  color: inherit;
+  text-decoration: none;
+}
+/* Lists under tabs, each with a count */
+.tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.tablist button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px 10px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 560;
+}
+.tablist button:hover {
+  color: var(--ink);
+}
+.tablist button[aria-selected="true"] {
+  color: var(--green);
+  border-bottom-color: var(--green);
+}
+.tablist .count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 100px;
+  background: #eef1ee;
+  color: #4c5e54;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tablist button[aria-selected="true"] .count {
+  background: var(--green);
+  color: #fff;
+}
+.switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-bottom: 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.switch-row .operation {
+  margin-top: 0;
+  margin-left: auto;
+}
+.record > .hint {
+  display: block;
+  margin-top: 12px;
+}
+/* a select shows a party's whole name */
+.desk .step select {
+  width: auto;
+  min-width: 124px;
+  max-width: 100%;
 }

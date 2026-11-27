@@ -1,9 +1,10 @@
-import CreditDesk, { DeskIndex, desks, only } from "@lift/desk/credit";
+import CreditDesk, { DeskIndex, deskIcon, desks, only } from "@lift/desk/credit";
 
 export const dynamic = "force-dynamic";
 
 export function generateMetadata() {
-  return { title: `${desks[only]?.name ?? "Credit demo"} · LIFT` };
+  // the tab carries the desk's name and, as its icon, the desk's colour
+  return { title: `${desks[only]?.name ?? "Credit demo"} · LIFT`, icons: { icon: deskIcon(only) } };
 }
 
 // With a backend per role, this app is one role's desk. Otherwise it lists every desk.
