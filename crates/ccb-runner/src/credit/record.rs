@@ -133,7 +133,8 @@ pub struct NoteSide {
     pub nullifier: Option<String>,
     /// `public` or `private`.
     pub note_type: Option<&'static str>,
-    /// The standard note the script is, such as `P2ID`, `SWAP`, `MINT` or `BURN`.
+    /// The standard note the script is, such as `P2ID`, `SWAP`, `MINT` or `BURN`, or
+    /// `BLINDED_PAYMENT` for the note a fund pays a loan's principal into.
     pub script: Option<&'static str>,
     pub script_root: Option<String>,
     pub sender: Option<String>,
@@ -289,7 +290,12 @@ fn note_type(metadata: &NoteMetadata) -> &'static str {
     }
 }
 
+/// The standard note a script is, or the credit flow's payment to a recipient whose target is
+/// behind a commitment.
 fn script_name(root: NoteScriptRoot) -> Option<&'static str> {
+    if root == drex_credit::payment::script_root() {
+        return Some("BLINDED_PAYMENT");
+    }
     StandardNote::from_script_root(root).map(|note| note.name())
 }
 

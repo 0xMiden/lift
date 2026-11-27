@@ -243,7 +243,9 @@ async function originate(principal, percent) {
     [mintNote?.network, minted.inputs.map((note) => note.id)], [true, [mintNote?.id]]);
   check("the network's transaction is known as the block shows it", [minted.source, minted.account.details, minted.account.vault], ["block", "commitments", null]);
   // the block shows the private issue note as a header, and the originator derives the note
-  check("the originator filled the issue note in itself", minted.outputs.map((note) => [note.known, note.derived, note.script, note.noteType]), [["full", true, "SWAP", "private"]]);
+  check("the originator filled the issue note in itself", minted.outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived, note.script, note.noteType]), [["full", true, "SWAP", "private"]]);
+  // the faucet's fee note is consumed in the block that creates it, which then holds no more of it than the transaction's header
+  check("the network's fee note is known by its header", minted.outputs.filter((note) => note.fee).map((note) => note.known), ["header"]);
   // the faucet minted it into a note without an attachment, which the originator derived
   await bondIs(loan.id, "issue-note");
   await until("creditor", "the issue note on-chain", (v) => loanOf(v, loan.id).issueNoteSeen);
@@ -338,8 +340,9 @@ for (const stage of stages) {
     check("its vault gave 1000 stablecoins and took the bond",
       [filled.account.vault.find((change) => change.asset === "token")?.after, filled.account.vault.some((change) => change.asset === "nft" && change.before == null)],
       [String(creditor - 1000), true]);
-    // it paid a recipient it was given as a digest, so it does not know the loan note's script
-    check("the loan note is known in part", filled.outputs.filter((note) => !note.fee).map((note) => note.known), ["partial"]);
+    // it knows the note it paid into, whose target is behind a commitment, and not who that is
+    check("the loan note is a payment to a blinded target, with the issuer's attachment",
+      filled.outputs.filter((note) => !note.fee).map((note) => [note.known, note.script, note.noteType, note.attachments.length]), [["full", "BLINDED_PAYMENT", "private", 1]]);
     check("creditor paid the principal", funded.view.balance, creditor - 1000);
     await fundsBlind("the loan funded");
     // the originator was told nothing: it reads in the block which account took the issue note

@@ -78,7 +78,13 @@ function NoteChip({ note, side, index, linked }) {
       </summary>
       <dl className="tx-facts">
         {note.derived && <Row label="Known because">This desk derives the note itself. The block shows only its header.</Row>}
-        {note.known === "header" && <Row label="Contents">Script, recipient and assets are {UNKNOWN}: the block holds a private note's header only.</Row>}
+        {note.known === "header" && (
+          <Row label="Contents">
+            {note.noteType === "public"
+              ? `Script, recipient and assets are ${UNKNOWN}: the note was consumed in the block that created it, which then holds only what the transaction's header says of it.`
+              : `Script, recipient and assets are ${UNKNOWN}: the block holds a private note's header only.`}
+          </Row>
+        )}
         {note.known === "partial" && <Row label="Script">The recipient's script is {UNKNOWN}: this desk paid a recipient it was given as a digest.</Row>}
         {only && <Row label="Note">Its ID, sender and contents are {UNKNOWN}: a block shows the nullifier of a consumed private note and nothing else.</Row>}
         {note.id && <Row label="Note ID"><code>{note.id}</code></Row>}

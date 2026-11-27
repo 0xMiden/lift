@@ -81,7 +81,8 @@ try {
   console.log(await press("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
   await until("originator desk shows the proposed loan without a reload", /Proposed\. Waiting for the borrower to accept/);
   expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
-  expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
+  // read the buttons: the desk's list of earlier steps may name the issue of another bond
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Issue the bond") && !b.disabled)`)));
   await shot("originator");
 
   await open("/fund");

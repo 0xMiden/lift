@@ -281,7 +281,8 @@ try {
   const borrowerAccount = await js(`document.querySelector(".account .identifier").innerText.trim()`);
   expect("the borrower desk shows its account", /^0x[0-9a-f]{30}$/.test(borrowerAccount));
   await until("an account claims by itself by default", /Automatic claiming: on/, 30);
-  expect("with automatic claiming there is no button to claim by hand", !/Claim received notes/.test(await text()));
+  // the desk's list of steps names the automatic claim, so it is the buttons that are read
+  expect("with automatic claiming there is no button to claim by hand", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Claim received notes"))`)));
   await press("Switch to claiming by hand");
   await until("the borrower switched to claiming by hand", /Automatic claiming: off/);
 
@@ -293,7 +294,8 @@ try {
   await until("originator desk shows the proposed loan", /Proposed\. Waiting for the borrower to accept/);
   const proposed = (await tabs()).counts;
   expect("one more loan in progress, among the proposed", proposed["In progress"] === before["In progress"] + 1 && proposed["Proposed"] === before["Proposed"] + 1);
-  expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
+  // read the buttons: the desk's list of earlier steps may name the issue of another bond
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Issue the bond") && !b.disabled)`)));
   await shot("originator");
 
   await open("fund");

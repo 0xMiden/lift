@@ -163,7 +163,7 @@ async function originate(current, principal, percent) {
   const issue = current.lastResult;
   const ofStep = (role) => current.roles[role].transactions.filter((record) => record.step === issue.id).sort((one, other) => one.seq - other.seq);
   check("issuing the bond took two transactions, the second by the network", [issue.code, issue.shape], ["issue-bond.confirmed", { transactions: 2, second: "network", kinds: ["own", "network"] }]);
-  check("the originator has both records, and derived the issue note", [ofStep("originator").map((record) => record.kind), ofStep("originator")[1].outputs.map((note) => [note.known, note.derived])], [["own", "network"], [["full", true]]]);
+  check("the originator has both records, and derived the issue note", [ofStep("originator").map((record) => record.kind), ofStep("originator")[1].outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived])], [["own", "network"], [["full", true]]]);
   check("no other role has a record of the step", ["creditor", "investor", "borrower", "authority", "holder", "recovery"].map((role) => ofStep(role).length), [0, 0, 0, 0, 0, 0]);
   await bondIs(loan.id, "issue-note");
   current = await hold(current, "creditor", principal);
