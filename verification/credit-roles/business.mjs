@@ -261,21 +261,36 @@ try {
 
   // a refusal, in business words: a blocked account cannot pay
   const holder = "Company B (account holder)";
+  // what the open desk's account can spend: its balance, less what is frozen or confiscated
+  const available = async () => {
+    const shown = (await text()).match(/Available\s*([0-9,]+)/)?.[1];
+    return shown == null ? amount() : Number(shown.replaceAll(",", ""));
+  };
+  await open("authority");
+  // an earlier walk that stopped half way may have left the account blocked
+  if ((await click("Unblock", {}, null, holder)).startsWith("clicked")) await until("the account is unblocked first", /Unblock: done\./);
   await open("holder");
-  if ((await amount()) > 0) {
+  if ((await available()) < 1) {
     await open("authority");
-    await press("Block", {}, null, holder);
-    await until("the issuer blocked an account", /Block: done\. Company B \(account holder\) is blocked\./);
-    await clean("after blocking");
+    await press("Issue", { amount: "5", target: "holder" });
+    await until("the issuer issued the account something to spend", /Issue: done\. 5 stablecoins issued to Company B/);
     await open("holder");
-    await press("Send a confidential payment", { amount: "1" });
-    await until("the blocked account's payment is refused in plain words", /Send a confidential payment: refused\.[\s\S]*Refused: this account is blocked\. Nothing was sent\./);
-    await clean("after a refused payment");
-    await shot("holder-refused");
-    await open("authority");
-    await press("Unblock", {}, null, holder);
-    await until("the account is unblocked", /Unblock: done\./);
+    for (let i = 0; i < 300 && (await available()) < 1; i++) await sleep(1000);
+    expect("the account accepted it by itself and can spend it", (await available()) >= 1);
   }
+  await clean("with held and available amounts");
+  await open("authority");
+  await press("Block", {}, null, holder);
+  await until("the issuer blocked an account", /Block: done\. Company B \(account holder\) is blocked\./);
+  await clean("after blocking");
+  await open("holder");
+  await press("Send a confidential payment", { amount: "1" });
+  await until("the blocked account's payment is refused in plain words", /Send a confidential payment: refused\.[\s\S]*Refused: this account is blocked\. Nothing was sent\./);
+  await clean("after a refused payment");
+  await shot("holder-refused");
+  await open("authority");
+  await press("Unblock", {}, null, holder);
+  await until("the account is unblocked", /Unblock: done\./);
 
   await sweep("once the loan is repaid");
   console.log(`business passed: ${read} readings of the desks' text, none with a banned word`);

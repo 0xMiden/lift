@@ -123,6 +123,8 @@ const reasons = {
   "already-decrypting": "The supervisory view is already open.",
   "not-decrypting": "The supervisory view is not open.",
   "insufficient-balance": "This account does not hold enough stablecoins.",
+  "insufficient-available":
+    "This account does not have enough available: part of what it holds is frozen or confiscated.",
   "amount-out-of-range": "The amount is outside what is possible now.",
   "missing-parameter": "Something is missing from this request.",
   other: "Not possible right now.",

@@ -126,7 +126,9 @@ pub(super) fn reason_code(reason: &str) -> &'static str {
     if let Some((_, code)) = EXACT.iter().find(|(text, _)| *text == reason) {
         return code;
     }
-    if reason.contains(" holds ") && reason.contains(" stablecoins and the ") {
+    if reason.contains(" stablecoins available of the ") {
+        "insufficient-available"
+    } else if reason.contains(" holds ") && reason.contains(" stablecoins and the ") {
         "insufficient-balance"
     } else if reason.contains(" must be between 1 and ") {
         "amount-out-of-range"
@@ -422,6 +424,11 @@ mod tests {
             (
                 "Company A (borrower) holds 0 stablecoins and the least to send is 1.",
                 "insufficient-balance",
+            ),
+            (
+                "Company B (account holder) has 0 stablecoins available of the 500 it holds, and the \
+                 least to send is 1.",
+                "insufficient-available",
             ),
             (
                 "The amount must be between 1 and 35, not 36.",
