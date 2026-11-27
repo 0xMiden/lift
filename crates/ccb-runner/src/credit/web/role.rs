@@ -970,8 +970,11 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
         .uri(format!("http://127.0.0.1:57331{path}"))
         .header("authorization", format!("Bearer {}", token.trim()))
         .body(Bytes::new())?;
+    // A role's state holds its transaction records and every step so far, which is more than
+    // the client reads from a peer by default.
+    const MAX_ANSWER: usize = 8 * 1024 * 1024;
     let (status, body) = drex_participant::http::HttpClient::default()
-        .send(request, Duration::from_secs(20))
+        .send_limited(request, Duration::from_secs(20), MAX_ANSWER)
         .await?;
     println!("{}", String::from_utf8_lossy(&body));
     ensure!(status.is_success(), "the API answered {status}");
