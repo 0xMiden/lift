@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{
     faucets::{create_stablecoin_faucet, restricted_amounts, token_supply},
     issuer::{decrypt_block, mint_note},
-    terms::{same_details, sealed},
+    terms::{same_contents, same_details, sealed, sent_by},
     tracker::{FUNGIBLE, Tracker},
 };
 use drex_participant::{
@@ -36,6 +36,7 @@ use miden_client::{
 };
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
+    Felt, Word,
     account::{Account, AccountId, AccountType},
     asset::{AssetAmount, AssetId, FungibleAsset},
     block::{BlockNumber, SignedBlock},
@@ -444,11 +445,23 @@ impl Net {
         party: &mut Actor,
         notes: &[Note],
     ) -> Result<Receipt> {
+        self.claim_opening(label, party, notes, vec![]).await
+    }
+
+    /// Like [`Self::claim`], with `openings` in the transaction's advice: what a blinded
+    /// payment note's script asks its target for (see [`drex_credit::payment`]).
+    pub async fn claim_opening(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        notes: &[Note],
+        openings: Vec<(Word, Vec<Felt>)>,
+    ) -> Result<Receipt> {
         let mut inputs = Vec::new();
         for note in notes {
             inputs.push(self.input(party, note).await?);
         }
-        let request = consume_request(inputs, notes, party.id, &[], vec![])?;
+        let request = consume_request_with(inputs, notes, party.id, &[], vec![], openings)?;
         self.submit(label, party, request).await
     }
 
@@ -601,12 +614,34 @@ impl Net {
         expected: &Note,
         from: BlockNumber,
     ) -> Result<(Note, BlockNumber)> {
+        self.watch(label, expected, from, false).await
+    }
+
+    /// Like [`Self::watch_for`], for a party that derived the note's contents and does not know
+    /// who sends it (see [`Self::find_contents`]).
+    pub async fn watch_for_contents(
+        &self,
+        label: &str,
+        template: &Note,
+        from: BlockNumber,
+    ) -> Result<(Note, BlockNumber)> {
+        self.watch(label, template, from, true).await
+    }
+
+    async fn watch(
+        &self,
+        label: &str,
+        expected: &Note,
+        from: BlockNumber,
+        any_sender: bool,
+    ) -> Result<(Note, BlockNumber)> {
         let deadline = Instant::now() + NETWORK_TIMEOUT;
         let mut next = from.as_u32();
         loop {
             let tip = self.tip().await?.as_u32();
             if next <= tip {
-                if let Some(found) = self.find(label, expected, next, tip).await? {
+                let found = self.search(label, expected, next, tip, any_sender).await?;
+                if let Some(found) = found {
                     println!("{label}  note {}  block {}", found.0.id(), found.1);
                     return Ok(found);
                 }
@@ -629,6 +664,31 @@ impl Net {
         from: u32,
         through: u32,
     ) -> Result<Option<(Note, BlockNumber)>> {
+        self.search(label, expected, from, through, false).await
+    }
+
+    /// Look in blocks `from..=through` for a private note with the contents of `template`,
+    /// whoever sent it, and return it with the sender the chain records. A fund finds the
+    /// repayment note this way: it derived what the note holds and asks for, and was not told
+    /// who repays. The metadata of every note, with its sender, is public on-chain.
+    pub async fn find_contents(
+        &self,
+        label: &str,
+        template: &Note,
+        from: u32,
+        through: u32,
+    ) -> Result<Option<(Note, BlockNumber)>> {
+        self.search(label, template, from, through, true).await
+    }
+
+    async fn search(
+        &self,
+        label: &str,
+        expected: &Note,
+        from: u32,
+        through: u32,
+        any_sender: bool,
+    ) -> Result<Option<(Note, BlockNumber)>> {
         for number in from..=through {
             let block = self.block(number.into()).await?;
             let mut found = None;
@@ -636,12 +696,17 @@ impl Net {
                 let OutputNote::Private(output) = output else {
                     continue;
                 };
-                if same_details(expected, output.header()) {
+                let matches = match any_sender {
+                    true => same_contents(expected, output.header()),
+                    false => same_details(expected, output.header()),
+                };
+                if matches {
                     ensure!(
                         found.is_none(),
                         "{label}: block {number} holds the derived note more than once"
                     );
-                    let note = sealed(expected, output.attachments());
+                    let derived = sent_by(expected, output.metadata().sender());
+                    let note = sealed(&derived, output.attachments());
                     ensure!(
                         note.id() == output.id(),
                         "{label}: the on-chain note differs from the derived one"
@@ -1008,6 +1073,19 @@ pub(crate) fn consume_request(
     targets: &[AccountId],
     created: Vec<Note>,
 ) -> Result<TransactionRequest> {
+    consume_request_with(inputs, notes, account, targets, created, vec![])
+}
+
+/// Like [`consume_request`], with further entries for the advice map, which a consumed note's
+/// script reads.
+pub(crate) fn consume_request_with(
+    inputs: Vec<InputNote>,
+    notes: &[Note],
+    account: AccountId,
+    targets: &[AccountId],
+    created: Vec<Note>,
+    advice: Vec<(Word, Vec<Felt>)>,
+) -> Result<TransactionRequest> {
     let faucets =
         policy_faucets(notes.iter().chain(&created), account).chain(targets.iter().copied());
     let recipients: Vec<NoteRecipient> = created
@@ -1017,7 +1095,8 @@ pub(crate) fn consume_request(
     let mut request = TransactionRequestBuilder::new()
         .explicit_input_notes(inputs.into_iter().map(|input| (input, None)))
         .foreign_accounts(foreign(faucets)?)
-        .expected_output_recipients(recipients);
+        .expected_output_recipients(recipients)
+        .extend_advice_map(advice);
     if let Some(seed) = seal_seed(&created, account) {
         request = request.ies_seal_seed(seed);
     }

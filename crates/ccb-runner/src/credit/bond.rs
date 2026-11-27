@@ -111,14 +111,24 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     // STEP 1: the parties agree on the terms off-chain
     // --------------------------------------------------------------------------------------------
 
+    // The originator and the borrower hold the terms. The creditor gets them without the
+    // borrower's account and without the salt: the amounts, the bond, and the recipient of the
+    // loan note it will pay the principal into, whose target is behind a commitment. From here
+    // on the creditor uses only these.
+    let funding = terms.bond_terms();
     // the creditor derives the ID of the issue note it will watch the chain for
-    let issue_note = terms.issue_note()?;
+    let issue_note = funding.issue_note()?;
     let issue_id = issue_note.id();
+    check(
+        "creditor derives the originator's issue note",
+        issue_id,
+        terms.issue_note()?.id(),
+    )?;
 
     // STEP 2: the credit originator issues a public MINT note to the network faucet
     // --------------------------------------------------------------------------------------------
 
-    let mint_note = terms.mint_note(&issue_note)?;
+    let mint_note = terms.mint_note(&terms.issue_note()?)?;
     let request = send_request(
         std::slice::from_ref(&mint_note),
         originator.id,
@@ -167,9 +177,11 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         minted_at,
     )?;
 
-    // Filling the note creates the loan note, which holds the stablecoin: the transaction
-    // provides its recipient so the stablecoin's policy can encrypt the details to the issuer.
-    let expected_loan = terms.expected_loan_note()?;
+    // Filling the note creates the loan note for the RECIPIENT in the issue note's storage.
+    // The loan note holds the stablecoin, whose policy encrypts what the RECIPIENT hashes to
+    // the issuer, so the transaction provides the recipient. The creditor built it from the
+    // serial number and the commitment it was told: it names no account.
+    let expected_loan = funding.loan_note_from(creditor.id)?;
     let input = net.input(&mut creditor, &issue_note).await?;
     let request = consume_request(
         vec![input],
@@ -195,18 +207,26 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         AssetAmount::ZERO,
     )?;
 
-    // STEP 5: the payback is a private P2ID loan note paying the principal to the borrower
+    // STEP 5: the payback is a private loan note paying the principal to the agreed RECIPIENT
     // --------------------------------------------------------------------------------------------
 
     let [loan_header] = non_fee_outputs(&filled.result)[..] else {
         bail!("filling the issue note must create exactly the loan note");
     };
     ensure!(
-        loan_header.metadata().is_private(),
-        "the loan note must be private"
+        loan_header.metadata().is_private()
+            && loan_header.header().details_commitment() == funding.loan_details_commitment()?
+            && loan_header.metadata().tag() == funding.loan_tag,
+        "the loan note must be the private note for the agreed RECIPIENT"
     );
 
-    // the borrower derives the loan note from the terms, finds it on-chain and consumes it
+    // The borrower derives the loan note from the terms, finds it on-chain and consumes it,
+    // opening the commitment to its own account.
+    check(
+        "the creditor's loan note is the one the borrower expects",
+        expected_loan.id(),
+        terms.expected_loan_note()?.id(),
+    )?;
     let (loan_note, loan_block) = net
         .watch_for("borrower-finds-loan-note", &expected_loan, sent.block)
         .await?;
@@ -221,10 +241,11 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     );
 
     let consumed = net
-        .claim(
+        .claim_opening(
             "borrower-consumes-loan-note",
             &mut borrower,
             std::slice::from_ref(&loan_note),
+            vec![terms.loan_opening()],
         )
         .await?;
     net.verify_private_update(&borrower, consumed.block).await?;
@@ -252,18 +273,25 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     // STEP 7: the creditor sees the repayment note on-chain and consumes it
     // --------------------------------------------------------------------------------------------
 
+    // The creditor derived what the repayment note holds and asks for, and was not told who
+    // repays. It recognizes the note by its contents and reads the sender from the chain.
     let (repayment_note, repayment_block) = net
-        .watch_for(
+        .watch_for_contents(
             "creditor-finds-repayment-note",
-            &expected_repayment,
-            consumed.block,
+            &funding.repayment_note_from(creditor.id)?,
+            filled.block,
         )
         .await?;
+    check(
+        "creditor found the borrower's repayment note",
+        repayment_note.id(),
+        super::sealed_by(&expected_repayment, &repaid.result)?.id(),
+    )?;
     check("repayment note block", repayment_block, repaid.block)?;
 
     // Creating the BURN network note asks the faucet for its fee, so the faucet is a foreign
     // account of this transaction.
-    let burn_note = terms.burn_note()?;
+    let burn_note = funding.burn_note_by(creditor.id)?;
     let input = net.input(&mut creditor, &repayment_note).await?;
     let request = consume_request(
         vec![input],
