@@ -1,16 +1,31 @@
-//! The credit originator: it proposes the terms of a loan, and issues the bond of an accepted
-//! loan through the network faucet it controls.
+//! The credit originator: it proposes the terms of a loan, issues the bond of an accepted loan
+//! through the network faucet it controls, and follows each bond from holder to holder.
+//!
+//! The bond faucet's send policy attaches the details of every private note holding a bond,
+//! encrypted to the originator's key (protocol PR 4284). The originator reads every block with
+//! that key and keeps a ledger of its bonds ([`Tracker`]): which account holds each one, or
+//! which note it is in. Nobody tells it of a sale: it learns it from the chain. Its key opens
+//! no note that holds stablecoins, so it does not see what was paid.
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_credit::{faucets::bond_status, terms::CreditTerms};
-use miden_protocol::{Word, account::AccountId, asset::AssetAmount, block::BlockNumber};
+use drex_atomic_ccb::cash::issuer_public_key;
+use drex_credit::{
+    faucets::bond_status,
+    terms::CreditTerms,
+    tracker::{NoteKind, Tracker, Whereabouts},
+};
+use miden_protocol::{
+    Word, account::AccountId, asset::AssetAmount, block::BlockNumber,
+    crypto::ecdh::ecgfp5::SecretKey,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
     super::{Net, send_request},
-    codec::wire,
+    authority::BLOCKS_PER_READ,
+    codec::{from_hex, to_hex, wire},
     messages::{Envelope, Message, Role},
-    views::{LoanView, PartyView},
+    views::{BondView, LoanView, PartyView},
     wallet::Done,
 };
 use crate::ledger::Actor;
@@ -35,17 +50,42 @@ pub(super) struct Originator {
     pub actor: Actor,
     pub nft_faucet: AccountId,
     stablecoin: AccountId,
+    /// The key that opens private notes holding a bond. The faucet's public storage holds its
+    /// public half.
+    bond_key: SecretKey,
+    /// Where each bond is, read from the blocks with the key.
+    ledger: Tracker,
+    /// The accounts the originator can put a name to.
+    pub directory: Vec<(Role, AccountId)>,
     loans: Vec<Loan>,
 }
 
 impl Originator {
-    pub fn new(actor: Actor, nft_faucet: AccountId, stablecoin: AccountId) -> Self {
+    /// `first` is the first block the originator reads, no later than its faucet's deployment.
+    pub fn new(
+        actor: Actor,
+        nft_faucet: AccountId,
+        stablecoin: AccountId,
+        bond_key: SecretKey,
+        first: u32,
+    ) -> Self {
         Self {
             actor,
             nft_faucet,
             stablecoin,
+            bond_key,
+            ledger: Tracker::new(nft_faucet, first),
+            directory: Vec::new(),
             loans: Vec::new(),
         }
+    }
+
+    /// Tell the originator the accounts of the demo's roles, so that it names them.
+    pub fn know(&mut self, directory: Vec<(Role, AccountId)>) {
+        for (_, account) in &directory {
+            self.ledger.know(*account);
+        }
+        self.directory = directory;
     }
 
     fn loan(&mut self, id: Word) -> Result<&mut Loan> {
@@ -57,11 +97,19 @@ impl Originator {
 
     /// What the originator has to keep across a restart.
     pub fn save(&self) -> Result<serde_json::Value> {
-        Ok(serde_json::to_value(&self.loans)?)
+        Ok(serde_json::json!({"loans": self.loans, "ledger": to_hex(&self.ledger)}))
     }
 
-    pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
-        self.loans = serde_json::from_value(saved)?;
+    pub fn restore(&mut self, mut saved: serde_json::Value) -> Result<()> {
+        self.loans = serde_json::from_value(saved["loans"].take())?;
+        let ledger: Tracker = from_hex(&serde_json::from_value::<String>(saved["ledger"].take())?)?;
+        ensure!(
+            ledger.faucet() == self.nft_faucet,
+            "the saved ledger is of another faucet"
+        );
+        self.ledger = ledger;
+        let directory = std::mem::take(&mut self.directory);
+        self.know(directory);
         Ok(())
     }
 
@@ -86,6 +134,9 @@ impl Originator {
         };
         // the repayment must be a valid amount
         terms.repayment_amount()?;
+        // The faucet will mint the bond into the issue note, which carries no attachment. The
+        // originator derives it from the terms, so its ledger recognizes it on-chain.
+        self.ledger.expect(&terms.issue_note()?);
         self.loans.push(Loan {
             terms,
             accepted: false,
@@ -169,13 +220,78 @@ impl Originator {
         )))
     }
 
-    /// Read how the faucet's public storage records each bond.
-    pub async fn observe(&mut self, net: &Net) -> Result<()> {
+    /// Read how the faucet's public storage records each bond, and read the new blocks into
+    /// the ledger with the originator's key.
+    pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<()> {
         let faucet = net.public_account(self.nft_faucet).await?;
+        ensure!(
+            issuer_public_key(&faucet)? == self.bond_key.public_key(),
+            "the bond faucet encrypts to another key than the originator's"
+        );
         for loan in &mut self.loans {
             loan.bond_status = bond_status(&faucet, loan.terms.bond_commitment())?;
         }
+        let next = self.ledger.next_block();
+        for number in next..=tip.min(next.saturating_add(BLOCKS_PER_READ - 1)) {
+            let block = net.block(number.into()).await?;
+            self.ledger
+                .read_block(number, block.body(), &self.bond_key)?;
+        }
         Ok(())
+    }
+
+    fn role_of(&self, account: AccountId) -> Option<Role> {
+        self.directory
+            .iter()
+            .find(|(_, id)| *id == account)
+            .map(|(role, _)| *role)
+    }
+
+    /// Where the bond of these terms is, by the originator's ledger.
+    fn bond(&self, terms: &CreditTerms) -> BondView {
+        let item = terms.bond_commitment();
+        let of = |state, account: AccountId, block| BondView {
+            state,
+            account: Some(account.to_hex()),
+            role: self.role_of(account),
+            block,
+            ..BondView::default()
+        };
+        let last = self.ledger.last_consumed(item);
+        let last_block = last.and_then(|note| note.consumed).map(|(block, _)| block);
+        match self.ledger.whereabouts(item) {
+            Whereabouts::Unknown => BondView {
+                state: "not-issued",
+                ..BondView::default()
+            },
+            Whereabouts::Held(account) => of("held", account, last_block),
+            // the account that returned the bond to the faucet
+            Whereabouts::Burned => match last {
+                Some(note) => of("burned", note.sender, last_block),
+                None => BondView {
+                    state: "burned",
+                    ..BondView::default()
+                },
+            },
+            Whereabouts::InNote(note) if note.sender == self.nft_faucet => BondView {
+                state: "issue-note",
+                block: Some(note.created),
+                ..BondView::default()
+            },
+            Whereabouts::InNote(note) => {
+                let state = match note.kind {
+                    NoteKind::Burn => "returning",
+                    NoteKind::P2id => "in-transit",
+                    NoteKind::Swap | NoteKind::Other => "offered",
+                };
+                let to = note.target.filter(|_| note.kind == NoteKind::P2id);
+                BondView {
+                    to_account: to.map(|account| account.to_hex()),
+                    to_role: to.and_then(|account| self.role_of(account)),
+                    ..of(state, note.sender, Some(note.created))
+                }
+            }
+        }
     }
 
     pub fn view(&self) -> Result<PartyView> {
@@ -196,6 +312,7 @@ impl Originator {
                     accepted: loan.accepted,
                     mint_sent: loan.mint_block.is_some(),
                     bond_status: Some(loan.bond_status),
+                    bond: Some(self.bond(&loan.terms)),
                     status: status.into(),
                     ..terms_view(&loan.terms)?
                 })

@@ -13,7 +13,7 @@ pub(super) fn to_hex(value: &impl Serializable) -> String {
 }
 
 pub(super) fn from_hex<T: Deserializable>(text: &str) -> anyhow::Result<T> {
-    anyhow::ensure!(text.len() % 2 == 0, "odd number of hex digits");
+    anyhow::ensure!(text.len().is_multiple_of(2), "odd number of hex digits");
     let bytes = (0..text.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(text.get(at..at + 2).unwrap_or("zz"), 16))

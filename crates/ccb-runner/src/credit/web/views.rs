@@ -21,6 +21,25 @@ pub(super) struct SaleView {
     pub filled: bool,
 }
 
+/// Where a bond is, as the originator reads it from the chain.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BondView {
+    /// `not-issued`; `issue-note`: minted into the note the first fund fills; `held`: in an
+    /// account's vault; `in-transit`: in a private payment note; `offered`: in a private swap
+    /// note that whoever holds its details can take; `returning`: in the public BURN note;
+    /// `burned`.
+    pub state: &'static str,
+    /// The holder, or the account that created the note the bond is in, or that returned it.
+    pub account: Option<String>,
+    pub role: Option<Role>,
+    /// The account a payment note names, if the originator knows such an account.
+    pub to_account: Option<String>,
+    pub to_role: Option<Role>,
+    /// The block of the last change.
+    pub block: Option<u32>,
+}
+
 /// A loan as one role knows it. A role fills only the fields it has learnt, from messages, its
 /// own transactions and the chain.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -41,6 +60,8 @@ pub(super) struct LoanView {
     pub mint_sent: bool,
     /// How the faucet's public storage records the bond.
     pub bond_status: Option<&'static str>,
+    /// Where the bond is, by the ledger the originator keeps from the blocks with its key.
+    pub bond: Option<BondView>,
 
     // a fund's
     /// The terms name this fund as the creditor.
@@ -78,14 +99,31 @@ impl PartyView {
     }
 }
 
-/// An account as the stablecoin's issuer sees it in the faucet's public storage and, for a
-/// public account, in the account's public state.
+/// An account as the stablecoin's issuer sees it: in the faucet's public storage, in the
+/// account's public state if it has one, and in the ledger the issuer keeps from the blocks
+/// once it decrypts them.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CustomerView {
     pub role: Role,
     pub account: String,
     pub public_balance: Option<u64>,
+    pub blocked: bool,
+    pub frozen: u64,
+    pub confiscated: u64,
+    /// What the account holds by the issuer's ledger. `None` while the issuer does not decrypt.
+    pub balance: Option<i64>,
+    /// What is on its way to the account in notes it has not consumed.
+    pub in_transit: Option<u64>,
+}
+
+/// An account in the issuer's ledger that is no desk of the demo.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OtherAccountView {
+    pub account: String,
+    pub balance: i64,
+    pub in_transit: u64,
     pub blocked: bool,
     pub frozen: u64,
     pub confiscated: u64,
@@ -100,23 +138,56 @@ pub(super) struct MintedView {
     pub block: u32,
 }
 
-/// A private note the issuer saw in a block.
+/// One note that moved the token, as its authority read it from the chain.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct NoteView {
+pub(super) struct MovementView {
     pub note: String,
+    /// `payment`, `swap`, `burn` or `other`: what the note's script does.
+    pub kind: &'static str,
+    pub amount: u64,
+    /// Whether the faucet created the note, which is a mint.
+    pub minted: bool,
+    pub from: String,
+    /// The account a payment names, if the authority knows such an account.
+    pub to: Option<String>,
+    pub private: bool,
     pub block: u32,
-    /// The account that created the note. A note's header is public.
-    pub sender: String,
-    pub transaction: Option<String>,
-    /// `sealed`: seen and not decrypted. `decrypted`. `not-ours`: the issuer's key does not
-    /// open it.
-    pub state: &'static str,
-    pub amount: Option<u64>,
-    pub nullifier: Option<String>,
-    pub spent_block: Option<u32>,
-    pub spent_by: Option<String>,
-    pub spent_transaction: Option<String>,
+    pub consumed_block: Option<u32>,
+    pub consumed_by: Option<String>,
+    /// Whether the faucet consumed the note, which is a burn.
+    pub burned: bool,
+}
+
+/// How far the issuer has read the chain, and whether it decrypts what it reads.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TrackingView {
+    pub decrypting: bool,
+    pub read_from: u32,
+    pub read_through: u32,
+    /// Whether the ledger includes every block up to the chain tip.
+    pub caught_up: bool,
+    /// Private notes in the blocks read. Anyone sees that many.
+    pub private_notes: u64,
+    /// Of those, the ones the issuer's key opened and the ones it does not open.
+    pub opened: u64,
+    pub not_ours: u64,
+}
+
+/// The issuer's ledger added up, next to the supply in the faucet's public storage.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TotalsView {
+    pub held: i64,
+    pub in_transit: u64,
+    /// In transit in notes that name no account the issuer knows.
+    pub in_transit_unnamed: u64,
+    pub confiscated: u64,
+    pub minted: u64,
+    pub burned: u64,
+    /// Whether held plus in transit, less confiscated, is the supply.
+    pub matches_supply: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -126,12 +197,15 @@ pub(super) struct AuthorityView {
     pub faucet: String,
     pub supply: u64,
     pub customers: Vec<CustomerView>,
+    pub others: Vec<OtherAccountView>,
     /// Confiscated and not yet re-minted.
     pub pending_remint: u64,
     pub minted: Vec<MintedView>,
-    pub notes: Vec<NoteView>,
-    pub read_from: u32,
-    pub read_through: u32,
+    pub tracking: TrackingView,
+    /// `None` while the issuer does not decrypt.
+    pub totals: Option<TotalsView>,
+    /// The most recent notes that moved the stablecoin, newest first.
+    pub movements: Vec<MovementView>,
 }
 
 impl AuthorityView {

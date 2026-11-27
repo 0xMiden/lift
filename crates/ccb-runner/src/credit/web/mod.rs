@@ -46,12 +46,14 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use drex_atomic_ccb::cash::new_issuer_key;
 use drex_credit::faucets::create_nft_faucet;
 use drex_participant::{ApiError, bootstrap::create_wallet};
 use miden_protocol::{
     Word,
     account::{AccountId, AccountType},
 };
+use miden_standards::note::EncryptedAssetsIssuerKey;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
@@ -60,7 +62,7 @@ use tokio::{
 };
 
 use self::{
-    authority::{Authority, Scope},
+    authority::Authority,
     borrower::Borrower,
     fund::Fund,
     messages::{Delivered, Envelope, Message, Role},
@@ -123,6 +125,7 @@ pub enum Action {
     Confiscate,
     Remint,
     Decrypt,
+    StopDecrypting,
     Reset,
 }
 
@@ -137,7 +140,7 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ProposeLoan,
         Self::IssueBond,
         Self::AcceptTerms,
@@ -157,6 +160,7 @@ impl Action {
         Self::Confiscate,
         Self::Remint,
         Self::Decrypt,
+        Self::StopDecrypting,
         Self::Reset,
     ];
 
@@ -181,6 +185,7 @@ impl Action {
             Self::Confiscate => "confiscate",
             Self::Remint => "remint",
             Self::Decrypt => "decrypt",
+            Self::StopDecrypting => "stop-decrypting",
             Self::Reset => "reset",
         }
     }
@@ -199,7 +204,8 @@ impl Action {
             | Self::Unfreeze
             | Self::Confiscate
             | Self::Remint
-            | Self::Decrypt => &[Role::Authority],
+            | Self::Decrypt
+            | Self::StopDecrypting => &[Role::Authority],
             Self::Reset => &[],
         }
     }
@@ -239,7 +245,8 @@ impl Action {
             Self::Unfreeze => "Unfreeze",
             Self::Confiscate => "Confiscate",
             Self::Remint => "Re-mint to the recovery account",
-            Self::Decrypt => "Decrypt",
+            Self::Decrypt => "Decrypt everything",
+            Self::StopDecrypting => "Stop decrypting",
             Self::Reset => "Start a fresh scenario",
         }
     }
@@ -292,8 +299,13 @@ impl Action {
             }
             Self::Remint => "Mints a confiscated amount to the recovery account.",
             Self::Decrypt => {
-                "Opens sealed notes with the issuer's key: one note, one transaction's notes, \
-                 or everything from a block on."
+                "Opens every private stablecoin note with the issuer's key, from the first block \
+                 to the chain tip and from then on in every new block, and keeps a balance per \
+                 account."
+            }
+            Self::StopDecrypting => {
+                "Discards the balances the issuer worked out. It keeps reading blocks without \
+                 opening their private notes."
             }
             Self::Reset => {
                 "Creates new accounts and faucets on the same chain. The current scenario is \
@@ -504,19 +516,14 @@ impl Action {
                 request.amount = amount(params.amount.or(Some(pending)), "amount", pending)?;
                 request.target = Some(Role::Recovery);
             }
-            (Self::Decrypt, _) => {
-                let scope = match (&params.note, &params.transaction, params.from) {
-                    (Some(note), None, None) => Scope::Note(note.clone()),
-                    (None, Some(transaction), None) => Scope::Transaction(transaction.clone()),
-                    (None, None, from) => Scope::Since(from.unwrap_or(0)),
-                    _ => return Err("Choose one of `note`, `transaction` and `from`.".into()),
-                };
-                needs(
-                    Authority::sealed_in(&snapshot.authority.notes, &scope),
-                    "The issuer has seen no sealed note in this scope.",
-                )?;
-                request.scope = Some(scope);
-            }
+            (Self::Decrypt, _) => needs(
+                !snapshot.authority.tracking.decrypting,
+                "The authority already decrypts every block.",
+            )?,
+            (Self::StopDecrypting, _) => needs(
+                snapshot.authority.tracking.decrypting,
+                "The authority is not decrypting.",
+            )?,
             _ => return Err(format!("{} cannot run.", self.name())),
         }
         Ok(request)
@@ -538,9 +545,6 @@ pub struct Params {
     creditor: Option<String>,
     borrower: Option<String>,
     price: Option<u64>,
-    note: Option<String>,
-    transaction: Option<String>,
-    from: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -551,7 +555,6 @@ struct Request {
     loan: Option<Word>,
     amount: u64,
     percent: u8,
-    scope: Option<Scope>,
 }
 
 impl Request {
@@ -563,7 +566,6 @@ impl Request {
             loan: None,
             amount: 0,
             percent: 0,
-            scope: None,
         }
     }
 }
@@ -625,7 +627,15 @@ impl Desk {
             std::slice::from_ref(originator_fees),
         )
         .await?;
-        let nft_faucet = create_nft_faucet(rand::random(), originator.id, net.fee_faucet)?;
+        // The bond faucet encrypts the details of private notes holding a bond to the
+        // originator's key, as the stablecoin faucet does to the issuer's.
+        let bond_key = new_issuer_key();
+        let nft_faucet = create_nft_faucet(
+            rand::random(),
+            originator.id,
+            EncryptedAssetsIssuerKey::new(bond_key.public_key()),
+            net.fee_faucet,
+        )?;
         let nft_faucet = net
             .deploy_network_account("nft-faucet", &mut originator, nft_faucet)
             .await?;
@@ -634,7 +644,7 @@ impl Desk {
         let wallet = |role, actor| Wallet::new(role, actor, token);
         let mut desk = Self {
             net,
-            originator: Originator::new(originator, nft_faucet, token),
+            originator: Originator::new(originator, nft_faucet, token, bond_key, first),
             creditor: Fund::new(wallet(Role::Creditor, creditor)),
             investor: Fund::new(wallet(Role::Investor, investor)),
             borrower: Borrower::new(wallet(Role::Borrower, borrower)),
@@ -649,6 +659,11 @@ impl Desk {
             .into_iter()
             .map(|role| (role, desk.account(role)))
             .collect();
+        let directory = Role::ALL
+            .into_iter()
+            .map(|role| (role, desk.account(role)))
+            .collect();
+        desk.originator.know(directory);
         let starting = [
             starting.creditor,
             starting.investor,
@@ -827,10 +842,8 @@ impl Desk {
                     .remint(&mut self.net, recovery, amount)
                     .await?
             }
-            Action::Decrypt => {
-                let scope = request.scope.as_ref().context("decrypt needs a scope")?;
-                (self.authority.decrypt(scope), vec![])
-            }
+            Action::Decrypt => (self.authority.decrypt(), vec![]),
+            Action::StopDecrypting => (self.authority.stop_decrypting(), vec![]),
             Action::Reset => bail!("reset is not a step of a scenario"),
         };
         self.deliver(outbox).await?;
@@ -872,7 +885,7 @@ impl Desk {
 
         let view = async {
             self.originator.actor.client.sync_state().await?;
-            self.originator.observe(&self.net).await?;
+            self.originator.observe(&self.net, tip).await?;
             self.originator.view()
         };
         party(&mut snapshot, Role::Originator, tip, view.await);
@@ -909,7 +922,7 @@ impl Desk {
         let view: Result<AuthorityView> = async {
             self.authority.stablecoin.issuer.client.sync_state().await?;
             self.authority.observe(&self.net, tip).await?;
-            self.authority.view(&self.net).await
+            self.authority.view(&self.net, tip).await
         }
         .await;
         let sync = snapshot.sync.entry(Role::Authority).or_default();
@@ -1179,7 +1192,7 @@ async fn act(
 // VIEWS
 // ================================================================================================
 
-/// The three scenarios of the protocol's test, as sequences of actions with the test's amounts.
+/// The four scenarios of the protocol's test, as sequences of actions with the test's amounts.
 /// They are a guide: nothing enforces their order or their amounts.
 fn presets() -> Value {
     json!([
@@ -1208,7 +1221,7 @@ fn presets() -> Value {
                 "authority: unblock target=holder",
                 "holder: pay amount=201 (rejected: exceeds the unrestricted balance)",
                 "holder: pay amount=200",
-                "authority: decrypt",
+                "authority: decrypt (the holder keeps the 300 it cannot spend)",
             ],
         },
         {
@@ -1216,11 +1229,22 @@ fn presets() -> Value {
             "test": "issuer_tracks_private_stablecoin_transfers",
             "steps": [
                 "creditor: pay target=borrower amount=1000",
-                "authority: decrypt (the note is unspent)",
-                "borrower: claim (the issuer sees the nullifier)",
+                "authority: decrypt (1000 left the creditor and is in transit to the borrower)",
+                "borrower: claim (the authority sees the borrower's balance grow)",
                 "borrower: pay target=creditor amount=1050",
-                "authority: decrypt",
                 "creditor: claim",
+            ],
+        },
+        {
+            "name": "bond tracking",
+            "test": "issuer_tracks_private_bond_transfers",
+            "steps": [
+                "originator: propose-loan, borrower: accept-terms, originator: issue-bond",
+                "creditor: fund-loan (the originator sees the creditor hold the bond)",
+                "creditor: offer-sale (the originator sees the bond leave the creditor)",
+                "investor: buy-bond (the originator sees the investor hold the bond)",
+                "borrower: take-loan, repay",
+                "investor: accept-repayment (the originator sees the bond burned)",
             ],
         },
     ])
@@ -1411,7 +1435,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        views::{AuthorityView, CustomerView, LoanView, NoteView, PartyView, SaleView},
+        views::{AuthorityView, CustomerView, LoanView, PartyView, SaleView},
         *,
     };
 
@@ -1467,6 +1491,8 @@ mod tests {
                 blocked: false,
                 frozen: 0,
                 confiscated: 0,
+                balance: None,
+                in_transit: None,
             }],
             ..AuthorityView::default()
         };
@@ -1749,65 +1775,27 @@ mod tests {
         assert!(Action::Pay.request(&snapshot, &pay(501)).is_err());
         assert!(Action::Pay.request(&snapshot, &pay(0)).is_err());
 
-        // nothing is decrypted that the issuer was not asked to decrypt
+        // the issuer decrypts nothing until it is asked to, and then every block
+        assert!(
+            Action::StopDecrypting
+                .request(&snapshot, &Params::default())
+                .is_err()
+        );
+        assert!(
+            Action::Decrypt
+                .request(&snapshot, &Params::default())
+                .is_ok()
+        );
+        snapshot.authority.tracking.decrypting = true;
         assert!(
             Action::Decrypt
                 .request(&snapshot, &Params::default())
                 .is_err()
         );
-        snapshot.authority.notes.push(NoteView {
-            note: "0xaa".into(),
-            block: 7,
-            sender: String::new(),
-            transaction: Some("0xbb".into()),
-            state: "sealed",
-            amount: None,
-            nullifier: None,
-            spent_block: None,
-            spent_by: None,
-            spent_transaction: None,
-        });
-        let scope = |note: Option<&str>, transaction: Option<&str>, from| Params {
-            note: note.map(str::to_owned),
-            transaction: transaction.map(str::to_owned),
-            from,
-            ..Params::default()
-        };
         assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(Some("0xaa"), None, None))
-                .is_ok()
-        );
-        assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(Some("0xcc"), None, None))
-                .is_err()
-        );
-        assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(None, Some("0xbb"), None))
-                .is_ok()
-        );
-        assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(None, None, Some(7)))
-                .is_ok()
-        );
-        assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(None, None, Some(8)))
-                .is_err()
-        );
-        assert!(
-            Action::Decrypt
-                .request(&snapshot, &scope(Some("0xaa"), None, Some(7)))
-                .is_err()
-        );
-        snapshot.authority.notes[0].state = "decrypted";
-        assert!(
-            Action::Decrypt
+            Action::StopDecrypting
                 .request(&snapshot, &Params::default())
-                .is_err()
+                .is_ok()
         );
     }
 

@@ -16,7 +16,7 @@ use miden_standards::note::NetworkNoteExt;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{Net, consume_request, non_fee_outputs, send_request},
+    super::{Net, consume_request, non_fee_outputs, sealed_by, send_request},
     codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::terms_view,
@@ -30,9 +30,15 @@ struct Sale {
     sale: BondSale,
     /// The seller sent the sale note, or the buyer saw it on-chain.
     on_chain: bool,
+    /// The sale note as the chain recorded it, once the buyer found it. It holds the bond, so
+    /// the bond faucet's policy sealed it with the originator's attachment, which is part of
+    /// its ID.
+    #[serde(with = "wire_opt", default)]
+    note: Option<Note>,
     /// The buyer filled the sale note, as far as this fund has seen.
     filled: bool,
-    /// The first block the seller has not searched for the payment.
+    /// The first block the fund has not searched: the seller for the payment, the buyer for
+    /// the sale note.
     cursor: u32,
 }
 
@@ -124,11 +130,13 @@ impl Fund {
                 if self.loan(id).is_err() {
                     self.loans.push(new(terms, since.as_u32()));
                 }
+                // the sale note can be on-chain before the offer arrives
                 self.loan(id)?.buying = Some(Sale {
                     sale,
                     on_chain: false,
+                    note: None,
                     filled: false,
-                    cursor: tip,
+                    cursor: since.as_u32(),
                 });
                 Ok(())
             }
@@ -158,7 +166,8 @@ impl Fund {
         );
         // Filling the note creates the loan note, which holds the stablecoin: the transaction
         // provides its recipient so the stablecoin's policy can encrypt the details to the
-        // issuer.
+        // issuer. Taking the bond runs the bond faucet's policy, so both faucets are foreign
+        // accounts of the transaction.
         let input = net.input(&mut self.wallet.actor, &issue_note).await?;
         let request = consume_request(
             vec![input],
@@ -276,11 +285,15 @@ impl Fund {
         let sent = net.submit(&label, &mut self.wallet.actor, request).await?;
         net.verify_private_update(&self.wallet.actor, sent.block)
             .await?;
+        // The note holds the bond, so the bond faucet's policy attached its details, encrypted
+        // to the originator. The attachment is part of the note's ID.
+        let note = sealed_by(&note, &sent.result)?;
         let loan = self.loan(id)?;
         loan.holds = false;
         loan.selling = Some(Sale {
             sale,
             on_chain: true,
+            note: Some(note.clone()),
             filled: false,
             cursor: sent.block.as_u32(),
         });
@@ -308,22 +321,18 @@ impl Fund {
     /// Fill the sale note: the fund receives the bond and pays the price to the seller in a
     /// private P2ID note.
     pub async fn buy(&mut self, net: &mut Net, id: Word) -> Result<Done> {
-        let sale = self
+        let buying = self
             .loan(id)?
             .buying
             .as_ref()
-            .context("nobody offered this bond to the fund")?
-            .sale;
-        let sale_note = sale.sale_note()?;
-        let published = net
-            .rpc()
-            .get_note_by_id(sale_note.id())
-            .await
-            .context("the sale note is not on-chain")?;
-        ensure!(
-            published.metadata().is_private() && published.metadata() == sale_note.metadata(),
-            "the seller must create exactly the private sale note"
-        );
+            .context("nobody offered this bond to the fund")?;
+        let sale = buying.sale;
+        // The fund derived the note from the offer and found it on-chain with the originator's
+        // attachment (see `observe`), which reproduced the on-chain ID.
+        let sale_note = buying
+            .note
+            .clone()
+            .context("the fund has not found the sale note on-chain")?;
         let input = net.input(&mut self.wallet.actor, &sale_note).await?;
         let request = consume_request(
             vec![input],
@@ -373,10 +382,16 @@ impl Fund {
                 loan.issue_seen = net.rpc().get_note_by_id(id).await.is_ok();
             }
             if let Some(buying) = &mut loan.buying
-                && !buying.on_chain
+                && buying.note.is_none()
+                && buying.cursor <= tip
             {
-                let id = buying.sale.sale_note()?.id();
-                buying.on_chain = net.rpc().get_note_by_id(id).await.is_ok();
+                let expected = buying.sale.sale_note()?;
+                let found = net
+                    .find("buyer-finds-sale-note", &expected, buying.cursor, tip)
+                    .await?;
+                buying.cursor = tip + 1;
+                buying.note = found.map(|(note, _)| note);
+                buying.on_chain = buying.note.is_some();
             }
             if let Some(selling) = &mut loan.selling
                 && !selling.filled
