@@ -1,7 +1,9 @@
 // Walk the desks of the credit demo with one backend per role in headless Chrome over its
 // DevTools protocol: click the real buttons at each role's own desk, wait for the other desks
 // to update by themselves and read them. Each desk is its own app on its own port. It proposes
-// a loan to the second investor, so that fund needs 120 stablecoins. Needs Node 22 or later.
+// a loan to the second investor, so that fund needs 120 stablecoins, and one to the first fund,
+// which sells the bond to the second investor. It reads the authority's accounts table and the
+// bond holder at the originator's desk. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost <directory for screenshots>
 //
@@ -64,7 +66,7 @@ const open = async (desk, path = "/") => {
   throw new Error(`could not sign in at the ${desk} desk`);
 };
 const text = (row) => row
-  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
+  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3, b")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
   : js("document.body.innerText");
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
@@ -119,6 +121,31 @@ const until = async (what, pattern, seconds = 240, row) => {
   }
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
 };
+// The authority's accounts table as the page shows it: desk name to its numbers.
+const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledger tbody tr")].map((row) => {
+  const cells = [...row.querySelectorAll("td")].map((cell) => cell.innerText.trim());
+  const number = (text) => (/^[0-9,]+/.test(text) ? Number(text.match(/^[0-9,]+/)[0].replaceAll(",", "")) : null);
+  return [cells[0].split("\\n")[0].replace(/\\s*Blocked$/, ""), { balance: number(cells[1]), text: cells[1], inTransit: number(cells[2]), frozen: number(cells[3]), confiscated: number(cells[4]) }];
+}))`);
+const untilLedger = async (what, test) => {
+  let rows;
+  for (let i = 0; i < 240; i++) {
+    rows = await ledger();
+    try { if (test(rows)) { console.log("ok   " + what); return rows; } } catch {}
+    await sleep(1000);
+  }
+  throw new Error("timed out: " + what + "\n" + JSON.stringify(rows));
+};
+// The text of the newest loan card that shows this principal.
+const loanCard = (principal) => js(`[...document.querySelectorAll(".record")].findLast((card) =>
+  [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.innerText ?? ""`);
+const untilCard = async (what, principal, pattern) => {
+  for (let i = 0; i < 240; i++) {
+    if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
+    await sleep(1000);
+  }
+  throw new Error("timed out: " + what + "\n" + (await loanCard(principal)));
+};
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
 try {
   const titles = { originator: "Originator", fund: "Fund (creditor)", investor: "Second investor", borrower: "Borrower", authority: "Stablecoin authority", holder: "Account holder", network: "Network", recovery: "Recovery account" };
@@ -160,12 +187,26 @@ try {
   await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
   await shot("investor");
 
+  // nobody told the originator: it reads from the chain which account took the bond
+  await open("originator");
+  await untilCard("originator desk shows who holds the bond", "120", /Bond holder\s*Second investor/);
+
   await open("authority");
-  await until("authority sees a sealed note", /Seen, not decrypted/);
-  await press("Decrypt everything not yet decrypted");
-  await until("authority decrypted the loan note", /120 sent by Second investor/);
+  // an authority that already decrypts stops first, so that the walk shows before and after
+  if (/Decrypting every block|Catching up/.test(await text())) await press("Stop decrypting");
+  await until("authority has decrypted nothing", /Nothing is decrypted yet/);
+  const hidden = await ledger();
+  expect("no private account's balance is known before decrypting", hidden["Borrower"].text === "Not decrypted" && hidden["Second investor"].text === "Not decrypted");
+  expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
+  await shot("authority-before");
+  await press("Decrypt everything");
+  await until("authority decrypts every block", /Decrypting every block as it arrives/);
+  await untilLedger("authority's table: 120 are in transit to the borrower", (rows) => rows["Borrower"].inTransit === 120 && rows["Second investor"].balance != null);
+  await until("authority's table adds up to the supply", /Adds up/);
+  await until("authority's log names the payment", /Second investor sent 120 to Borrower, not yet claimed/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority");
+  const borrowerBefore = (await ledger())["Borrower"].balance;
 
   // the rest of the loan: the borrower needs the interest, which the authority mints
   await press("Mint", { amount: "12", target: "borrower" });
@@ -176,6 +217,10 @@ try {
   await untilAmount("borrower claimed the interest", own + 12);
   await press("Take the loan");
   await until("borrower holds the principal", /Holds the principal\. The repayment is due/);
+  await open("authority");
+  await untilLedger("authority's table follows without being asked: the borrower holds the principal and the interest",
+    (rows) => rows["Borrower"].balance === borrowerBefore + 132 && rows["Borrower"].inTransit === 0);
+  await open("borrower");
   await press("Repay");
   await until("borrower repaid", /Repaid principal plus interest/);
   await open("investor");
@@ -184,7 +229,42 @@ try {
   await until("investor was repaid and the bond is burned", /Repaid with interest\. The bond is burned/);
   await open("originator");
   await until("originator desk shows the bond burned in its faucet", /The faucet records the bond as burned/);
+  await untilCard("originator desk names the last holder", "120", /Burned\. Last holder: Second investor/);
   await shot("originator-burned");
+
+  // a secondary sale: a loan of 77 from the first fund, which sells the bond to the second investor
+  await open("authority");
+  await press("Mint", { amount: "77", target: "creditor" });
+  await until("the mint is confirmed", /Mint: confirmed/);
+  await open("fund");
+  await until("fund desk shows the minted note", /not yet claimed/);
+  await press("Claim received notes");
+  await until("fund claimed", /Claim received notes: confirmed/);
+  await open("originator");
+  await press("Send the terms", { principal: "77", interestPercent: "5", creditor: "creditor" });
+  await untilCard("originator desk shows the second loan, not issued", "77", /Bond\s*Not issued/);
+  await open("borrower");
+  await press("Accept the terms");
+  await open("originator");
+  await press("Issue the bond");
+  await untilCard("originator desk shows the bond in the issue note", "77", /The issue note, waiting for the fund/);
+  await open("fund");
+  await press("Fund the loan");
+  await until("fund holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await open("originator");
+  await untilCard("originator desk shows the first fund as holder", "77", /Bond holder\s*Fund \(creditor\)/);
+  await open("fund");
+  await press("Offer to the other fund", { price: "77" });
+  await until("fund offered the bond", /The bond is in the sale note, waiting for the buyer/);
+  await open("originator");
+  await untilCard("originator desk shows the bond offered, read from the chain", "77", /Offered by Fund \(creditor\) in a private note, not yet taken/);
+  await open("investor");
+  await until("investor desk shows the offer and the sale note", /Offered this bond\. The sale note is on-chain/);
+  await press("Buy the bond");
+  await until("investor holds the bought bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await open("originator");
+  await untilCard("originator desk shows the second investor as holder after the sale", "77", /Bond holder\s*Second investor/);
+  await shot("originator-after-sale");
 
   // a seizure: the authority gives the holder 100, blocks it, takes 60 and re-mints them
   await open("recovery");
@@ -199,16 +279,18 @@ try {
   await untilAmount("holder's balance grew by 100", held + 100);
   await open("authority");
   const supply = await amount();
+  const frozen = (wanted) => (rows) => rows["Account holder"].frozen === wanted;
   await press("Freeze", { amount: "35" }, "Account holder");
-  await until("the holder has 35 frozen stablecoins", /\bFrozen 35\b/, 240, "Account holder");
+  await untilLedger("the holder has 35 frozen stablecoins", frozen(35));
   expect("freezing preserves supply", await amount() === supply);
   await press("Unfreeze", { amount: "36" }, "Account holder");
   await until("the desk rejects releasing more than 35", /between 1 and 35/, 240, "Account holder");
   await press("Unfreeze", { amount: "15" }, "Account holder");
-  await until("the holder has 20 still frozen", /\bFrozen 20\b/, 240, "Account holder");
+  await untilLedger("the holder has 20 still frozen", frozen(20));
   await press("Unfreeze", { amount: "20" }, "Account holder");
-  await until("the rest is released", /\bFrozen 0\b/, 240, "Account holder");
+  await untilLedger("the rest is released", frozen(0));
   expect("unfreezing preserves supply", await amount() === supply);
+  const seized = (await untilLedger("authority's table lists the holder", (rows) => rows["Account holder"]))["Account holder"].confiscated;
   await press("Block", {}, "Account holder");
   await until("the holder is blocked", /Account holder\s*Blocked/);
   await open("holder");
@@ -217,6 +299,10 @@ try {
   await open("authority");
   await press("Confiscate", { amount: "60" }, "Account holder");
   await until("the confiscation is confirmed", /Confiscate: confirmed/);
+  await untilLedger("authority's table: 60 of the holder's balance are confiscated, and the balance is unchanged",
+    (rows) => rows["Account holder"].confiscated === seized + 60 && rows["Account holder"].balance === held + 100);
+  await until("authority's table adds up to the supply after the confiscation", /Adds up/);
+  await shot("authority-confiscated");
   await press("Re-mint 60 to the recovery account");
   await until("the re-mint is confirmed", /Re-mint to the recovery account: confirmed/);
   await open("recovery");
@@ -232,9 +318,10 @@ try {
   await until("the unblocked holder sends 40", /Send stablecoins: confirmed/);
   await shot("holder");
   await open("authority");
-  await until("authority sees the holder's note", /Seen, not decrypted/);
-  await press("Decrypt everything not yet decrypted");
-  await until("authority decrypted the holder's note", /40 sent by Account holder/);
+  await untilLedger("authority's table: the holder paid 40 and the recovery account holds the 60",
+    (rows) => rows["Account holder"].balance === held + 60 && rows["Recovery account"].balance === recovered + 60);
+  await until("authority's log names the holder's payment", /Account holder sent 40 to an account the authority cannot name, not yet claimed/);
+  await until("authority's table adds up to the supply after the seizure", /Adds up/);
   await shot("authority-seizure");
 
   await open("network");

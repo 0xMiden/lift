@@ -33,20 +33,27 @@ for owner in originator creditor investor borrower authority holder recovery obs
         test ! -r "$state/message-identity.bin"
         test ! -r "$state/wallet.mac"
         test ! -r "$state/issuer.key"
+        test ! -r "$state/bond.key"
         test ! -r "$state/role-state.json"
         awk -v dir="$state" '$5 == dir || index($5, dir "/") == 1 { exit 1 }' /proc/self/mountinfo
     fi
 done
 
-# Only the issuer holds the key that opens private stablecoin notes, and only the originator
-# controls the bond faucet.
+# Only the issuer holds the key that opens private stablecoin notes.
 if [ "$role" = authority ]; then
     test -r "$root/authority/issuer.key"
     test "$(stat -c '%a' "$root/authority/issuer.key")" = 600
 else
     test -z "$(find "$root/$role" -name 'issuer.key' -print -quit)"
 fi
-if [ "$role" = originator ]; then test -r "$root/originator/nft-faucet.id"; fi
+# Only the originator holds the key that opens private notes holding a bond.
+if [ "$role" = originator ]; then
+    test -r "$root/originator/nft-faucet.id"
+    test -r "$root/originator/bond.key"
+    test "$(stat -c '%a' "$root/originator/bond.key")" = 600
+else
+    test -z "$(find "$root/$role" -name 'bond.key' -print -quit)"
+fi
 
 # The observer has no key, no account and no contact of any role.
 if [ "$role" = observer ]; then

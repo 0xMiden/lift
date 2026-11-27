@@ -97,9 +97,11 @@ try {
   await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
 
   await open("/authority");
-  await until("authority sees a sealed note", /Seen, not decrypted/);
-  console.log(await click("Decrypt everything not yet decrypted"));
-  await until("authority decrypted the loan note", /120 sent by Second investor/);
+  await until("authority has decrypted nothing", /Nothing is decrypted yet/);
+  console.log(await click("Decrypt everything"));
+  await until("authority decrypts every block", /Decrypting every block as it arrives/);
+  await until("authority's log names the loan payment", /Second investor (sent 120 to Borrower, not yet claimed|paid 120 to Borrower)/);
+  await until("authority's table adds up to the supply", /Adds up/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority-decrypted");
 

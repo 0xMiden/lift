@@ -1,5 +1,8 @@
-// Drive the credit demo's HTTP API through the three scenarios of the protocol's test and a
-// secondary sale, with real transactions, and check the facts the runner asserts.
+// Drive the credit demo's HTTP API through the scenarios of the protocol's test and a secondary
+// sale, with real transactions, and check the facts the runner asserts. Along the way it
+// compares the ledger the stablecoin authority keeps from the chain with every wallet's own
+// balance and the faucet's supply, and the bond holder the originator reads from the chain with
+// what the funds hold.
 //
 //   CREDIT_API=http://credit-api:57331 node drive.mjs [tracking] [bond] [sale] [confiscation]
 //
@@ -56,17 +59,38 @@ function check(what, actual, expected) {
 }
 const balance = (current, role) => current.roles[role].balance;
 const customer = (current, role) => current.roles.authority.customers.find((c) => c.role === role);
-/// The issuer's reading of the one note `sender` created that it has not been asked about.
-const known = new Set();
-function fresh(current, sender) {
-  const notes = current.roles.authority.notes.filter(
-    (note) => note.sender === current.roles[sender].account && !known.has(note.note),
-  );
-  if (notes.length !== 1) throw new Error(`expected one new note from the ${sender}, found ${notes.length}`);
-  known.add(notes[0].note);
-  return notes[0];
+const holders = ["creditor", "investor", "borrower", "holder", "recovery"];
+/// The authority's ledger at rest: it has read up to the chain tip, its balance of every account
+/// is that account's own, and balances plus what is in transit, less what is confiscated, is the
+/// supply in the faucet's public storage. `inTransit` is what no account has claimed yet.
+async function reconcile(what, inTransit = 0) {
+  let current;
+  for (let i = 0; i < 40; i++) {
+    current = await settled();
+    const authority = current.roles.authority;
+    if (authority.tracking.decrypting && authority.tracking.caughtUp && authority.totals.inTransit === inTransit &&
+      holders.every((role) => customer(current, role).balance === balance(current, role))) break;
+    await sleep(2000);
+  }
+  const authority = current.roles.authority;
+  check(`ledger of ${what}: every account's balance is the wallet's own`,
+    holders.map((role) => customer(current, role).balance), holders.map((role) => balance(current, role)));
+  const totals = authority.totals;
+  check(`ledger of ${what}: in transit, and balances plus in transit less confiscated is the supply`,
+    [totals.inTransit, totals.held + totals.inTransit - totals.confiscated, totals.matchesSupply], [inTransit, authority.supply, true]);
+  return current;
 }
-const reading = (current, id) => current.roles.authority.notes.find((note) => note.note === id);
+/// Wait until the originator's ledger shows the bond of a loan in this state, with this desk.
+async function bondIs(loan, state, role = null) {
+  let bond;
+  for (let i = 0; i < 40; i++) {
+    bond = (await settled()).roles.originator.loans.find((l) => l.id === loan).bond;
+    if (bond.state === state && (bond.role ?? null) === role) break;
+    await sleep(2000);
+  }
+  check(`originator's ledger, read from the chain with its key: the bond`, [bond.state, bond.role ?? null], [state, role]);
+  return bond;
+}
 /// Top the party up to `amount` with a mint and a claim.
 async function hold(current, role, amount) {
   const missing = amount - balance(current, role);
@@ -90,6 +114,7 @@ async function originate(current, principal, percent) {
   await act("accept-terms", { loan: loan.id });
   current = await act("issue-bond", { loan: loan.id });
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "issued");
+  await bondIs(loan.id, "issue-note");
   current = await hold(current, "creditor", principal);
   return [current, loan];
 }
@@ -110,7 +135,7 @@ check("the issuer knows no loan", current.roles.authority.loans, null);
   const roles = ["originator", "creditor", "investor", "borrower", "authority", "holder", "recovery"];
   const behind = roles.filter((role) => now.roles[role].sync.error || now.roles[role].sync.block <= before);
   check(`roles left behind block ${before} after the chain moved on, with no action`, behind, []);
-  check("the issuer read the new blocks", now.roles.authority.readThrough > before, true);
+  check("the issuer read the new blocks", now.roles.authority.tracking.readThrough > before, true);
   current = now;
 }
 
@@ -119,30 +144,30 @@ if (stages.includes("tracking")) {
   const amount = Math.min(balance(current, "creditor"), 1000);
   const [creditor, borrower] = [balance(current, "creditor"), balance(current, "borrower")];
   current = await act("pay", { actor: "creditor", target: "borrower", amount });
-  let loan = fresh(current, "creditor");
-  check("the note is seen and not decrypted", [loan.state, loan.amount], ["sealed", null]);
-  current = await act("decrypt", { note: loan.note });
-  loan = reading(current, loan.note);
-  check("issuer read the principal", [loan.state, loan.amount, loan.spentBlock], ["decrypted", amount, null]);
-  current = await act("claim", { actor: "borrower" });
-  loan = reading(current, loan.note);
-  check("issuer sees the loan note spent by the borrower", loan.spentBy, current.roles.borrower.account);
+  if (!current.roles.authority.tracking.decrypting) {
+    check("no balance is known before decrypting", [customer(current, "creditor").balance, current.roles.authority.totals, current.roles.authority.tracking.privateNotes > 0], [null, null, true]);
+    await act("decrypt");
+    await refused("decrypt", {}, "already decrypts");
+  }
+  current = await reconcile("the unclaimed payment", amount);
+  check("authority's ledger: the amount left the creditor and is in transit to the borrower",
+    [customer(current, "creditor").balance, customer(current, "borrower").balance, customer(current, "borrower").inTransit],
+    [creditor - amount, borrower, amount]);
+  await act("claim", { actor: "borrower" });
+  current = await reconcile("the claimed payment");
   check("borrower's balance", balance(current, "borrower"), borrower + amount);
 
-  current = await act("pay", { actor: "borrower", target: "creditor", amount: borrower + amount });
-  let repayment = fresh(current, "borrower");
-  current = await act("decrypt", { transaction: repayment.transaction });
-  repayment = reading(current, repayment.note);
-  check("issuer read the repayment", [repayment.amount, repayment.spentBlock], [borrower + amount, null]);
-  current = await act("claim", { actor: "creditor" });
-  check("issuer sees the repayment spent by the creditor", reading(current, repayment.note).spentBy, current.roles.creditor.account);
+  await act("pay", { actor: "borrower", target: "creditor", amount: borrower + amount });
+  current = await reconcile("the unclaimed repayment", borrower + amount);
+  check("authority's ledger: the repayment is in transit to the creditor", customer(current, "creditor").inTransit, borrower + amount);
+  await act("claim", { actor: "creditor" });
+  current = await reconcile("the repayment");
   check("creditor's balance", balance(current, "creditor"), creditor + borrower);
   check("borrower's balance", balance(current, "borrower"), 0);
 }
 
 if (stages.includes("bond")) {
   console.log("== bond: credit_issuance_and_repayment ==");
-  const from = current.block;
   let loan;
   [current, loan] = await originate(current, 1000, 5);
   const [creditor, id] = [balance(current, "creditor"), { loan: loan.id }];
@@ -150,6 +175,7 @@ if (stages.includes("bond")) {
   current = await act("fund-loan", { actor: "creditor", ...id });
   check("creditor holds the bond", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, true);
   check("creditor paid the principal", balance(current, "creditor"), creditor - 1000);
+  await bondIs(loan.id, "held", "creditor");
   current = await hold(current, "borrower", loan.interest);
   const borrower = balance(current, "borrower");
   current = await act("take-loan", id);
@@ -162,15 +188,14 @@ if (stages.includes("bond")) {
   check("creditor holds principal plus interest", balance(current, "creditor"), creditor + loan.interest);
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
 
+  await bondIs(loan.id, "burned", "creditor");
+
   // the issuer follows the money and learns nothing of the bond
-  current = await act("decrypt", { from });
-  const principal = fresh(current, "creditor");
-  const repayment = fresh(current, "borrower");
-  check("issuer read the loan note", [principal.amount, principal.spentBy], [1000, current.roles.borrower.account]);
-  check("issuer read the repayment note", [repayment.amount, repayment.spentBy], [loan.repayment, current.roles.creditor.account]);
-  check("the issuer knows no loan", current.roles.authority.loans, null);
-  const unopened = current.roles.authority.notes.filter((note) => note.block >= from && note.state === "not-ours");
-  check("the issue note holding the bond stays closed to the issuer", unopened.length >= 1, true);
+  if (current.roles.authority.tracking.decrypting) {
+    current = await reconcile("the repaid loan");
+    check("the issuer knows no loan", current.roles.authority.loans, null);
+    check("the notes holding the bond stay closed to the issuer", current.roles.authority.tracking.notOurs > 0, true);
+  }
 }
 
 if (stages.includes("sale")) {
@@ -182,10 +207,14 @@ if (stages.includes("sale")) {
   const [creditor, investor] = [balance(current, "creditor"), balance(current, "investor")];
   current = await act("fund-loan", { actor: "creditor", ...id });
   await refused("buy-bond", { actor: "investor", ...id }, "knows no loan");
+  await bondIs(loan.id, "held", "creditor");
   current = await act("offer-sale", { actor: "creditor", price: 505, ...id });
+  // nobody tells the originator of a sale: it decrypts the note the creditor put the bond into
+  await bondIs(loan.id, "offered", "creditor");
   check("the investor received the terms from the creditor", current.roles.investor.loans.find((l) => l.id === loan.id).sale.price, 505);
   current = await act("buy-bond", { actor: "investor", ...id });
   check("investor holds the bond", current.roles.investor.loans.find((l) => l.id === loan.id).holdsBond, true);
+  await bondIs(loan.id, "held", "investor");
   check("creditor no longer holds it", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, false);
   current = await act("claim", { actor: "creditor" });
   check("creditor was paid the price", balance(current, "creditor"), creditor - 500 + 505);
@@ -196,6 +225,8 @@ if (stages.includes("sale")) {
   current = await act("accept-repayment", { actor: "investor", ...id });
   check("investor collected the repayment", balance(current, "investor"), investor - 505 + loan.repayment);
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
+  await bondIs(loan.id, "burned", "investor");
+  if (current.roles.authority.tracking.decrypting) await reconcile("the sold and repaid loan");
 }
 
 if (stages.includes("confiscation")) {
@@ -221,10 +252,11 @@ if (stages.includes("confiscation")) {
   current = await act("pay", { actor: "holder", amount: left + 1 }, "rejected");
   check("rejection", current.lastResult.message.includes("neither frozen nor confiscated"), true);
   current = await act("pay", { actor: "holder", amount: left });
-  let sent = fresh(current, "holder");
-  current = await act("decrypt", { note: sent.note });
-  sent = reading(current, sent.note);
-  check("issuer read the amount the holder sent", [sent.state, sent.amount], ["decrypted", left]);
   check("holder's balance on-chain is the confiscated amount", customer(current, "holder").publicBalance, taken);
+  if (!current.roles.authority.tracking.decrypting) await act("decrypt");
+  // the payee is an account outside the demo, which never claims
+  current = await reconcile("the seizure", left);
+  check("authority's ledger: the holder keeps what it cannot spend, and its payment names no known account",
+    [customer(current, "holder").balance, customer(current, "holder").confiscated, current.roles.authority.totals.inTransitUnnamed], [taken, taken, left]);
 }
 console.log(`passed: ${stages.join(", ")}`);
