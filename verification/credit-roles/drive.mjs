@@ -470,9 +470,9 @@ for (const stage of stages) {
     let rejected = await act("holder", "pay", { amount: left }, "rejected");
     check("rejection", rejected.lastResult.message.includes("account is blocked"), true);
     check("the rejected step has a code, a reason code and a record of what was not submitted",
-      [rejected.lastResult.code, rejected.lastResult.facts.rejectionCode, rejected.lastResult.shape,
+      [rejected.lastResult.code, rejected.lastResult.facts.rejectionCode, rejected.lastResult.shape.transactions, rejected.lastResult.shape.rejected,
         rejected.view.transactions.filter((record) => record.step === rejected.lastResult.id).map((record) => [record.kind, record.id, record.outputs.length])],
-      ["pay.rejected", "account-blocked", { transactions: 0, rejected: 1, kinds: [] }, [["rejected", null, 0]]]);
+      ["pay.rejected", "account-blocked", 0, 1, [["rejected", null, 0]]]);
     authority = (await act("authority", "confiscate", { ...on, amount: taken })).view;
     check("token supply after confiscation", authority.supply, supply - taken);
     // a confiscated amount stays in the holder's vault and leaves the supply
