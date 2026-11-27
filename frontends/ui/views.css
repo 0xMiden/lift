@@ -454,3 +454,18 @@
     animation: none !important;
   }
 }
+@media (max-width: 720px) {
+  /* the switch takes a line of its own in a narrow header */
+  .desk .bar {
+    flex-wrap: wrap;
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+  .view-switch {
+    margin-left: 0;
+  }
+  .tx-replay {
+    position: static;
+    margin-bottom: 8px;
+  }
+}
