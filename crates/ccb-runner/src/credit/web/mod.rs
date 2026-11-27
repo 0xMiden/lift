@@ -549,9 +549,34 @@ impl Action {
                                 "Block the account first, so that its balance cannot change.",
                             )?;
                         }
-                        let most = customer.public_balance.map_or(MAX_AMOUNT, |balance| {
+                        // What the account holds: on-chain for a public account, and for a
+                        // private one in the ledger the issuer keeps once it decrypts.
+                        let tracking = &snapshot.authority.tracking;
+                        let ledger = customer
+                            .balance
+                            .filter(|_| tracking.decrypting && tracking.caught_up)
+                            .map(|balance| u64::try_from(balance).unwrap_or(0));
+                        let held = customer.public_balance.or(ledger);
+                        let unrestricted = |balance: u64| {
                             balance.saturating_sub(customer.frozen + customer.confiscated)
-                        });
+                        };
+                        let most = match (self, held) {
+                            (_, Some(balance)) if customer.public_balance.is_some() => {
+                                unrestricted(balance)
+                            }
+                            // The faucet would confiscate any amount, also more than the
+                            // account holds, and the re-mint would then create stablecoins.
+                            (Self::Confiscate, Some(balance)) => unrestricted(balance),
+                            (Self::Confiscate, None) => {
+                                return Err("The authority does not know what this private \
+                                            account holds. Decrypt the chain first and wait \
+                                            until the ledger has caught up."
+                                    .into());
+                            }
+                            // Freezing more than a private account holds is allowed: the
+                            // faucet then also freezes what the account receives later.
+                            _ => MAX_AMOUNT,
+                        };
                         needs(
                             most > 0,
                             "All of the account's balance is already restricted.",
@@ -1932,6 +1957,71 @@ mod tests {
             "FIDC 1 (first fund) has 999 stablecoins available of the 1000 it holds, and the \
              principal is 1000."
         );
+    }
+
+    /// The issuer confiscates no more than an account holds. It reads a public account's
+    /// balance on-chain. A private account's it knows only from its ledger, so it confiscates
+    /// from one only while it decrypts and has caught up. Freezing more than a private account
+    /// holds stays allowed: the faucet then freezes what the account receives later.
+    #[test]
+    fn a_confiscation_is_bounded_by_what_the_account_holds() {
+        let mut snapshot = ready();
+        snapshot.authority.customers.push(CustomerView {
+            role: Role::Creditor,
+            account: String::new(),
+            public_balance: None,
+            blocked: true,
+            frozen: 100,
+            confiscated: 0,
+            balance: None,
+            in_transit: None,
+        });
+        let on = |amount| Params {
+            target: Some("creditor".into()),
+            amount: Some(amount),
+            ..Params::default()
+        };
+        fn fund(snapshot: &mut Snapshot) -> &mut CustomerView {
+            snapshot.authority.customers.last_mut().unwrap()
+        }
+        let confiscate = |snapshot: &Snapshot, amount| {
+            Action::Confiscate
+                .request(snapshot, &on(amount))
+                .map(|_| ())
+        };
+        // not decrypting: the authority does not know what the fund holds
+        assert!(
+            confiscate(&snapshot, 1)
+                .unwrap_err()
+                .starts_with("The authority does not know what this private account holds.")
+        );
+        // decrypting, but the ledger is behind the chain
+        snapshot.authority.tracking.decrypting = true;
+        fund(&mut snapshot).balance = Some(1000);
+        assert!(confiscate(&snapshot, 1).is_err());
+        snapshot.authority.tracking.caught_up = true;
+        assert!(confiscate(&snapshot, 900).is_ok());
+        assert_eq!(
+            confiscate(&snapshot, 1500).unwrap_err(),
+            "The amount must be between 1 and 900, not 1500."
+        );
+        fund(&mut snapshot).confiscated = 900;
+        assert_eq!(
+            confiscate(&snapshot, 1).unwrap_err(),
+            "All of the account's balance is already restricted."
+        );
+        // freezing more than it holds is allowed for a private account, with or without ledger
+        assert!(Action::Freeze.request(&snapshot, &on(5000)).is_ok());
+        snapshot.authority.tracking.decrypting = false;
+        assert!(Action::Freeze.request(&snapshot, &on(5000)).is_ok());
+        // a public account's balance is on-chain: both are bounded by it, as before
+        let holder = |amount| Params {
+            target: Some("holder".into()),
+            amount: Some(amount),
+            ..Params::default()
+        };
+        assert!(Action::Freeze.request(&snapshot, &holder(500)).is_ok());
+        assert!(Action::Freeze.request(&snapshot, &holder(501)).is_err());
     }
 
     /// A fund and the borrower do not pay each other by name. The two funds do, and anybody

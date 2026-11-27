@@ -794,6 +794,11 @@ function Authority({ view, submit }) {
             )}
           </table>
         </div>
+        <p className="reconciliation">
+          No more than an account holds can be confiscated. For a private account the authority knows that only from
+          the decrypted ledger, so it has to decrypt and catch up first. Freezing more than a private account holds is
+          allowed: the faucet then also freezes what the account receives later.
+        </p>
         {totals && (
           <p className="reconciliation">
             <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
