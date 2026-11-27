@@ -299,6 +299,7 @@ impl Originator {
             .loans
             .iter()
             .map(|loan| {
+                let bond = self.bond(&loan.terms);
                 let status = match (loan.accepted, loan.mint_block, loan.bond_status) {
                     (false, ..) => "Proposed. Waiting for the borrower to accept.",
                     (true, None, _) => "Accepted by the borrower. The bond is not issued.",
@@ -306,13 +307,19 @@ impl Originator {
                         "MINT note sent. Waiting for the network faucet."
                     }
                     (_, _, "burned") => "The faucet records the bond as burned.",
-                    _ => "The faucet minted the bond into the issue note.",
+                    // from here on the originator reads the chain with its key
+                    _ => match bond.state {
+                        "held" => "Funded. The bond is with its holder.",
+                        "in-transit" | "offered" => "The bond is changing hands.",
+                        "returning" => "Repaid. The bond is on its way back to the faucet.",
+                        _ => "The faucet minted the bond into the issue note.",
+                    },
                 };
                 Ok(LoanView {
                     accepted: loan.accepted,
                     mint_sent: loan.mint_block.is_some(),
                     bond_status: Some(loan.bond_status),
-                    bond: Some(self.bond(&loan.terms)),
+                    bond: Some(bond),
                     status: status.into(),
                     ..terms_view(&loan.terms)?
                 })

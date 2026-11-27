@@ -733,3 +733,18 @@ ol.guide {
 .bond-place b {
   font-size: 15px;
 }
+.ledger th:last-child,
+.ledger td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.ledger .row-actions {
+  flex-wrap: nowrap;
+}
+.ledger .row-actions .step {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.ledger .row-actions .step input[type="number"] {
+  width: 84px;
+}
