@@ -115,6 +115,10 @@ pub enum Action {
     BuyBond,
     Pay,
     Claim,
+    /// The wallet consumes the notes addressed to its account by itself. The default.
+    AutoClaim,
+    /// The wallet consumes them only when its holder asks.
+    ManualClaim,
     Mint,
     Block,
     Unblock,
@@ -138,7 +142,7 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::ProposeLoan,
         Self::IssueBond,
         Self::AcceptTerms,
@@ -150,6 +154,8 @@ impl Action {
         Self::BuyBond,
         Self::Pay,
         Self::Claim,
+        Self::AutoClaim,
+        Self::ManualClaim,
         Self::Mint,
         Self::Block,
         Self::Unblock,
@@ -175,6 +181,8 @@ impl Action {
             Self::BuyBond => "buy-bond",
             Self::Pay => "pay",
             Self::Claim => "claim",
+            Self::AutoClaim => "auto-claim",
+            Self::ManualClaim => "manual-claim",
             Self::Mint => "mint",
             Self::Block => "block",
             Self::Unblock => "unblock",
@@ -194,7 +202,7 @@ impl Action {
             Self::ProposeLoan | Self::IssueBond => &[Role::Originator],
             Self::AcceptTerms | Self::TakeLoan | Self::Repay => &[Role::Borrower],
             Self::FundLoan | Self::AcceptRepayment | Self::OfferSale | Self::BuyBond => &FUNDS,
-            Self::Pay | Self::Claim => &HOLDERS,
+            Self::Pay | Self::Claim | Self::AutoClaim | Self::ManualClaim => &HOLDERS,
             Self::Mint
             | Self::Block
             | Self::Unblock
@@ -236,6 +244,8 @@ impl Action {
             Self::BuyBond => "Buy the bond",
             Self::Pay => "Send stablecoins",
             Self::Claim => "Claim received notes",
+            Self::AutoClaim => "Claim automatically",
+            Self::ManualClaim => "Claim by hand",
             Self::Mint => "Mint",
             Self::Block => "Block",
             Self::Unblock => "Unblock",
@@ -253,14 +263,17 @@ impl Action {
     fn summary(self) -> &'static str {
         match self {
             Self::ProposeLoan => {
-                "Sends the terms to the borrower and the chosen fund, off-chain. Nothing goes \
-                 on-chain."
+                "Sends the terms to the borrower, off-chain. Nothing goes on-chain, and the \
+                 chosen fund hears of the loan only once the borrower accepted."
             }
             Self::IssueBond => {
                 "Sends a public MINT note to the network NFT faucet, which mints the bond into \
                  the private issue SWAP note."
             }
-            Self::AcceptTerms => "Tells the originator that the borrower accepts, off-chain.",
+            Self::AcceptTerms => {
+                "Tells the originator that the borrower accepts, off-chain. The originator then \
+                 tells the fund of the loan, without the borrower."
+            }
             Self::TakeLoan => "Consumes the loan note the borrower found on-chain.",
             Self::Repay => {
                 "Sends principal plus interest in a private repayment SWAP note that asks for \
@@ -268,7 +281,7 @@ impl Action {
             }
             Self::FundLoan => {
                 "Fills the issue note: takes the bond and pays the principal into a private \
-                 loan note for the borrower."
+                 loan note for the RECIPIENT the originator and the borrower agreed on."
             }
             Self::AcceptRepayment => {
                 "Fills the repayment note: takes the repayment and sends the bond to the faucet \
@@ -276,7 +289,7 @@ impl Action {
             }
             Self::OfferSale => {
                 "Puts the bond into a private SWAP note that asks for the price, and sends the \
-                 other fund the terms off-chain."
+                 other fund the amounts of the loan off-chain."
             }
             Self::BuyBond => {
                 "Fills the sale note: takes the bond and pays the price to the seller in a \
@@ -287,6 +300,13 @@ impl Action {
                  whether it executes."
             }
             Self::Claim => "Consumes the notes addressed to this account.",
+            Self::AutoClaim => {
+                "From now on this account consumes the notes addressed to it by itself: mints, \
+                 payments and, for the borrower, the loan note."
+            }
+            Self::ManualClaim => {
+                "From now on this account consumes the notes addressed to it only when asked."
+            }
             Self::Mint => "Has the faucet mint stablecoins into a public note for an account.",
             Self::Block => "Puts an account on the faucet's blocklist.",
             Self::Unblock => "Takes an account off the blocklist.",
@@ -355,8 +375,8 @@ impl Action {
             needs(
                 balance >= needed,
                 &format!(
-                    "The {} holds {balance} stablecoins and the {what} is {needed}.",
-                    actor.name()
+                    "{} holds {balance} stablecoins and the {what} is {needed}.",
+                    actor.label()
                 ),
             )
         };
@@ -370,7 +390,7 @@ impl Action {
             Some(
                 party
                     .and_then(|party| party.loan(id))
-                    .ok_or_else(|| format!("The {} knows no loan {id}.", actor.name()))?,
+                    .ok_or_else(|| format!("{} knows no loan {id}.", actor.label()))?,
             )
         } else {
             None
@@ -389,10 +409,16 @@ impl Action {
                 role(&params.borrower, &[Role::Borrower], "borrower")?;
             }
             (Self::AcceptTerms, Some(loan)) => {
-                needs(!loan.accepted, "The borrower already accepted these terms.")?;
+                needs(
+                    loan.accepted != Some(true),
+                    "The borrower already accepted these terms.",
+                )?;
             }
             (Self::IssueBond, Some(loan)) => {
-                needs(loan.accepted, "The borrower has not accepted the terms.")?;
+                needs(
+                    loan.accepted == Some(true),
+                    "The borrower has not accepted the terms.",
+                )?;
                 needs(
                     loan.bond_status == Some("not issued"),
                     "The bond was already issued.",
@@ -467,6 +493,16 @@ impl Action {
                 needs(
                     party.is_some_and(|party| !party.unclaimed.is_empty()),
                     "No unclaimed note is addressed to this account.",
+                )?;
+            }
+            (Self::AutoClaim | Self::ManualClaim, _) => {
+                let automatic = party.and_then(|party| party.auto_claim) == Some(true);
+                needs(
+                    automatic != (self == Self::AutoClaim),
+                    match automatic {
+                        true => "This account already claims by itself.",
+                        false => "This account already claims only when asked.",
+                    },
                 )?;
             }
             (Self::Mint, _) => {
@@ -565,6 +601,30 @@ impl Request {
             amount: 0,
             percent: 0,
         }
+    }
+}
+
+/// The step `wallet` takes by itself now, if it claims by itself: consuming the notes it was
+/// told about, or `loan_to_take`, the loan whose note the borrower found on-chain. Each is a
+/// note that names this account and nobody else, so consuming it is no decision.
+fn auto_step(wallet: &Wallet, loan_to_take: Option<Word>) -> Option<Request> {
+    if !wallet.claims_now() {
+        return None;
+    }
+    if !wallet.inbox.is_empty() {
+        return Some(Request::new(Action::Claim, wallet.role));
+    }
+    loan_to_take.map(|loan| Request {
+        loan: Some(loan),
+        ..Request::new(Action::TakeLoan, wallet.role)
+    })
+}
+
+/// The label of a step an account took by itself.
+fn auto_label(action: Action) -> &'static str {
+    match action {
+        Action::TakeLoan => "Take the loan (automatic)",
+        _ => "Claim received notes (automatic)",
     }
 }
 
@@ -712,6 +772,25 @@ impl Desk {
         Ok((&mut self.net, wallet))
     }
 
+    /// The step an account that claims by itself takes now, if any: consuming the notes it
+    /// was told about, or, for the borrower, the loan note it found on-chain.
+    fn auto_step(&self) -> Option<Request> {
+        HOLDERS.into_iter().find_map(|role| {
+            let wallet = match role {
+                Role::Creditor => &self.creditor.wallet,
+                Role::Investor => &self.investor.wallet,
+                Role::Borrower => &self.borrower.wallet,
+                Role::Holder => &self.holder,
+                _ => &self.recovery,
+            };
+            let loan = match role {
+                Role::Borrower => self.borrower.loan_to_take(),
+                _ => None,
+            };
+            auto_step(wallet, loan)
+        })
+    }
+
     fn fund(&mut self, role: Role) -> Result<(&mut Net, &mut Fund)> {
         let fund = match role {
             Role::Creditor => &mut self.creditor,
@@ -721,10 +800,19 @@ impl Desk {
         Ok((&mut self.net, fund))
     }
 
-    /// Hand each message to its recipient. This is all one role ever gets from another.
+    /// Hand each message to its recipient. This is all one role ever gets from another. A
+    /// recipient's answer is delivered the same way.
     async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
         let tip = self.net.tip().await?.as_u32();
-        for Envelope { from, to, message } in outbox {
+        let mut outbox = std::collections::VecDeque::from(outbox);
+        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
+            anyhow::ensure!(
+                Message::allowed(message.kind(), from, to),
+                "{} may not send a {} message to {}",
+                from.label(),
+                message.kind(),
+                to.label()
+            );
             self.delivered.push(Delivered {
                 from,
                 to,
@@ -733,7 +821,9 @@ impl Desk {
                 block: tip,
             });
             match (to, message) {
-                (Role::Originator, message) => self.originator.receive(from, message)?,
+                (Role::Originator, message) => {
+                    outbox.extend(self.originator.receive(from, message)?);
+                }
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
                 (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
                 (Role::Investor, message) => self.investor.receive(from, message, tip)?,
@@ -804,6 +894,10 @@ impl Desk {
             Action::Claim => {
                 let (net, wallet) = self.wallet(actor)?;
                 (wallet.claim(net).await?, vec![])
+            }
+            Action::AutoClaim | Action::ManualClaim => {
+                let (_, wallet) = self.wallet(actor)?;
+                (wallet.set_auto_claim(action == Action::AutoClaim), vec![])
             }
             Action::Mint => {
                 let to = target(self)?;
@@ -1075,10 +1169,19 @@ impl Service {
                     Ok(Some(request)) => request,
                     Ok(None) => return,
                     Err(_) => {
-                        // nothing to do: keep every role current with the chain
+                        // nothing to do: keep every role current with the chain, and let an
+                        // account that claims by itself take what is addressed to it
                         if let Some(desk) = &mut desk {
                             let snapshot = desk.refresh().await;
                             self.lock().snapshot = snapshot;
+                            if let Some(request) = desk.auto_step()
+                                && self.begin_auto(&request)
+                            {
+                                let confirmed = self.perform(desk, &request).await;
+                                if let Ok((_, wallet)) = desk.wallet(request.actor) {
+                                    wallet.claimed_by_itself(confirmed);
+                                }
+                            }
                         }
                         continue;
                     }
@@ -1087,22 +1190,44 @@ impl Service {
                     // the next scenario replaces this one
                     break;
                 };
-                desk.net.scope = request.action.name().to_owned();
-                let done = desk.run(&request).await;
-                // A failed action can still have confirmed transactions, so read the state
-                // again whatever happened.
-                let snapshot = desk.refresh().await;
-                let (outcome, message) = match done {
-                    Ok(Done::Confirmed(message)) => ("confirmed", message),
-                    Ok(Done::Rejected(message)) => ("rejected", message),
-                    Err(error) => ("failed", format!("{error:#}")),
-                };
-                if outcome == "failed" {
-                    eprintln!("{} failed: {message}", request.action.name());
-                }
-                self.finish(outcome, message, Some((snapshot, desk)));
+                self.perform(desk, &request).await;
             }
         }
+    }
+
+    /// Mark a step an account takes by itself as running, unless a step somebody asked for
+    /// is running or waiting: one transaction at a time, and the person goes first.
+    fn begin_auto(&self, request: &Request) -> bool {
+        let mut inner = self.lock();
+        if inner.running.is_some() {
+            return false;
+        }
+        inner.running = Some(Running {
+            action: request.action.name(),
+            role: request.actor.name(),
+            label: auto_label(request.action),
+            started_at: now(),
+        });
+        true
+    }
+
+    /// Execute one step and record how it ended. Returns whether it was confirmed.
+    async fn perform(&self, desk: &mut Desk, request: &Request) -> bool {
+        desk.net.scope = request.action.name().to_owned();
+        let done = desk.run(request).await;
+        // A failed action can still have confirmed transactions, so read the state again
+        // whatever happened.
+        let snapshot = desk.refresh().await;
+        let (outcome, message) = match done {
+            Ok(Done::Confirmed(message)) => ("confirmed", message),
+            Ok(Done::Rejected(message)) => ("rejected", message),
+            Err(error) => ("failed", format!("{error:#}")),
+        };
+        if outcome == "failed" {
+            eprintln!("{} failed: {message}", request.action.name());
+        }
+        self.finish(outcome, message, Some((snapshot, desk)));
+        outcome == "confirmed"
     }
 
     pub fn router(self: Arc<Self>) -> Router {
@@ -1201,10 +1326,10 @@ fn presets() -> Value {
             "test": "credit_issuance_and_repayment",
             "steps": [
                 "originator: propose-loan principal=1000 interestPercent=5 creditor=creditor",
-                "borrower: accept-terms",
+                "borrower: accept-terms (the originator then tells the fund, without the borrower)",
                 "originator: issue-bond",
-                "creditor: fund-loan",
-                "borrower: take-loan",
+                "creditor: fund-loan (pays the principal to a note RECIPIENT)",
+                "borrower: take-loan (by itself, unless it claims by hand)",
                 "borrower: repay",
                 "creditor: accept-repayment",
             ],
@@ -1217,7 +1342,7 @@ fn presets() -> Value {
                 "holder: pay amount=200 (rejected: account is blocked)",
                 "authority: confiscate target=holder amount=300",
                 "authority: remint",
-                "recovery: claim",
+                "recovery: claim (by itself, unless it claims by hand)",
                 "authority: unblock target=holder",
                 "holder: pay amount=201 (rejected: exceeds the unrestricted balance)",
                 "holder: pay amount=200",
@@ -1228,11 +1353,12 @@ fn presets() -> Value {
             "name": "tracking",
             "test": "issuer_tracks_private_stablecoin_transfers",
             "steps": [
+                "borrower: manual-claim (so that the payment stays in transit)",
                 "creditor: pay target=borrower amount=1000",
                 "authority: decrypt (1000 left the creditor and is in transit to the borrower)",
                 "borrower: claim (the authority sees the borrower's balance grow)",
                 "borrower: pay target=creditor amount=1050",
-                "creditor: claim",
+                "creditor: claim (by itself, unless it claims by hand)",
             ],
         },
         {
@@ -1587,8 +1713,8 @@ mod tests {
                 .request(&snapshot, &on_loan("borrower"))
                 .is_ok()
         );
-        the_loan(&mut snapshot, Role::Borrower).accepted = true;
-        the_loan(&mut snapshot, Role::Originator).accepted = true;
+        the_loan(&mut snapshot, Role::Borrower).accepted = Some(true);
+        the_loan(&mut snapshot, Role::Originator).accepted = Some(true);
         assert!(
             Action::AcceptTerms
                 .request(&snapshot, &on_loan("borrower"))
@@ -1692,6 +1818,71 @@ mod tests {
                 .request(&snapshot, &on_loan("creditor"))
                 .is_err()
         );
+    }
+
+    /// The terms name the borrower, so only the borrower gets them. A fund is told of a loan
+    /// by the originator alone, in a message of its own kind, and what a fund shows of a loan
+    /// has neither the borrower nor whether it accepted.
+    #[test]
+    fn a_fund_never_gets_the_terms() {
+        for fund in FUNDS {
+            for sender in Role::ALL {
+                assert!(!Message::allowed("terms", sender, fund));
+                assert_eq!(
+                    Message::allowed("funding", sender, fund),
+                    sender == Role::Originator
+                );
+            }
+        }
+        assert!(Message::allowed("terms", Role::Originator, Role::Borrower));
+        assert!(!Message::allowed(
+            "funding",
+            Role::Originator,
+            Role::Borrower
+        ));
+
+        let view = serde_json::to_value(LoanView {
+            creditor: "0xfund".into(),
+            ..loan()
+        })
+        .unwrap();
+        assert!(view.get("borrower").is_none() && view.get("accepted").is_none());
+        let view = serde_json::to_value(LoanView {
+            borrower: Some("0xborrower".into()),
+            accepted: Some(false),
+            ..loan()
+        })
+        .unwrap();
+        assert_eq!(view["borrower"], "0xborrower");
+        assert_eq!(view["accepted"], false);
+    }
+
+    /// An account claims by itself by default, and its holder can switch that off and on.
+    #[test]
+    fn an_account_claims_by_itself_unless_told_not_to() {
+        let mut snapshot = ready();
+        let holder = Params {
+            actor: Some("holder".into()),
+            ..Params::default()
+        };
+        let set = |snapshot: &mut Snapshot, automatic| {
+            snapshot.parties.get_mut(&Role::Holder).unwrap().auto_claim = Some(automatic);
+        };
+        set(&mut snapshot, true);
+        assert!(Action::ManualClaim.request(&snapshot, &holder).is_ok());
+        assert_eq!(
+            Action::AutoClaim.request(&snapshot, &holder).unwrap_err(),
+            "This account already claims by itself."
+        );
+        set(&mut snapshot, false);
+        assert!(Action::AutoClaim.request(&snapshot, &holder).is_ok());
+        assert!(Action::ManualClaim.request(&snapshot, &holder).is_err());
+        // the originator and the authority hold no stablecoins
+        let originator = Params {
+            actor: Some("originator".into()),
+            ..Params::default()
+        };
+        assert!(Action::AutoClaim.request(&snapshot, &originator).is_err());
     }
 
     #[test]

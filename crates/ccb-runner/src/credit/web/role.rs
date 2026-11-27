@@ -236,7 +236,10 @@ impl Backend {
             anyhow::Ok((role, directory.account(role)?))
         };
         let net = &mut self.net;
-        if matches!(action, Action::Pay | Action::Claim) {
+        if matches!(
+            action,
+            Action::Pay | Action::Claim | Action::AutoClaim | Action::ManualClaim
+        ) {
             let (to, account) = match request.target {
                 Some(role) => (Some(role), directory.account(role)?),
                 None => (None, self.outside),
@@ -249,7 +252,8 @@ impl Backend {
             };
             return Ok(match action {
                 Action::Pay => wallet.pay(net, to, account, amount).await?,
-                _ => (wallet.claim(net).await?, vec![]),
+                Action::Claim => (wallet.claim(net).await?, vec![]),
+                _ => (wallet.set_auto_claim(action == Action::AutoClaim), vec![]),
             });
         }
         Ok(match (&mut self.party, action) {
@@ -311,8 +315,9 @@ impl Backend {
         })
     }
 
-    /// Apply a message whose envelope the transport authenticated as coming from `from`.
-    async fn apply(&mut self, from: Role, message: Message) -> Result<()> {
+    /// Apply a message whose envelope the transport authenticated as coming from `from`, and
+    /// return what this role sends in answer.
+    async fn apply(&mut self, from: Role, message: Message) -> Result<Vec<Envelope>> {
         let directory = &self.messenger.directory;
         // The content has to be about the enrolled accounts, not only come from the right role.
         match &message {
@@ -321,6 +326,12 @@ impl Backend {
                     && terms.borrower_id == directory.account(Role::Borrower)?
                     && terms.stablecoin_faucet_id == directory.stablecoin,
                 "the terms name accounts that are not enrolled"
+            ),
+            Message::Funding { terms } => ensure!(
+                terms.originator_id == directory.account(Role::Originator)?
+                    && terms.creditor_id == directory.account(self.role)?
+                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                "the loan names accounts that are not enrolled"
             ),
             Message::SaleOffer { terms, sale, .. } => ensure!(
                 sale.seller_id == directory.account(from)?
@@ -332,20 +343,30 @@ impl Backend {
         }
         let tip = self.net.tip().await?.as_u32();
         match &mut self.party {
-            Party::Originator(originator) => originator.receive(from, message),
-            Party::Fund(fund) => fund.receive(from, message, tip),
-            Party::Borrower(borrower) => borrower.receive(from, message, tip),
+            Party::Originator(originator) => return originator.receive(from, message),
+            Party::Fund(fund) => fund.receive(from, message, tip)?,
+            Party::Borrower(borrower) => borrower.receive(from, message, tip)?,
             Party::Holder(wallet) => match message {
-                Message::Payment { note } => {
-                    wallet.accept(note);
-                    Ok(())
-                }
+                Message::Payment { note } => wallet.accept(note),
                 other => bail!(
                     "an account holder does not expect a {} message",
                     other.kind()
                 ),
             },
             Party::Authority(_) => bail!("the issuer expects no message"),
+        }
+        Ok(vec![])
+    }
+
+    /// The step this role's account takes by itself now, if it claims by itself.
+    fn auto_step(&self) -> Option<Request> {
+        match &self.party {
+            Party::Fund(fund) => super::auto_step(&fund.wallet, None),
+            Party::Borrower(borrower) => {
+                super::auto_step(&borrower.wallet, borrower.loan_to_take())
+            }
+            Party::Holder(wallet) => super::auto_step(wallet, None),
+            Party::Originator(_) | Party::Authority(_) => None,
         }
     }
 
@@ -464,6 +485,17 @@ impl Service {
                         eprintln!("saving the role's state: {error:#}");
                     }
                     self.lock().snapshot = snapshot;
+                    // An account that claims by itself takes what is addressed to it, unless
+                    // a step somebody asked for is running or waiting: one transaction at a
+                    // time per wallet, and the person goes first.
+                    if let Some(request) = backend.auto_step()
+                        && self.begin_auto(&request)
+                    {
+                        let confirmed = self.perform(&mut backend, &request).await;
+                        if let Some(wallet) = backend.wallet() {
+                            wallet.claimed_by_itself(confirmed);
+                        }
+                    }
                     continue;
                 }
             };
@@ -478,7 +510,12 @@ impl Service {
                     let result = if backend.processed.contains(&id) {
                         Ok(())
                     } else {
-                        let done = backend.apply(from, *message).await;
+                        // the role's answer is in its outbox before the message counts as
+                        // applied, so a message that arrives again is answered again
+                        let done = backend
+                            .apply(from, *message)
+                            .await
+                            .and_then(|outbox| backend.send(&outbox));
                         if done.is_ok() {
                             backend.processed.insert(id);
                         }
@@ -493,42 +530,63 @@ impl Service {
                     self.lock().snapshot = snapshot;
                 }
                 Command::Act(request) => {
-                    backend.net.scope = request.action.name().to_owned();
-                    let done = match backend.run(&request).await {
-                        Ok((done, outbox)) => backend.send(&outbox).map(|()| done),
-                        Err(error) => Err(error),
-                    };
-                    let saved = backend.save();
-                    // A failed step can still have a confirmed transaction, so read the state
-                    // again whatever happened.
-                    let snapshot = backend.refresh().await;
-                    let (outcome, mut message) = match done {
-                        Ok(Done::Confirmed(message)) => ("confirmed", message),
-                        Ok(Done::Rejected(message)) => ("rejected", message),
-                        Err(error) => ("failed", format!("{error:#}")),
-                    };
-                    if let Err(error) = saved {
-                        message.push_str(&format!(" The role's state was not saved: {error:#}"));
-                    }
-                    if outcome == "failed" {
-                        eprintln!("{} failed: {message}", request.action.name());
-                    }
-                    let mut inner = self.lock();
-                    inner.snapshot = snapshot;
-                    if let Some(running) = inner.running.take() {
-                        inner.results.push(Outcome {
-                            action: running.action,
-                            role: running.role,
-                            label: running.label,
-                            outcome,
-                            message,
-                            started_at: running.started_at,
-                            finished_at: now(),
-                        });
-                    }
+                    self.perform(&mut backend, &request).await;
                 }
             }
         }
+    }
+
+    /// Mark a step the account takes by itself as running, unless another step is.
+    fn begin_auto(&self, request: &Request) -> bool {
+        let mut inner = self.lock();
+        if inner.running.is_some() {
+            return false;
+        }
+        inner.running = Some(Running {
+            action: request.action.name(),
+            role: self.role.name(),
+            label: super::auto_label(request.action),
+            started_at: now(),
+        });
+        true
+    }
+
+    /// Take one step and record how it ended. Returns whether it was confirmed.
+    async fn perform(&self, backend: &mut Backend, request: &Request) -> bool {
+        backend.net.scope = request.action.name().to_owned();
+        let done = match backend.run(request).await {
+            Ok((done, outbox)) => backend.send(&outbox).map(|()| done),
+            Err(error) => Err(error),
+        };
+        let saved = backend.save();
+        // A failed step can still have a confirmed transaction, so read the state again
+        // whatever happened.
+        let snapshot = backend.refresh().await;
+        let (outcome, mut message) = match done {
+            Ok(Done::Confirmed(message)) => ("confirmed", message),
+            Ok(Done::Rejected(message)) => ("rejected", message),
+            Err(error) => ("failed", format!("{error:#}")),
+        };
+        if let Err(error) = saved {
+            message.push_str(&format!(" The role's state was not saved: {error:#}"));
+        }
+        if outcome == "failed" {
+            eprintln!("{} failed: {message}", request.action.name());
+        }
+        let mut inner = self.lock();
+        inner.snapshot = snapshot;
+        if let Some(running) = inner.running.take() {
+            inner.results.push(Outcome {
+                action: running.action,
+                role: running.role,
+                label: running.label,
+                outcome,
+                message,
+                started_at: running.started_at,
+                finished_at: now(),
+            });
+        }
+        outcome == "confirmed"
     }
 }
 
@@ -698,14 +756,14 @@ async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> Status
     }
 }
 
-/// Show that the peers authenticate their messages: this role, which may not send terms,
-/// seals terms for a fund, once under its own role and once claiming to be the originator. The
-/// fund must reject both.
+/// Show that the peers authenticate their messages: this role, which may not tell a fund of a
+/// loan, seals such a message for a fund, once under its own role and once claiming to be the
+/// originator. The fund must reject both.
 pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
     let role = Role::parse(role).with_context(|| format!("there is no role `{role}`"))?;
     let messenger = Messenger::load(state, role)?;
     let directory = &messenger.directory;
-    let terms = Message::Terms {
+    let terms = Message::Funding {
         terms: drex_credit::terms::CreditTerms {
             originator_id: directory.account(Role::Originator)?,
             nft_faucet_id: directory.stablecoin,
@@ -715,11 +773,12 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
             principal: miden_protocol::asset::AssetAmount::new(1)?,
             interest_percent: 0,
             salt: rand::random(),
-        },
+        }
+        .bond_terms(),
     };
     ensure!(
-        !Message::allowed("terms", role, Role::Creditor),
-        "the {} may send terms, so this check proves nothing",
+        !Message::allowed(terms.kind(), role, Role::Creditor),
+        "the {} may tell a fund of a loan, so this check proves nothing",
         role.name()
     );
     for (claimed, to, message) in [

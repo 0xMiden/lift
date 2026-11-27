@@ -8,7 +8,10 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use drex_atomic_ccb::offer::decode_message;
-use drex_credit::{sale::BondSale, terms::CreditTerms};
+use drex_credit::{
+    sale::BondSale,
+    terms::{BondTerms, CreditTerms},
+};
 use miden_protocol::{Word, block::BlockNumber, note::Note, utils::serde::Serializable};
 use serde::{Deserialize, Serialize};
 
@@ -53,30 +56,47 @@ impl Role {
         }
     }
 
+    /// The party as a person reads it: who it stands for in the CCB flow, and its role. The
+    /// desks show the same names (`frontends/ui/parties.js`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Originator => "SCD (originator)",
+            Self::Creditor => "FIDC 1 (first fund)",
+            Self::Investor => "FIDC 2 (second fund)",
+            Self::Borrower => "Company A (borrower)",
+            Self::Authority => "Stablecoin issuer (token authority)",
+            Self::Holder => "Company B (account holder)",
+            Self::Recovery => "Recovery account (forced transfer)",
+        }
+    }
+
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|role| role.name() == name)
     }
 }
 
 pub(super) enum Message {
-    /// Originator to the borrower and to the fund it names as creditor: the terms it proposes.
+    /// Originator to the borrower: the terms it proposes. Nobody else gets them.
     Terms { terms: CreditTerms },
     /// Borrower to the originator: it accepts the terms of this loan.
     Acceptance { loan: Word },
-    /// The fund selling a bond to the fund buying it: the loan's terms, the details of the
-    /// sale, and the block from which the buyer has to watch for the repayment.
+    /// The fund selling a bond to the fund buying it: what the seller knows of the loan, the
+    /// details of the sale, and the block from which the buyer has to watch for the repayment.
     SaleOffer {
-        terms: CreditTerms,
+        terms: BondTerms,
         sale: BondSale,
         since: BlockNumber,
     },
     /// The creator of a note to its recipient: the note's details, which the chain does not
     /// hold for a private note. The authority sends it for a mint, a payer for a payment.
     Payment { note: Note },
+    /// Originator to the fund it chose, once the borrower accepted: the loan without the
+    /// borrower. A fund hears nothing of a loan the borrower has not accepted.
+    Funding { terms: BondTerms },
 }
 
 /// The kinds of message, as the envelope names them.
-const KINDS: [&str; 4] = ["terms", "acceptance", "sale-offer", "payment"];
+const KINDS: [&str; 5] = ["terms", "acceptance", "sale-offer", "payment", "funding"];
 
 impl Message {
     /// Whether `sender` may send this kind of message to `recipient`. A recipient rejects
@@ -85,7 +105,9 @@ impl Message {
         use Role::{Authority, Borrower, Creditor, Investor, Originator};
         let holds_stablecoins = |role| !matches!(role, Originator | Authority);
         match kind {
-            "terms" => sender == Originator && matches!(recipient, Borrower | Creditor | Investor),
+            // the terms name the borrower, so no fund may be sent them
+            "terms" => sender == Originator && recipient == Borrower,
+            "funding" => sender == Originator && matches!(recipient, Creditor | Investor),
             "acceptance" => sender == Borrower && recipient == Originator,
             "sale-offer" => matches!(
                 (sender, recipient),
@@ -125,6 +147,7 @@ impl Message {
             Self::Acceptance { loan } => loan.to_bytes(),
             Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
             Self::Payment { note } => note.to_bytes(),
+            Self::Funding { terms } => terms.to_bytes(),
         }
     }
 
@@ -137,7 +160,7 @@ impl Message {
                 loan: decode_message(bytes)?,
             },
             "sale-offer" => {
-                let (terms, (sale, since)): (CreditTerms, (BondSale, u32)) = decode_message(bytes)?;
+                let (terms, (sale, since)): (BondTerms, (BondSale, u32)) = decode_message(bytes)?;
                 ensure!(sale.bond == terms.bond(), "the sale is of another bond");
                 Self::SaleOffer {
                     terms,
@@ -147,6 +170,9 @@ impl Message {
             }
             "payment" => Self::Payment {
                 note: decode_message(bytes)?,
+            },
+            "funding" => Self::Funding {
+                terms: decode_message(bytes)?,
             },
             other => bail!("unknown kind of credit message `{other}`"),
         })
@@ -158,14 +184,16 @@ impl Message {
             Self::Acceptance { .. } => "acceptance",
             Self::SaleOffer { .. } => "sale-offer",
             Self::Payment { .. } => "payment",
+            Self::Funding { .. } => "funding",
         }
     }
 
     /// The loan or note the message is about.
     pub fn subject(&self) -> String {
         match self {
-            Self::Terms { terms } | Self::SaleOffer { terms, .. } => {
-                terms.bond_commitment().to_hex()
+            Self::Terms { terms } => terms.bond_commitment().to_hex(),
+            Self::Funding { terms } | Self::SaleOffer { terms, .. } => {
+                terms.bond_commitment.to_hex()
             }
             Self::Acceptance { loan } => loan.to_hex(),
             Self::Payment { note } => note.id().to_hex(),

@@ -1,9 +1,16 @@
 //! A fund: it finances a loan by filling the issue note, holds the bond, and fills the
 //! repayment note. A fund that holds a bond can also sell it to another fund, which then
 //! collects the repayment.
+//!
+//! A fund does not know the borrower. The originator tells it of a loan only once the borrower
+//! accepted, and what it tells ([`BondTerms`]) holds no account of the borrower: the fund pays
+//! the principal to a note RECIPIENT, and recognizes the repayment note by what it holds and
+//! asks for. What the fund keeps and shows holds no account of the borrower either. The chain
+//! does: the repayment note's metadata names its sender to everyone, and the fund reads it
+//! from there when it fills the note.
 
 use anyhow::{Context, Result, bail, ensure};
-use drex_credit::{faucets::bond_status, sale::BondSale, terms::CreditTerms};
+use drex_credit::{faucets::bond_status, sale::BondSale, terms::BondTerms};
 use miden_protocol::{
     Word,
     account::{Account, AccountId},
@@ -19,7 +26,7 @@ use super::{
     super::{Net, consume_request, non_fee_outputs, sealed_by, send_request},
     codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
-    originator::terms_view,
+    originator::bond_terms_view,
     views::{LoanView, PartyView, SaleView},
     wallet::{Done, Wallet},
 };
@@ -45,7 +52,7 @@ struct Sale {
 #[derive(Deserialize, Serialize)]
 struct Loan {
     #[serde(with = "wire")]
-    terms: CreditTerms,
+    terms: BondTerms,
     /// The block from which the repayment can be on-chain.
     since: u32,
     /// The first block the fund has not searched for the repayment note.
@@ -54,9 +61,10 @@ struct Loan {
     funded: bool,
     /// Whether the fund's own copy of its account holds the bond.
     holds: bool,
-    /// The repayment note as the chain recorded it, once the fund found it.
-    #[serde(with = "wire_opt")]
-    repayment: Option<Note>,
+    /// The block of the repayment note, once the fund found it. The fund keeps no copy of the
+    /// note: its metadata names the borrower's account. It reads the note from this block
+    /// again when it fills it.
+    repayment_block: Option<u32>,
     redeemed_block: Option<u32>,
     burned: bool,
     selling: Option<Sale>,
@@ -76,14 +84,20 @@ impl Fund {
         }
     }
 
+    /// The fund's role, for the labels of its transactions.
     fn name(&self) -> &'static str {
         self.wallet.role.name()
+    }
+
+    /// The fund as a person reads it.
+    fn label(&self) -> &'static str {
+        self.wallet.role.label()
     }
 
     fn loan(&mut self, id: Word) -> Result<&mut Loan> {
         self.loans
             .iter_mut()
-            .find(|loan| loan.terms.bond_commitment() == id)
+            .find(|loan| loan.terms.bond_commitment == id)
             .context("the fund has no such loan")
     }
 
@@ -107,16 +121,16 @@ impl Fund {
             issue_seen: false,
             funded: false,
             holds: false,
-            repayment: None,
+            repayment_block: None,
             redeemed_block: None,
             burned: false,
             selling: None,
             buying: None,
         };
         match (from, message) {
-            (Role::Originator, Message::Terms { terms }) => {
-                ensure!(terms.creditor_id == me, "the terms name another creditor");
-                if self.loan(terms.bond_commitment()).is_err() {
+            (Role::Originator, Message::Funding { terms }) => {
+                ensure!(terms.creditor_id == me, "the loan names another fund");
+                if self.loan(terms.bond_commitment).is_err() {
                     self.loans.push(new(terms, tip));
                 }
                 Ok(())
@@ -126,7 +140,7 @@ impl Fund {
                     sale.buyer_id == me && sale.bond == terms.bond(),
                     "the offer is for another buyer or another bond"
                 );
-                let id = terms.bond_commitment();
+                let id = terms.bond_commitment;
                 if self.loan(id).is_err() {
                     self.loans.push(new(terms, since.as_u32()));
                 }
@@ -148,8 +162,8 @@ impl Fund {
         }
     }
 
-    /// Fill the issue note: the fund receives the bond and pays the principal into the
-    /// private loan note for the borrower.
+    /// Fill the issue note: the fund receives the bond and pays the principal into the private
+    /// loan note, for the RECIPIENT the originator and the borrower agreed on.
     pub async fn fund_loan(&mut self, net: &mut Net, id: Word) -> Result<Done> {
         let terms = self.loan(id)?.terms;
         let issue_note = terms.issue_note()?;
@@ -164,17 +178,19 @@ impl Fund {
             published.metadata().is_private() && published.metadata() == issue_note.metadata(),
             "the faucet must create exactly the private issue note"
         );
-        // Filling the note creates the loan note, which holds the stablecoin: the transaction
-        // provides its recipient so the stablecoin's policy can encrypt the details to the
-        // issuer. Taking the bond runs the bond faucet's policy, so both faucets are foreign
-        // accounts of the transaction.
+        // Filling the note creates the loan note for the RECIPIENT in the issue note's
+        // storage. The loan note holds the stablecoin, whose policy encrypts what the RECIPIENT
+        // hashes to the issuer, so the transaction provides the recipient. The fund built it
+        // from the serial number and the commitment the originator told it: the note's target
+        // is behind that commitment, which the fund cannot open. Taking the bond runs the bond
+        // faucet's policy, so both faucets are foreign accounts of the transaction.
         let input = net.input(&mut self.wallet.actor, &issue_note).await?;
         let request = consume_request(
             vec![input],
             std::slice::from_ref(&issue_note),
             self.wallet.id(),
             &[],
-            vec![terms.expected_loan_note()?],
+            vec![terms.loan_note_from(self.wallet.id())?],
         )?;
         let label = format!("{}-fills-issue-note", self.name());
         let filled = net.submit(&label, &mut self.wallet.actor, request).await?;
@@ -184,17 +200,18 @@ impl Fund {
             bail!("filling the issue note must create exactly the loan note");
         };
         ensure!(
-            loan_header.metadata().is_private(),
-            "the loan note must be private"
+            loan_header.metadata().is_private()
+                && loan_header.header().details_commitment() == terms.loan_details_commitment()?,
+            "the loan note must be the private note for the agreed RECIPIENT"
         );
         let loan_note = loan_header.id();
         let loan = self.loan(id)?;
         loan.funded = true;
         loan.holds = true;
         Ok(Done::Confirmed(format!(
-            "The {} filled the issue note in block {}. It holds the bond, and private loan note \
-             {loan_note} holds the principal for the borrower.",
-            self.name(),
+            "{} filled the issue note in block {}. It holds the bond, and private loan note \
+             {loan_note} holds the principal for the RECIPIENT the originator named.",
+            self.label(),
             filled.block
         )))
     }
@@ -203,16 +220,27 @@ impl Fund {
     /// and sends the bond to the faucet in a public BURN note, which the network consumes.
     pub async fn accept_repayment(&mut self, net: &mut Net, id: Word) -> Result<Done> {
         let me = self.wallet.id();
-        let (terms, repayment, redeemed) = {
+        let (terms, repayment_block, redeemed) = {
             let loan = self.loan(id)?;
-            (loan.terms, loan.repayment.clone(), loan.redeemed_block)
+            (loan.terms, loan.repayment_block, loan.redeemed_block)
         };
         let burn_note = terms.burn_note_by(me)?;
         let redeemed = match redeemed {
             Some(block) => BlockNumber::from(block),
             None => {
-                let repayment =
-                    repayment.context("the fund has not found the repayment note on-chain")?;
+                let block = repayment_block
+                    .context("the fund has not found the repayment note on-chain")?;
+                // The fund derived the note's contents. Its sender is in the note's metadata
+                // on-chain, which the fund needs to consume it and does not keep.
+                let (repayment, _) = net
+                    .find_contents(
+                        "fund-reads-repayment-note",
+                        &terms.repayment_note_from(me)?,
+                        block,
+                        block,
+                    )
+                    .await?
+                    .context("the repayment note is not in the block the fund found it in")?;
                 // Creating the BURN network note asks the faucet for its fee, so the faucet
                 // is a foreign account of this transaction.
                 let input = net.input(&mut self.wallet.actor, &repayment).await?;
@@ -250,14 +278,15 @@ impl Fund {
             .await?;
         self.loan(id)?.burned = true;
         Ok(Done::Confirmed(format!(
-            "The {} filled the repayment note in block {redeemed} and holds principal plus \
+            "{} filled the repayment note in block {redeemed} and holds principal plus \
              interest. The network faucet burned the bond in block {burned_at}.",
-            self.name()
+            self.label()
         )))
     }
 
     /// Offer the bond to another fund for `price`, in a private SWAP note, and hand the buyer
-    /// the terms and the details of the sale.
+    /// what this fund knows of the loan and the details of the sale. Neither names the
+    /// borrower.
     pub async fn offer_sale(
         &mut self,
         net: &mut Net,
@@ -299,10 +328,10 @@ impl Fund {
         });
         Ok((
             Done::Confirmed(format!(
-                "The {} offered the bond to the {} for {price} stablecoins in private sale note \
-                 {} in block {}, and sent it the terms.",
-                self.name(),
-                buyer.0.name(),
+                "{} offered the bond to {} for {price} stablecoins in private sale note {} in \
+                 block {}, and sent it the amounts of the loan.",
+                self.label(),
+                buyer.0.label(),
                 note.id(),
                 sent.block
             )),
@@ -356,9 +385,9 @@ impl Fund {
             buying.filled = true;
         }
         Ok(Done::Confirmed(format!(
-            "The {} filled the sale note in block {}. It holds the bond and paid {} stablecoins \
-             to the seller in a private note.",
-            self.name(),
+            "{} filled the sale note in block {}. It holds the bond and paid {} stablecoins to \
+             the seller in a private note.",
+            self.label(),
             filled.block,
             sale.price.as_u64()
         )))
@@ -407,17 +436,18 @@ impl Fund {
                     self.wallet.inbox.push(note);
                 }
             }
-            if loan.repayment.is_none() && loan.cursor <= tip {
-                let expected = terms.repayment_note()?;
+            if loan.repayment_block.is_none() && loan.cursor <= tip {
+                // whoever sends it: the fund knows what the note holds and asks for
+                let template = terms.repayment_note_from(me)?;
                 let found = net
-                    .find("fund-finds-repayment-note", &expected, loan.cursor, tip)
+                    .find_contents("fund-finds-repayment-note", &template, loan.cursor, tip)
                     .await?;
-                loan.repayment = found.map(|(note, _)| note);
+                loan.repayment_block = found.map(|(_, block)| block.as_u32());
                 loan.cursor = tip + 1;
             }
             if loan.redeemed_block.is_some() && !loan.burned {
                 let faucet = net.public_account(terms.nft_faucet_id).await?;
-                loan.burned = bond_status(&faucet, terms.bond_commitment())? == "burned";
+                loan.burned = bond_status(&faucet, terms.bond_commitment)? == "burned";
             }
         }
         Ok(())
@@ -439,7 +469,7 @@ impl Fund {
                     "Sold the bond. The buyer collects the repayment."
                 } else if loan.selling.is_some() {
                     "The bond is in the sale note, waiting for the buyer."
-                } else if loan.holds && loan.repayment.is_some() {
+                } else if loan.holds && loan.repayment_block.is_some() {
                     "Holds the bond. The repayment note is on-chain."
                 } else if loan.holds {
                     "Holds the bond. Watching the chain for the repayment note."
@@ -450,14 +480,22 @@ impl Fund {
                 } else if loan.issue_seen {
                     "The issue note is on-chain. Filling it pays the principal."
                 } else {
-                    "Terms received. Watching the chain for the issue note."
+                    "Asked to finance this loan. Watching the chain for the issue note."
+                };
+                let stage = if loan.burned {
+                    "repaid"
+                } else if sold {
+                    "sold"
+                } else {
+                    "open"
                 };
                 Ok(LoanView {
+                    stage,
                     named_creditor: loan.terms.creditor_id == me,
                     issue_note_seen: loan.issue_seen,
                     funded: loan.funded,
                     holds_bond: loan.holds,
-                    repayment_seen: loan.repayment.is_some(),
+                    repayment_seen: loan.repayment_block.is_some(),
                     redeemed: loan.redeemed_block.is_some(),
                     burned: loan.burned,
                     sale: sale.map(|sale| SaleView {
@@ -469,7 +507,7 @@ impl Fund {
                         filled: sale.filled,
                     }),
                     status: status.into(),
-                    ..terms_view(&loan.terms)?
+                    ..bond_terms_view(&loan.terms)?
                 })
             })
             .collect::<Result<_>>()?;

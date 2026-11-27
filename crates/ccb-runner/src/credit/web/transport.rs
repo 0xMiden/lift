@@ -218,6 +218,15 @@ impl Messenger {
             envelope.from == self.role,
             "a role sends only its own messages"
         );
+        // A recipient rejects a kind its sender may not send. The sender does not seal it in
+        // the first place: the terms, which name the borrower, never leave for a fund.
+        ensure!(
+            Message::allowed(envelope.message.kind(), self.role, envelope.to),
+            "the {} may not send a {} message to the {}",
+            self.role.name(),
+            envelope.message.kind(),
+            envelope.to.name()
+        );
         let bytes = self.seal_as(self.role, envelope.to, &envelope.message)?;
         let name = format!(
             "{}-{}.env",
@@ -345,10 +354,10 @@ mod tests {
             .collect()
     }
 
-    fn terms(roles: &[Messenger]) -> Result<Message> {
+    fn terms(roles: &[Messenger]) -> Result<CreditTerms> {
         let directory = &roles[0].directory;
-        Ok(Message::Terms {
-            terms: CreditTerms {
+        Ok({
+            CreditTerms {
                 originator_id: directory.account(Role::Originator)?,
                 nft_faucet_id: directory.stablecoin,
                 stablecoin_faucet_id: directory.stablecoin,
@@ -357,7 +366,7 @@ mod tests {
                 principal: AssetAmount::new(1000)?,
                 interest_percent: 5,
                 salt: Word::empty(),
-            },
+            }
         })
     }
 
@@ -366,29 +375,49 @@ mod tests {
         let work = tempfile::tempdir()?;
         let roles = enrolled(work.path())?;
         let role = |role: Role| &roles[role as usize];
-        let message = terms(&roles)?;
+        let terms = terms(&roles)?;
+        let message = Message::Funding {
+            terms: terms.bond_terms(),
+        };
 
-        // the originator's terms reach the fund, and only the fund can open them
+        // the originator tells the fund of the loan, and only the fund can open that
         let envelope =
             role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &message)?;
         let (_, sender, opened) = role(Role::Creditor).open(&envelope)?;
-        assert_eq!((sender, opened.kind()), (Role::Originator, "terms"));
+        assert_eq!((sender, opened.kind()), (Role::Originator, "funding"));
         assert!(role(Role::Investor).open(&envelope).is_err());
         assert!(role(Role::Borrower).open(&envelope).is_err());
 
-        // the borrower cannot send terms, under its own role or claiming the originator's
+        // the borrower cannot do so, under its own role or claiming the originator's
         for claimed in [Role::Borrower, Role::Originator] {
             let forged = role(Role::Borrower).seal_as(claimed, Role::Creditor, &message)?;
             let error = role(Role::Creditor)
                 .open(&forged)
                 .err()
-                .expect("forged terms");
+                .expect("a forged message");
             let expected = match claimed {
-                Role::Borrower => "the borrower may not send a terms message to the creditor",
+                Role::Borrower => "the borrower may not send a funding message to the creditor",
                 _ => "issuance message sender authentication failed",
             };
             assert_eq!(error.to_string(), expected);
         }
+
+        // The terms name the borrower. They reach the borrower, and a fund opens them from
+        // nobody, not even from the originator.
+        let full = Message::Terms { terms };
+        let envelope = role(Role::Originator).seal_as(Role::Originator, Role::Borrower, &full)?;
+        assert!(role(Role::Borrower).open(&envelope).is_ok());
+        let to_fund = role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &full)?;
+        assert_eq!(
+            role(Role::Creditor)
+                .open(&to_fund)
+                .err()
+                .expect("terms")
+                .to_string(),
+            "the originator may not send a terms message to the creditor"
+        );
+        let envelope =
+            role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &message)?;
 
         // a changed envelope does not open
         let mut tampered = envelope.clone();
@@ -405,7 +434,7 @@ mod tests {
         assert!(role(Role::Originator).open(&forged).is_err());
 
         // nobody sends the issuer anything
-        for kind in ["terms", "acceptance", "sale-offer", "payment"] {
+        for kind in ["terms", "acceptance", "sale-offer", "payment", "funding"] {
             for sender in Role::ALL {
                 assert!(!Message::allowed(kind, sender, Role::Authority), "{kind}");
             }
@@ -434,16 +463,29 @@ mod tests {
     fn a_role_enqueues_only_its_own_messages() -> Result<()> {
         let work = tempfile::tempdir()?;
         let roles = enrolled(work.path())?;
-        let message = terms(&roles)?;
+        let terms = terms(&roles)?;
         let originator = &roles[Role::Originator as usize];
-        let envelope = |from| Envelope {
-            from,
-            to: Role::Creditor,
-            message: Message::from_bytes("terms", &message.to_bytes()).expect("terms"),
+        let envelope = |from, to, message| Envelope { from, to, message };
+        let funding = || Message::Funding {
+            terms: terms.bond_terms(),
         };
-        assert!(originator.enqueue(&envelope(Role::Borrower)).is_err());
+        assert!(
+            originator
+                .enqueue(&envelope(Role::Borrower, Role::Creditor, funding()))
+                .is_err()
+        );
+        // the originator does not seal the terms for a fund
+        assert!(
+            originator
+                .enqueue(&envelope(
+                    Role::Originator,
+                    Role::Creditor,
+                    Message::Terms { terms }
+                ))
+                .is_err()
+        );
         assert_eq!(originator.pending(), 0);
-        originator.enqueue(&envelope(Role::Originator))?;
+        originator.enqueue(&envelope(Role::Originator, Role::Creditor, funding()))?;
         assert_eq!(originator.pending(), 1);
         Ok(())
     }

@@ -134,10 +134,10 @@ impl Authority {
             block: net.tip().await?.as_u32(),
         });
         let done = Done::Confirmed(format!(
-            "The faucet minted {amount} stablecoins into public note {} for the {}, which has \
-             yet to claim it.",
+            "The faucet minted {amount} stablecoins into public note {} for {}, which has yet \
+             to claim it.",
             note.id(),
-            to.0.name()
+            to.0.label()
         ));
         Ok((
             done,
@@ -170,9 +170,9 @@ impl Authority {
         )?;
         let block = self.stablecoin.issuer_note(net, label, &note).await?;
         Ok(Done::Confirmed(format!(
-            "The faucet {} the {} in block {block}.",
+            "The faucet {} {} in block {block}.",
             if blocked { "blocked" } else { "unblocked" },
-            target.0.name()
+            target.0.label()
         )))
     }
 
@@ -206,8 +206,8 @@ impl Authority {
         )?;
         let block = self.stablecoin.issuer_note(net, label, &note).await?;
         Ok(Done::Confirmed(format!(
-            "The faucet {verb} {amount} stablecoins for the {} in block {block}.",
-            role.name()
+            "The faucet {verb} {amount} stablecoins for {} in block {block}.",
+            role.label()
         )))
     }
 
@@ -232,9 +232,9 @@ impl Authority {
             .await?;
         self.pending_remint += amount;
         Ok(Done::Confirmed(format!(
-            "The faucet confiscated {amount} of the {}'s stablecoins in block {block}. They \
+            "The faucet confiscated {amount} of the stablecoins of {} in block {block}. They \
              left the token supply and stay in its vault, unspendable.",
-            target.0.name()
+            target.0.label()
         )))
     }
 

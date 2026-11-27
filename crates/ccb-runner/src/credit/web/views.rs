@@ -51,11 +51,18 @@ pub(super) struct LoanView {
     pub interest_percent: u8,
     pub interest: u64,
     pub repayment: u64,
-    pub borrower: String,
+    /// The borrower's account. A fund is not told it, so its view has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borrower: Option<String>,
     pub creditor: String,
     pub status: String,
-    /// The borrower accepted the terms.
-    pub accepted: bool,
+    /// Whether the borrower accepted the terms, for the two parties that know: the originator
+    /// and the borrower. A fund learns of a loan only once it is accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+    /// `open` while the role still has something to do or to wait for on the loan, `issued`
+    /// at the originator once the bond is with a fund, `closed` once it is repaid or sold on.
+    pub stage: &'static str,
 
     // the originator's
     pub mint_sent: bool,
@@ -95,6 +102,9 @@ pub(super) struct PartyView {
     pub restrictions: Option<(AssetAmount, AssetAmount)>,
     pub loans: Vec<LoanView>,
     pub unclaimed: Vec<Unclaimed>,
+    /// Whether the account's wallet claims the notes addressed to it by itself. `None` for a
+    /// role without such a wallet.
+    pub auto_claim: Option<bool>,
 }
 
 impl PartyView {
