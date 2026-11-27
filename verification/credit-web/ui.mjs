@@ -96,8 +96,17 @@ try {
   console.log(await click("Fund the loan"));
   await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
 
+  // nobody told the originator: it reads from the chain which account took the bond
+  await open("/originator");
+  await until("originator desk shows who holds the bond", /Bond holder\s*Second investor/);
+
   await open("/authority");
+  // an authority that already decrypts stops first, so that the walk shows before and after
+  if (/Decrypting every block|Catching up/.test(await text())) {
+    console.log(await click("Stop decrypting"));
+  }
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
+  expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
   console.log(await click("Decrypt everything"));
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
   await until("authority's log names the loan payment", /Second investor (sent 120 to Borrower, not yet claimed|paid 120 to Borrower)/);
