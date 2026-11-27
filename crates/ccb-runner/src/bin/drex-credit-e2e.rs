@@ -7,7 +7,7 @@ use drex_ccb_runner::credit::{self, Scenario};
 #[derive(Parser)]
 #[command(
     about = "Run the protocol's credit issuance test flow against a Miden network",
-    long_about = "Run the three scenarios of the protocol's credit issuance test against a \
+    long_about = "Run the four scenarios of the protocol's credit issuance test against a \
                   running Miden network, with real accounts, proofs and the network transaction \
                   builder. Prints the transaction and block of every step and exits non-zero on \
                   the first mismatch."
@@ -36,7 +36,9 @@ enum Run {
     Confiscation,
     /// issuer_tracks_private_stablecoin_transfers
     Tracking,
-    /// All three, in this order.
+    /// issuer_tracks_private_bond_transfers
+    BondTracking,
+    /// All four, in this order.
     All,
 }
 
@@ -47,6 +49,7 @@ async fn main() -> Result<()> {
         Run::Bond => &[Scenario::Bond],
         Run::Confiscation => &[Scenario::Confiscation],
         Run::Tracking => &[Scenario::Tracking],
+        Run::BondTracking => &[Scenario::BondTracking],
         Run::All => &Scenario::ALL,
     };
     credit::run(

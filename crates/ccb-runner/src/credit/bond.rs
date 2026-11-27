@@ -9,9 +9,10 @@ use drex_credit::{
 use miden_protocol::{
     account::AccountType,
     asset::{Asset, AssetAmount},
+    crypto::ecdh::ecgfp5::SecretKey,
     transaction::RawOutputNote,
 };
-use miden_standards::note::NetworkNoteExt;
+use miden_standards::note::{EncryptedAssetsIssuerKey, NetworkNoteExt};
 use tokio::time::{Instant, sleep};
 
 use super::{
@@ -45,7 +46,15 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         std::slice::from_ref(originator_fees),
     )
     .await?;
-    let nft_faucet = create_nft_faucet(rand::random(), originator.id, net.fee_faucet)?;
+    // The faucet encrypts the details of private notes holding the bond to the originator's key.
+    // This scenario does not read them: `bond-tracking` does.
+    let originator_key = SecretKey::with_rng(&mut rand::rng());
+    let nft_faucet = create_nft_faucet(
+        rand::random(),
+        originator.id,
+        EncryptedAssetsIssuerKey::new(originator_key.public_key()),
+        net.fee_faucet,
+    )?;
     let nft_faucet_id = net
         .deploy_network_account("nft-faucet", &mut originator, nft_faucet)
         .await?;
