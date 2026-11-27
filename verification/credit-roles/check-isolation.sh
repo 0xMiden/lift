@@ -3,7 +3,8 @@ set -eu
 
 # Run with the same Compose command, project and files as credit-roles-up.
 # Checks that every role of the credit demo holds only its own keys, that a backend answers
-# only its own token, and that a desk reaches only its own backend.
+# only its own token, that a desk reaches only its own backend, and that what a fund keeps and
+# shows of its loans does not hold the borrower's account.
 
 parties="originator creditor investor borrower authority holder recovery"
 
@@ -90,6 +91,50 @@ for role in $parties; do
     uid=$((uid + 1))
 done
 
+# A fund is not told who borrows: the originator sends it a loan without the borrower's account,
+# and only once the borrower accepted. So neither what a fund's API shows nor what it saved of
+# its loans holds that account. The borrower's own saved loans are the control: they do, as
+# soon as it has one. (Every role's list of contacts names every enrolled account, the
+# borrower's too: that is how a role pays another by name. It says nothing about any loan.)
+state_of() {
+    "$@" exec -T "credit-$role" drex-credit-role call --state "/var/lib/lift/credit-roles/$role" GET /state
+}
+role=borrower
+borrower=$(state_of "$@" | sed -n 's/.*"roles":{"borrower":{"account":"0x\([0-9a-f]*\)".*/\1/p')
+test "${#borrower}" = 30
+check_loans=$(cat <<'SH'
+role=$1
+borrower=$2
+# the loans are the "party" part of what the role saved
+loans=$(sed -n 's/.*"party":\(.*\),"processed":.*/\1/p' "/var/lib/lift/credit-roles/$role/role-state.json" 2>/dev/null || true)
+held=no
+if printf '%s' "$loans" | grep -q -i "$borrower"; then held=yes; fi
+if [ "$role" = borrower ]; then
+    # nothing to compare with before the first loan
+    if [ -n "$loans" ] && [ "$loans" != '[]' ] && [ "$held" != yes ]; then
+        echo "the control failed: the borrower's saved loans do not hold its account" >&2
+        exit 1
+    fi
+elif [ "$held" = yes ]; then
+    echo "the $role's saved loans hold the borrower's account" >&2
+    exit 1
+fi
+SH
+)
+for role in creditor investor; do
+    if state_of "$@" | grep -q -i "$borrower"; then
+        echo "the $role's API shows the borrower's account" >&2
+        exit 1
+    fi
+    if state_of "$@" | grep -q -e '"borrower":"0x' -e '"accepted":'; then
+        echo "the $role's API shows a borrower or an acceptance" >&2
+        exit 1
+    fi
+    "$@" exec -T "credit-$role" sh -ec "$check_loans" sh "$role" "$borrower"
+    printf '%s keeps and shows no account of the borrower in its loans\n' "$role"
+done
+"$@" exec -T credit-borrower sh -ec "$check_loans" sh borrower "$borrower"
+
 # A desk mounts its backend's token and nothing else, and no other backend is on its network.
 check_desk=$(cat <<'SH'
 test "$(id -u)" -ne 0
@@ -133,7 +178,16 @@ if [ -n "$("$@" ps --quiet credit-caddy 2>/dev/null || true)" ]; then
     for role in $parties; do
         test -z "$(docker port "$("$@" ps --quiet "credit-$role-web")")"
         "$@" exec -T "credit-$role-web" sh -ec 'test -n "$CREDIT_DESK_PASSWORD"; test -n "$CREDIT_PRESENTER_PASSWORD"
-            test "$CREDIT_DESK_PASSWORD" != "$CREDIT_PRESENTER_PASSWORD"'
+            test "$CREDIT_DESK_PASSWORD" != "$CREDIT_PRESENTER_PASSWORD"
+            # The desk keeps who holds its seat in a volume of its own, so that a restart signs
+            # nobody out. It holds the seats and nothing else: no password and no session.
+            test "$CREDIT_SEAT_FILE" = /run/credit-seat/seats.json
+            test -w /run/credit-seat
+            awk '"'"'$5 == "/run/credit-seat" { found = 1 } END { exit !found }'"'"' /proc/self/mountinfo
+            test -z "$(find /run/credit-seat -type f ! -name seats.json ! -name "seats.json.*.tmp" -print -quit)"
+            if [ -e "$CREDIT_SEAT_FILE" ]; then
+                if grep -q -F -e "$CREDIT_DESK_PASSWORD" -e "$CREDIT_PRESENTER_PASSWORD" "$CREDIT_SEAT_FILE"; then exit 1; fi
+            fi'
     done
     check_caddy=$(cat <<'SH'
 test ! -e /var/run/docker.sock
