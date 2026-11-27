@@ -1291,6 +1291,7 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
             .iter()
             .map(|customer| {
                 let mut value = json!(customer);
+                value["frozenAmount"] = json!(customer.frozen.to_string());
                 value["actions"] = [
                     Action::Block,
                     Action::Unblock,
@@ -1716,6 +1717,20 @@ mod tests {
                 .request(&snapshot, &on_loan("investor"))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn authority_customer_json_keeps_exact_frozen_decimal() {
+        const FROZEN: u64 = 9_007_199_254_740_993;
+
+        let mut snapshot = ready();
+        snapshot.authority.customers[0].frozen = FROZEN;
+
+        let view = role_json(&snapshot, Role::Authority, false);
+        let customer = &view["customers"][0];
+
+        assert_eq!(customer["frozen"].as_u64(), Some(FROZEN));
+        assert_eq!(customer["frozenAmount"].as_str(), Some("9007199254740993"));
     }
 
     #[test]

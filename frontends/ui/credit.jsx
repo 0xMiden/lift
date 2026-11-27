@@ -667,7 +667,7 @@ function Authority({ view, submit }) {
                   </td>
                   <td className="number">{balance(row)}</td>
                   <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozen)}</td>
+                  <td className="number">{units(row.frozenAmount == null ? row.frozen : BigInt(row.frozenAmount))}</td>
                   <td className="number">{units(row.confiscated)}</td>
                   <td>
                     <div className="row-actions">
