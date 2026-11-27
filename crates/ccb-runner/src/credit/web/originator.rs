@@ -282,7 +282,7 @@ impl Originator {
                 let state = match note.kind {
                     NoteKind::Burn => "returning",
                     NoteKind::P2id => "in-transit",
-                    NoteKind::Swap | NoteKind::Other => "offered",
+                    NoteKind::Swap | NoteKind::Other | NoteKind::BlindedPayment => "offered",
                 };
                 let to = note.target.filter(|_| note.kind == NoteKind::P2id);
                 BondView {

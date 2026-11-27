@@ -8,7 +8,9 @@
 //! - the stablecoin faucet as a network account that the issuer drives with notes sent from its
 //!   wallet, executed without an encryption seed as the network does;
 //! - the bond flow with a stablecoin that has the policy, where the loan and repayment notes
-//!   get an attachment when they are sealed.
+//!   get an attachment when they are sealed;
+//! - the fund's side of that flow from what it is told alone: it pays the principal to a
+//!   RECIPIENT and never holds the borrower's account.
 
 use anyhow::{Context, Result};
 use drex_credit::faucets::{
@@ -17,20 +19,24 @@ use drex_credit::faucets::{
 use drex_credit::issuer::{
     blocklist_note, confiscate_note, decrypt_block, mint_note, supply_restriction_note,
 };
-use drex_credit::terms::{CreditTerms, same_details, sealed};
-use miden_protocol::Word;
+use drex_credit::payment;
+use drex_credit::terms::{BondTerms, CreditTerms, same_contents, same_details, sealed};
 use miden_protocol::account::auth::AuthScheme;
 use miden_protocol::account::{Account, AccountId};
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset};
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
-use miden_protocol::note::{Note, NoteAssets, NoteType, PartialNote};
+use miden_protocol::note::{Note, NoteAssets, NoteStorage, NoteType, PartialNote};
 use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
+use miden_protocol::utils::serde::{Deserializable, Serializable};
+use miden_protocol::{Felt, Word};
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
 };
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
-use miden_standards::note::{EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, TxFeeNote};
+use miden_standards::note::{
+    EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, P2idNoteStorage, TxFeeNote,
+};
 use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_testing::{Auth, MockChain, MockChainBuilder, assert_transaction_executor_error};
 use miden_tx::TransactionExecutorError;
@@ -152,6 +158,29 @@ async fn consume(
         .await?;
     commit(chain, &tx)?;
     Ok(tx)
+}
+
+/// A wallet's attempt to consume the blinded payment `note`, with `opening` in the advice.
+async fn open_payment(
+    chain: &MockChain,
+    account: AccountId,
+    note: &Note,
+    opening: Option<(Word, Vec<Felt>)>,
+    foreign: &[AccountId],
+) -> Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    let mut builder = chain
+        .build_transaction(account)
+        .authenticated_input_note(note.clone())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args();
+    if let Some((key, value)) = opening {
+        builder = builder.add_advice_map_entry(key, value);
+    }
+    Ok(builder.build()?.execute().await)
 }
 
 /// The derived `note` as `tx` sealed it.
@@ -494,16 +523,68 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     assert_eq!(issued.id(), issue_note.id());
     assert!(issued.metadata().is_private());
 
-    // the creditor fills it: the loan note is sealed with the issuer's attachment
-    let expected_loan = terms.expected_loan_note()?;
+    // The creditor knows the loan as the originator told it: without the borrower's account
+    // and without the salt. It derives the same issue note.
+    let funding = terms.bond_terms();
+    assert_eq!(funding.issue_note()?.id(), issue_note.id());
+    // Nothing of what it was told holds the borrower's account ID, and it reads back the same.
+    let told = funding.to_bytes();
+    let borrower_bytes = <[u8; 15]>::from(borrower);
+    assert!(!told.windows(15).any(|window| window == borrower_bytes));
+    assert!(
+        terms
+            .to_bytes()
+            .windows(15)
+            .any(|window| window == borrower_bytes)
+    );
+    assert_eq!(BondTerms::read_from_bytes(&told)?, funding);
+    // What it holds of the loan note's recipient is the public script and a commitment that
+    // is neither the storage of a P2ID note for the borrower nor the hash of the borrower's ID
+    // alone, so it cannot find the borrower among the accounts it knows.
+    let recipient = funding.loan.recipient();
+    assert_eq!(recipient.script().root(), payment::script_root());
+    assert_eq!(
+        recipient.storage().to_elements(),
+        funding.loan.target_commitment.to_vec()
+    );
+    assert_ne!(
+        recipient.storage().commitment(),
+        NoteStorage::from(P2idNoteStorage::new(borrower)).commitment()
+    );
+    assert_ne!(
+        funding.loan.target_commitment,
+        payment::target_commitment(borrower, Word::empty())
+    );
+    assert_eq!(recipient.digest(), terms.loan_recipient().digest());
+
+    // The RECIPIENT alone is not enough: the stablecoin's policy encrypts what it hashes to
+    // the issuer and finds none of it in the advice.
+    let both = [stablecoin.faucet_id, nft_faucet_id];
+    let foreign = both
+        .map(|id| chain.get_foreign_account_inputs(id))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    let without_recipient = chain
+        .build_transaction(creditor)
+        .authenticated_input_note(issue_note.clone())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await;
+    assert!(without_recipient.is_err());
+
+    // The creditor fills it with the loan note it built from what it was told. The loan note
+    // is sealed with the issuer's attachment. Taking the bond runs the bond faucet's policy, as
+    // paying the principal runs the stablecoin's.
+    let expected_loan = funding.loan_note_from(creditor)?;
+    assert_eq!(expected_loan.id(), terms.expected_loan_note()?.id());
     let tx = consume(
         &mut chain,
         creditor,
-        &issue_note,
+        &funding.issue_note()?,
         vec![expected_loan.clone()],
-        // taking the bond runs the bond faucet's policy, as paying the principal runs the
-        // stablecoin's
-        &[stablecoin.faucet_id, nft_faucet_id],
+        &both,
     )
     .await?;
     assert_eq!(
@@ -514,10 +595,17 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     let [loan_header] = non_fee_outputs(&tx)[..] else {
         anyhow::bail!("filling the issue note must create exactly the loan note");
     };
+    assert!(loan_header.metadata().is_private());
+    assert_eq!(
+        loan_header.header().details_commitment(),
+        funding.loan_details_commitment()?
+    );
+    assert_eq!(loan_header.metadata().tag(), funding.loan_tag);
     assert_eq!(
         terms.loan_note(loan_header.metadata())?.id(),
         expected_loan.id()
     );
+    // the borrower derives the note from the full terms and the on-chain attachment
     let loan = sealed_by(&expected_loan, &tx)?;
     assert_ne!(loan.id(), expected_loan.id());
 
@@ -531,7 +619,33 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
         &NoteAssets::new(vec![terms.principal()?])?
     );
 
-    consume(&mut chain, borrower, &loan, vec![], &[stablecoin.faucet_id]).await?;
+    // The creditor holds the whole note and cannot take the principal back: it cannot open
+    // the commitment, and with the opening it still is not the target.
+    let money = [stablecoin.faucet_id];
+    assert!(
+        open_payment(&chain, creditor, &loan, None, &money)
+            .await?
+            .is_err()
+    );
+    let wrong = payment::opening(creditor, Word::from([7u32, 7, 7, 7]));
+    assert!(
+        open_payment(&chain, creditor, &loan, Some(wrong), &money)
+            .await?
+            .is_err()
+    );
+    assert!(
+        open_payment(&chain, creditor, &loan, Some(terms.loan_opening()), &money)
+            .await?
+            .is_err()
+    );
+    // the borrower needs the opening too
+    assert!(
+        open_payment(&chain, borrower, &loan, None, &money)
+            .await?
+            .is_err()
+    );
+    let tx = open_payment(&chain, borrower, &loan, Some(terms.loan_opening()), &money).await??;
+    commit(&mut chain, &tx)?;
     assert_eq!(balance(&chain, borrower)?, repayment_amount);
 
     // the borrower repays in a private SWAP note, sealed the same way
@@ -547,12 +661,24 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     let repayment = sealed_by(&expected_repayment, &tx)?;
     assert_eq!(balance(&chain, borrower)?, AssetAmount::ZERO);
 
+    // The creditor recognizes the repayment note by its contents and reads its sender from
+    // the chain: what it was told does not say who repays.
+    let template = funding.repayment_note_from(creditor)?;
+    assert!(!same_details(&template, repayment.header()));
+    assert!(same_contents(&template, repayment.header()));
+    let found = sealed(
+        &funding.repayment_note_from(repayment.metadata().sender())?,
+        repayment.attachments(),
+    );
+    assert_eq!(found.id(), repayment.id());
+
     // the creditor fills it: the bond goes to the faucet in the public BURN note
-    let burn = terms.burn_note()?;
+    let burn = funding.burn_note_by(creditor)?;
+    assert_eq!(burn, terms.burn_note()?);
     let tx = consume(
         &mut chain,
         creditor,
-        &repayment,
+        &found,
         vec![burn.clone()],
         &[stablecoin.faucet_id, nft_faucet_id],
     )

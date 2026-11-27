@@ -11,8 +11,8 @@
 //! - When a note holding the token is created, the tracker debits its sender. A note the faucet
 //!   itself creates is a mint and debits nobody.
 //! - Until the note's nullifier appears, the amount is in transit: to the account a P2ID note
-//!   names, or to nobody in particular for a note anyone holding its details can take, such as a
-//!   SWAP note.
+//!   names, or to nobody the tracker can name for a note anyone holding its details can take,
+//!   such as a SWAP note, and for a blinded payment, whose storage commitment hides its target.
 //! - When the nullifier appears, the tracker credits the account whose transaction revealed it.
 //!   If that account is the faucet, the amount is burned.
 //!
@@ -52,6 +52,9 @@ pub enum NoteKind {
     /// Returns its assets to the faucet, which burns them.
     Burn = 2,
     Other = 3,
+    /// Pays one account that the note's storage commitment does not name (see
+    /// [`crate::payment`]). The authority learns the account when it consumes the note.
+    BlindedPayment = 4,
 }
 
 impl NoteKind {
@@ -62,6 +65,8 @@ impl NoteKind {
             Self::Swap
         } else if script_root == BurnNote::script_root() {
             Self::Burn
+        } else if script_root == crate::payment::script_root() {
+            Self::BlindedPayment
         } else {
             Self::Other
         }
@@ -69,7 +74,7 @@ impl NoteKind {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::P2id => "payment",
+            Self::P2id | Self::BlindedPayment => "payment",
             Self::Swap => "swap",
             Self::Burn => "burn",
             Self::Other => "other",
@@ -247,7 +252,7 @@ impl Tracker {
                 .iter()
                 .copied()
                 .find(|id| p2id_storage_commitment(*id) == movement.storage_commitment),
-            NoteKind::Swap | NoteKind::Other => None,
+            NoteKind::Swap | NoteKind::Other | NoteKind::BlindedPayment => None,
         }
     }
 
@@ -507,6 +512,7 @@ impl Deserializable for Movement {
                 1 => NoteKind::Swap,
                 2 => NoteKind::Burn,
                 3 => NoteKind::Other,
+                4 => NoteKind::BlindedPayment,
                 other => {
                     return Err(DeserializationError::InvalidValue(format!(
                         "unknown kind of note {other}"
