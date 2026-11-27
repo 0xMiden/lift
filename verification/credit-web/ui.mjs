@@ -30,7 +30,9 @@ const js = async (expression) => {
   return r.result.result.value;
 };
 await send("Page.enable");
-const open = async (path) => { await send("Page.navigate", { url: base + path }); await sleep(2500); };
+// The walk reads the advanced view, which it pins in the address. credit-roles/business.mjs
+// walks the business view, which is what a desk opens in.
+const open = async (path) => { await send("Page.navigate", { url: base + path + "?view=advanced" }); await sleep(2500); };
 const text = () => js("document.body.innerText");
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });

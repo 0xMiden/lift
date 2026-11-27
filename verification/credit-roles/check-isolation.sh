@@ -218,9 +218,13 @@ for host in "$@" sequencer explorer-database explorer-indexer; do
     if nslookup "$host" >/dev/null 2>&1; then echo "$host resolves from Caddy" >&2; exit 1; fi
 done
 # a desk answers Caddy, and an unsigned visitor gets the sign-in and no data
-page=$(wget -q -T 6 -O - http://credit-creditor-web:3000/)
-echo "$page" | grep -q 'name="password"'
-if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+# in both views: the business view shows a balance and no account, the advanced one both
+for view in business advanced; do
+    page=$(wget -q -T 6 -O - "http://credit-creditor-web:3000/?view=$view")
+    echo "$page" | grep -q 'name="password"'
+    echo "$page" | grep -q 'class="view-switch"'
+    if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+done
 wget -q -T 6 -O /dev/null http://explorer-frontend:3000/
 wget -q -T 6 -O /dev/null --header='Content-Type: application/json' \
     --post-data='{"query":"{__typename}"}' http://explorer-backend:8199/graphql

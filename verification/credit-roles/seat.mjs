@@ -78,7 +78,8 @@ async function visitor(cookie) {
   return {
     js,
     text,
-    open: async (desk) => { await send("Page.navigate", { url: url(desk) + "/" }, sessionId); await sleep(2500); },
+    // the advanced view is pinned in the address: a desk opens in the business view
+    open: async (desk, view = "?view=advanced") => { await send("Page.navigate", { url: url(desk) + "/" + view }, sessionId); await sleep(2500); },
     away: () => send("Page.navigate", { url: "about:blank" }, sessionId),
     shot: async (name) => {
       const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }, sessionId);
@@ -130,6 +131,31 @@ try {
   expect("an unsigned visitor gets the sign-in and nothing from the backend", /Take this desk/.test(page) && !data(page));
   expect("the sign-in page names the desk's party", /FIDC 1 \(first fund\)/.test(page));
   await alice.shot("signin");
+
+  // The switch between the views is on the sign-in page, and needs no seat: a visitor's choice
+  // is a cookie that says nothing but the view's name.
+  const pressed = () => alice.js(`[...document.querySelectorAll(".view-switch button")].map((b) => b.innerText.trim() + ":" + b.getAttribute("aria-pressed")).join(",")`);
+  const choose = async (view) => { await alice.js(`[...document.querySelectorAll(".view-switch button")].find((b) => b.innerText.trim() === ${JSON.stringify(view)}).click()`); await sleep(2000); };
+  await alice.open("fund", "");
+  expect("the sign-in page has the switch, and a desk opens in the business view", (await pressed()) === "Business:true,Advanced:false" && /Take this desk/.test(await alice.text()));
+  await alice.shot("signin-switch");
+  await choose("Advanced");
+  expect("an unsigned visitor can switch, and still gets nothing from the backend", (await pressed()) === "Business:false,Advanced:true" && /Take this desk/.test(await alice.text()) && !data(await alice.text()));
+  await sleep(5000);
+  expect("the choice survives the page's own updates", (await pressed()) === "Business:false,Advanced:true");
+  await alice.open("borrower", "");
+  const carried = (await pressed()) === "Business:false,Advanced:true";
+  console.log(`note the choice made at one desk ${carried ? "is" : "is not"} carried to another desk's hostname`);
+  await alice.open("fund", "");
+  expect("the choice is kept for the desk it was made at", (await pressed()) === "Business:false,Advanced:true");
+  await alice.open("fund", "?view=business");
+  expect("a view in the address wins over the choice", (await pressed()) === "Business:true,Advanced:false");
+  await choose("Advanced");
+  expect("switching on a page whose address names a view moves the address", (await pressed()) === "Business:false,Advanced:true" && /[?&]view=advanced/.test(await alice.js("location.search")));
+  await alice.open("fund", "");
+  await choose("Business");
+  expect("and the visitor switches back", (await pressed()) === "Business:true,Advanced:false");
+  await alice.open("fund");
   const wrongFree = await alice.signIn("Alice", "not-the-password");
   const refusedFree = (await alice.text()).match(/That password was not accepted\./)?.[0];
   expect("a wrong password is refused, after a delay", Boolean(refusedFree) && wrongFree >= 1000);

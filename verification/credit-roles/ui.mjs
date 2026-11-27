@@ -54,8 +54,10 @@ const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
 // Open a desk. Where a desk asks for it, sign in and take its seat. The walk keeps the seats it
 // took: its browser profile holds the cookies, and no desk gives a seat up by itself.
+// The walk reads the advanced view, which it pins in the address: a desk opens in the business
+// view by default, and business.mjs walks that.
 const open = async (desk, path = "/") => {
-  await send("Page.navigate", { url: address(desk) + path });
+  await send("Page.navigate", { url: address(desk) + path + "?view=advanced" });
   await sleep(2500);
   if (!password || !(await js(`Boolean(document.querySelector('input[name="password"]'))`))) return;
   const taken = /This desk is in use by/.test(await js("document.body.innerText"));
@@ -187,6 +189,29 @@ const untilCard = async (what, principal, pattern) => {
   throw new Error("timed out: " + what + "\n" + (await loanCard(principal)));
 };
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
+// The transaction cards of the newest finished step with this code, at the open desk: the
+// step's badge and, for each card, who executed it and whether it is framed as atomic.
+const cards = (code) => js(`(() => {
+  const group = [...document.querySelectorAll('.tx-group[data-code="${code}"]')].sort((one, other) => other.dataset.step - one.dataset.step)[0];
+  if (!group) return null;
+  return {
+    label: group.querySelector("h3")?.textContent.trim() ?? "",
+    badge: group.querySelector(".tx-shape")?.textContent.trim() ?? group.closest("details")?.querySelector("summary .pill")?.textContent.trim() ?? "",
+    cards: [...group.querySelectorAll(".tx-card")].map((card) => ({ kind: card.dataset.kind, atomic: Boolean(card.querySelector(".tx-atomic") && card.querySelector(".tx-frame")), consumed: card.querySelectorAll(".tx-consumed .tx-note").length, created: card.querySelectorAll(".tx-created .tx-note").length })),
+    connector: group.querySelector(".tx-connector")?.textContent.trim() ?? "",
+    linked: group.querySelectorAll(".tx-note.linked").length,
+    unknown: /unknown to this desk/.test(group.textContent),
+  };
+})()`);
+const untilCards = async (what, code, test) => {
+  let found;
+  for (let i = 0; i < 120; i++) {
+    found = await cards(code);
+    try { if (found && test(found)) { console.log("ok   " + what); return found; } } catch {}
+    await sleep(1000);
+  }
+  throw new Error("timed out: " + what + "\n" + JSON.stringify(found));
+};
 // The parties as the desks name them. The walk has its own copy of frontends/ui/parties.js, so
 // that a name that changes in one place only shows up here.
 const names = {
@@ -302,11 +327,17 @@ try {
   await shot("fund-loan");
   await pressOn("120", "Fund the loan");
   await until("the second fund holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await untilCards("funding the loan is one transaction card, framed as atomic", "fund-loan.confirmed",
+    (step) => step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].atomic && step.cards[0].consumed === 1 && step.cards[0].created >= 2);
   await shot("investor");
 
   // nobody told the originator: it reads from the chain which account took the bond
   await open("originator");
   await untilCard("originator desk shows who holds the bond", "120", naming("Bond holder\\s*", names.investor));
+  await untilCards("issuing the bond is a group of two cards, the second executed by the network, joined by the note they share", "issue-bond.confirmed",
+    (step) => step.badge === "2 transactions · not atomic: the second is executed by the network" && step.cards.map((card) => card.kind).join() === "own,network" &&
+      /output of the first transaction and the input of the second/.test(step.connector) && step.linked === 2 && step.unknown);
+  await shot("originator-cards");
   const funded = (await tabs()).counts;
   expect("the loan moved from proposed to issued", funded["Proposed"] === before["Proposed"] && funded["Issued"] === before["Issued"] + 1);
 
@@ -386,6 +417,8 @@ try {
   await open("fund");
   await untilAmount("the fund's account claimed the mint by itself", fundBefore + 77);
   await until("the fund desk says so", /Claim received notes \(automatic\): confirmed/);
+  await untilCards("the automatic claim is a step of its own, with its transaction card", "claim.confirmed",
+    (step) => /\(automatic\)/.test(step.label) && step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].consumed >= 1);
   await open("originator");
   await press("Send the terms", { principal: "77", interestPercent: "5", creditor: "creditor" });
   await untilCard("originator desk shows the second loan, not issued", "77", /Bond\s*Not issued/);
@@ -460,6 +493,10 @@ try {
   await open("holder");
   await press("Send in a private note", { amount: "40" });
   await until("the blocked holder's transfer is rejected", /Send stablecoins: rejected[\s\S]*account is blocked/);
+  await untilCards("the rejected transfer is a card that created nothing", "pay.rejected",
+    (step) => step.badge === "Rejected · nothing was submitted" && step.cards.length === 1 && step.cards[0].kind === "rejected" && !step.cards[0].atomic && step.cards[0].created === 0);
+  expect("the card gives the reason", /account is blocked\s*Nothing was submitted/.test(await text()));
+  await shot("holder-rejected");
   await open("authority");
   await press("Confiscate", { amount: "60" }, names.holder);
   await until("the confiscation is confirmed", /Confiscate: confirmed/);
