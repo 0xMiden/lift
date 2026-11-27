@@ -108,6 +108,17 @@ pub(super) struct PartyView {
 }
 
 impl PartyView {
+    /// What the party can spend: what it holds, less what the issuer froze or confiscated.
+    /// `None` without the faucet's record of those.
+    pub fn available(&self) -> Option<u64> {
+        let (frozen, confiscated) = self.restrictions?;
+        Some(
+            self.balance?
+                .saturating_sub(frozen.as_u64())
+                .saturating_sub(confiscated.as_u64()),
+        )
+    }
+
     pub fn loan(&self, id: &str) -> Option<&LoanView> {
         self.loans.iter().find(|loan| loan.id == id)
     }

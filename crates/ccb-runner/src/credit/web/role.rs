@@ -396,21 +396,22 @@ impl Backend {
                 Party::Fund(fund) => {
                     wallet(&mut fund.wallet).await?;
                     fund.observe(net, tip).await?;
-                    let faucet = net.public_account(fund.wallet.stablecoin).await?;
-                    snapshot.parties.insert(role, fund.view(&faucet).await?);
+                    let faucet = net.public_account(fund.wallet.stablecoin).await.ok();
+                    let view = fund.view(faucet.as_ref()).await?;
+                    snapshot.parties.insert(role, view);
                 }
                 Party::Borrower(borrower) => {
                     wallet(&mut borrower.wallet).await?;
                     borrower.observe(net, tip).await?;
-                    let faucet = net.public_account(borrower.wallet.stablecoin).await?;
-                    snapshot.parties.insert(role, borrower.view(&faucet).await?);
+                    let faucet = net.public_account(borrower.wallet.stablecoin).await.ok();
+                    let view = borrower.view(faucet.as_ref()).await?;
+                    snapshot.parties.insert(role, view);
                 }
                 Party::Holder(holder) => {
                     wallet(holder).await?;
-                    let faucet = net.public_account(holder.stablecoin).await?;
-                    snapshot
-                        .parties
-                        .insert(role, holder.view(&faucet, vec![]).await?);
+                    let faucet = net.public_account(holder.stablecoin).await.ok();
+                    let view = holder.view(faucet.as_ref(), vec![]).await?;
+                    snapshot.parties.insert(role, view);
                 }
                 // The issuer reads the new blocks and decrypts nothing until it is asked to.
                 Party::Authority(authority) => {

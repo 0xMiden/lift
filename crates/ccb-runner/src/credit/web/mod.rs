@@ -360,6 +360,10 @@ impl Action {
         let mut request = Request::new(self, actor);
         let party = snapshot.party(actor);
         let balance = party.and_then(|party| party.balance).unwrap_or(0);
+        // What the account can spend: what it holds, less what the issuer froze or confiscated.
+        // A desk shows it as "Available". Without the faucet's record, what it holds.
+        let restricted = party.and_then(|party| party.restrictions);
+        let available = party.and_then(PartyView::available).unwrap_or(balance);
         let amount = |given: Option<u64>, what: &str, most: u64| match given {
             Some(amount) if (1..=most).contains(&amount) => Ok(amount),
             Some(amount) => Err(format!(
@@ -373,11 +377,18 @@ impl Action {
         };
         let holds = |needed: u64, what: &str| {
             needs(
-                balance >= needed,
-                &format!(
-                    "{} holds {balance} stablecoins and the {what} is {needed}.",
-                    actor.label()
-                ),
+                available >= needed,
+                &match restricted {
+                    Some(_) if available != balance => format!(
+                        "{} has {available} stablecoins available of the {balance} it holds, \
+                         and the {what} is {needed}.",
+                        actor.label()
+                    ),
+                    _ => format!(
+                        "{} holds {balance} stablecoins and the {what} is {needed}.",
+                        actor.label()
+                    ),
+                },
             )
         };
 
@@ -481,7 +492,7 @@ impl Action {
             }
             (Self::Pay, _) => {
                 holds(1, "least to send")?;
-                request.amount = amount(params.amount, "amount", balance)?;
+                request.amount = amount(params.amount, "amount", available)?;
                 // without a target the payment goes to an account outside the demo
                 if params.target.is_some() {
                     let target = role(&params.target, &HOLDERS, "target")?;
@@ -987,6 +998,8 @@ impl Desk {
         };
         party(&mut snapshot, Role::Originator, tip, view.await);
 
+        // A wallet shows what it holds also when the faucet cannot be read: its restrictions are
+        // then unknown. The authority's view is of the faucet and fails without it.
         let stablecoin = self.authority.stablecoin.faucet(&self.net).await;
         let faucet = || {
             stablecoin
@@ -998,21 +1011,21 @@ impl Desk {
             let view = async {
                 fund.wallet.actor.client.sync_state().await?;
                 fund.observe(&self.net, tip).await?;
-                fund.view(faucet()?).await
+                fund.view(stablecoin.as_ref().ok()).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
-            self.borrower.view(faucet()?).await
+            self.borrower.view(stablecoin.as_ref().ok()).await
         };
         party(&mut snapshot, Role::Borrower, tip, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
-                wallet.view(faucet()?, vec![]).await
+                wallet.view(stablecoin.as_ref().ok(), vec![]).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
@@ -1511,15 +1524,19 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
             ..Params::default()
         },
         _ => Params {
-            amount: party.balance.filter(|balance| *balance > 0),
+            // what the page offers to send: all the account can spend
+            amount: party
+                .available()
+                .or(party.balance)
+                .filter(|amount| *amount > 0),
             ..Params::default()
         },
     };
     let mut value = json!(party);
-    if let (Some(held), Some((frozen, confiscated))) = (party.balance, party.restrictions) {
+    if let (Some(available), Some((frozen, confiscated))) = (party.available(), party.restrictions)
+    {
         let frozen = frozen.as_u64();
         let confiscated = confiscated.as_u64();
-        let available = held.saturating_sub(frozen).saturating_sub(confiscated);
         value["availableBalance"] = json!(available.to_string());
         value["frozenAmount"] = json!(frozen.to_string());
         value["confiscatedAmount"] = json!(confiscated.to_string());
@@ -1860,6 +1877,61 @@ mod tests {
         .unwrap();
         assert_eq!(view["borrower"], "0xborrower");
         assert_eq!(view["accepted"], false);
+    }
+
+    /// What an account can spend is what it holds less what the issuer froze or confiscated.
+    /// Paying, funding, buying and repaying are bounded by that, and the reason names both
+    /// numbers the desk shows. Without the faucet's record, by what the account holds.
+    #[test]
+    fn spending_is_bounded_by_the_available_amount() {
+        let mut snapshot = ready();
+        let restrict = |snapshot: &mut Snapshot, role, frozen: u64, confiscated: u64| {
+            snapshot.parties.get_mut(&role).unwrap().restrictions = Some((
+                AssetAmount::new(frozen).unwrap(),
+                AssetAmount::new(confiscated).unwrap(),
+            ));
+        };
+        let pay = |snapshot: &Snapshot, amount| {
+            let params = Params {
+                actor: Some("holder".into()),
+                amount: Some(amount),
+                ..Params::default()
+            };
+            Action::Pay.request(snapshot, &params).map(|_| ())
+        };
+        // the holder holds 500
+        assert!(pay(&snapshot, 500).is_ok());
+        restrict(&mut snapshot, Role::Holder, 100, 300);
+        assert!(pay(&snapshot, 100).is_ok());
+        assert_eq!(
+            pay(&snapshot, 101).unwrap_err(),
+            "The amount must be between 1 and 100, not 101."
+        );
+        let view = role_json(&snapshot, Role::Holder, false);
+        let offered = view["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["name"] == "pay")
+            .unwrap();
+        assert_eq!(offered["available"], true, "{offered}");
+        restrict(&mut snapshot, Role::Holder, 200, 300);
+        assert_eq!(
+            pay(&snapshot, 1).unwrap_err(),
+            "Company B (account holder) has 0 stablecoins available of the 500 it holds, and \
+             the least to send is 1."
+        );
+
+        // the fund holds 1,000 and the loan's principal is 1,000
+        the_loan(&mut snapshot, Role::Creditor).issue_note_seen = true;
+        let fund = on_loan("creditor");
+        assert!(Action::FundLoan.request(&snapshot, &fund).is_ok());
+        restrict(&mut snapshot, Role::Creditor, 1, 0);
+        assert_eq!(
+            Action::FundLoan.request(&snapshot, &fund).unwrap_err(),
+            "FIDC 1 (first fund) has 999 stablecoins available of the 1000 it holds, and the \
+             principal is 1000."
+        );
     }
 
     /// A fund and the borrower do not pay each other by name. The two funds do, and anybody

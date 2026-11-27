@@ -28,7 +28,7 @@ use super::{
     messages::{Envelope, Message, Role},
     originator::bond_terms_view,
     views::{LoanView, PartyView, SaleView},
-    wallet::{Done, Wallet},
+    wallet::{Done, Wallet, submit},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -193,7 +193,11 @@ impl Fund {
             vec![terms.loan_note_from(self.wallet.id())?],
         )?;
         let label = format!("{}-fills-issue-note", self.name());
-        let filled = net.submit(&label, &mut self.wallet.actor, request).await?;
+        // the stablecoin's policy decides whether the payment leaves the account
+        let filled = match submit(net, &mut self.wallet.actor, &label, request).await? {
+            Ok(filled) => filled,
+            Err(rejected) => return Ok(rejected),
+        };
         net.verify_private_update(&self.wallet.actor, filled.block)
             .await?;
         let [loan_header] = non_fee_outputs(&filled.result)[..] else {
@@ -252,7 +256,11 @@ impl Fund {
                     vec![burn_note.clone()],
                 )?;
                 let label = format!("{}-fills-repayment-note", self.name());
-                let redeemed = net.submit(&label, &mut self.wallet.actor, request).await?;
+                // a blocked account is not let receive the repayment
+                let redeemed = match submit(net, &mut self.wallet.actor, &label, request).await? {
+                    Ok(redeemed) => redeemed,
+                    Err(rejected) => return Ok(rejected),
+                };
                 net.verify_private_update(&self.wallet.actor, redeemed.block)
                     .await?;
                 let [RawOutputNote::Full(created)] = non_fee_outputs(&redeemed.result)[..] else {
@@ -371,7 +379,11 @@ impl Fund {
             vec![sale.expected_payment_note()?],
         )?;
         let label = format!("{}-fills-sale-note", self.name());
-        let filled = net.submit(&label, &mut self.wallet.actor, request).await?;
+        // the stablecoin's policy decides whether the payment leaves the account
+        let filled = match submit(net, &mut self.wallet.actor, &label, request).await? {
+            Ok(filled) => filled,
+            Err(rejected) => return Ok(rejected),
+        };
         net.verify_private_update(&self.wallet.actor, filled.block)
             .await?;
         let bond = Asset::from(sale.bond);
@@ -453,7 +465,7 @@ impl Fund {
         Ok(())
     }
 
-    pub async fn view(&self, faucet: &Account) -> Result<PartyView> {
+    pub async fn view(&self, faucet: Option<&Account>) -> Result<PartyView> {
         let me = self.wallet.id();
         let loans = self
             .loans

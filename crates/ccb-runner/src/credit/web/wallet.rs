@@ -10,6 +10,7 @@ use anyhow::{Result, ensure};
 use drex_credit::faucets::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
 };
+use miden_client::transaction::TransactionRequest;
 use miden_protocol::{
     account::{Account, AccountId},
     asset::{AssetId, FungibleAsset},
@@ -19,7 +20,7 @@ use miden_protocol::{
 use serde::Serialize;
 
 use super::{
-    super::{Net, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
+    super::{Net, Receipt, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
     views::{LoanView, PartyView},
@@ -104,6 +105,19 @@ pub(super) async fn pay(
     })
 }
 
+/// Execute, prove and submit a transaction of `actor`. A transaction the chain's rules do not
+/// let execute, such as one that moves frozen stablecoins or one of a blocked account, is
+/// recorded and comes back as a rejection: nothing was submitted.
+pub(super) async fn submit(
+    net: &mut Net,
+    actor: &mut Actor,
+    label: &str,
+    request: TransactionRequest,
+) -> Result<Result<Receipt, Done>> {
+    let attempted = net.attempt(label, actor, request).await?;
+    Ok(attempted.map_err(|error| rejection(net, label, actor.id, &error)))
+}
+
 /// Consume notes whose details the wallet holds.
 pub(super) async fn claim(
     net: &mut Net,
@@ -153,15 +167,16 @@ impl Wallet {
     }
 
     /// The wallet's own holdings with the restrictions read from the public faucet, and
-    /// whether it claims by itself.
-    pub async fn view(&self, faucet: &Account, loans: Vec<LoanView>) -> Result<PartyView> {
+    /// whether it claims by itself. Without the faucet's state, when the node could not be
+    /// asked for it, the wallet still shows what it holds: its restrictions are then unknown.
+    pub async fn view(&self, faucet: Option<&Account>, loans: Vec<LoanView>) -> Result<PartyView> {
         let balance = balance(&self.actor, AssetId::new_fungible(self.stablecoin))
             .await?
             .as_u64();
         Ok(PartyView {
             account: self.id().to_hex(),
             balance: Some(balance),
-            restrictions: Some(restricted_amounts(faucet, self.id())?),
+            restrictions: faucet.and_then(|faucet| restricted_amounts(faucet, self.id()).ok()),
             loans,
             unclaimed: unclaimed(&self.inbox, self.stablecoin),
             auto_claim: Some(self.auto_claim),

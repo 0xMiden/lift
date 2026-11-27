@@ -12,7 +12,7 @@ use super::{
     messages::{Envelope, Message, Role},
     originator::terms_view,
     views::{LoanView, PartyView},
-    wallet::{Done, Wallet},
+    wallet::{Done, Wallet, submit},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -143,13 +143,12 @@ impl Borrower {
         let terms = self.loan(id)?.terms;
         let repayment = terms.repayment_note()?;
         let request = send_request(std::slice::from_ref(&repayment), self.wallet.id(), &[])?;
-        let repaid = net
-            .submit(
-                "borrower-sends-repayment-note",
-                &mut self.wallet.actor,
-                request,
-            )
-            .await?;
+        // the stablecoin's policy decides whether the repayment leaves the account
+        let label = "borrower-sends-repayment-note";
+        let repaid = match submit(net, &mut self.wallet.actor, label, request).await? {
+            Ok(repaid) => repaid,
+            Err(rejected) => return Ok(rejected),
+        };
         net.verify_private_update(&self.wallet.actor, repaid.block)
             .await?;
         self.loan(id)?.repaid = true;
@@ -193,7 +192,7 @@ impl Borrower {
         Ok(())
     }
 
-    pub async fn view(&self, faucet: &Account) -> Result<PartyView> {
+    pub async fn view(&self, faucet: Option<&Account>) -> Result<PartyView> {
         let loans = self
             .loans
             .iter()
