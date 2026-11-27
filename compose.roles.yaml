@@ -288,7 +288,7 @@ configs:
   caddy-explorer-redirect:
     content: |
       http://localhost, http://127.0.0.1 {
-        redir http://explorer.localhost:3127{uri} permanent
+        redir http://explorer.localhost:3127{uri} 302
       }
 
 volumes:

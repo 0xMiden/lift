@@ -1,5 +1,10 @@
-//! The credit originator: it proposes the terms of a loan, issues the bond of an accepted loan
-//! through the network faucet it controls, and follows each bond from holder to holder.
+//! The credit originator: it proposes the terms of a loan to the borrower, tells the fund it
+//! chose of the loan once the borrower accepted, issues the bond through the network faucet it
+//! controls, and follows each bond from holder to holder.
+//!
+//! The fund never gets the terms. It gets what it needs to finance the loan and to collect the
+//! repayment ([`drex_credit::terms::BondTerms`]): no account of the borrower, and the RECIPIENT
+//! of the loan note, which the originator and the borrower agreed on with the terms.
 //!
 //! The bond faucet's send policy attaches the details of every private note holding a bond,
 //! encrypted to the originator's key (protocol PR 4284). The originator reads every block with
@@ -11,7 +16,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drex_atomic_ccb::cash::issuer_public_key;
 use drex_credit::{
     faucets::bond_status,
-    terms::CreditTerms,
+    terms::{BondTerms, CreditTerms},
     tracker::{NoteKind, Tracker, Whereabouts},
 };
 use miden_protocol::{
@@ -113,8 +118,8 @@ impl Originator {
         Ok(())
     }
 
-    /// Propose a loan to the borrower and to the fund named as creditor. Nothing goes
-    /// on-chain: the terms stay between the three parties.
+    /// Propose a loan to the borrower. Nothing goes on-chain, and the fund that is to finance
+    /// it hears of it only once the borrower accepted (see [`Self::receive`]).
     pub fn propose(
         &mut self,
         borrower: AccountId,
@@ -143,30 +148,44 @@ impl Originator {
             mint_block: None,
             bond_status: "not issued",
         });
-        let outbox = [Role::Borrower, creditor.0]
-            .into_iter()
-            .map(|to| Envelope {
-                from: Role::Originator,
-                to,
-                message: Message::Terms { terms },
-            })
-            .collect();
+        let outbox = vec![Envelope {
+            from: Role::Originator,
+            to: Role::Borrower,
+            message: Message::Terms { terms },
+        }];
         Ok((
             Done::Confirmed(format!(
-                "The originator proposed loan {} to the borrower and the {}. Nothing is \
-                 on-chain yet.",
+                "{} proposed loan {} to {}. Nothing is on-chain yet, and {} hears of the loan \
+                 only once the borrower accepted.",
+                Role::Originator.label(),
                 terms.bond_commitment().to_hex(),
-                creditor.0.name()
+                Role::Borrower.label(),
+                creditor.0.label()
             )),
             outbox,
         ))
     }
 
-    pub fn receive(&mut self, from: Role, message: Message) -> Result<()> {
+    /// Apply a message, and return what the originator sends in answer: when the borrower
+    /// accepts, the chosen fund gets the loan without the borrower.
+    pub fn receive(&mut self, from: Role, message: Message) -> Result<Vec<Envelope>> {
         match (from, message) {
             (Role::Borrower, Message::Acceptance { loan }) => {
-                self.loan(loan)?.accepted = true;
-                Ok(())
+                let loan = self.loan(loan)?;
+                loan.accepted = true;
+                let terms = loan.terms;
+                // An acceptance that arrives again gets the same answer: the fund ignores a
+                // loan it already knows.
+                let fund = self
+                    .role_of(terms.creditor_id)
+                    .context("the terms name a fund the originator does not know")?;
+                Ok(vec![Envelope {
+                    from: Role::Originator,
+                    to: fund,
+                    message: Message::Funding {
+                        terms: terms.bond_terms(),
+                    },
+                }])
             }
             (_, message) => bail!(
                 "the originator does not expect a {} message",
@@ -282,7 +301,7 @@ impl Originator {
                 let state = match note.kind {
                     NoteKind::Burn => "returning",
                     NoteKind::P2id => "in-transit",
-                    NoteKind::Swap | NoteKind::Other => "offered",
+                    NoteKind::Swap | NoteKind::Other | NoteKind::BlindedPayment => "offered",
                 };
                 let to = note.target.filter(|_| note.kind == NoteKind::P2id);
                 BondView {
@@ -302,7 +321,9 @@ impl Originator {
                 let bond = self.bond(&loan.terms);
                 let status = match (loan.accepted, loan.mint_block, loan.bond_status) {
                     (false, ..) => "Proposed. Waiting for the borrower to accept.",
-                    (true, None, _) => "Accepted by the borrower. The bond is not issued.",
+                    (true, None, _) => {
+                        "Accepted by the borrower, and the fund was told. The bond is not issued."
+                    }
                     (true, Some(_), "not issued") => {
                         "MINT note sent. Waiting for the network faucet."
                     }
@@ -315,8 +336,14 @@ impl Originator {
                         _ => "The faucet minted the bond into the issue note.",
                     },
                 };
+                let stage = match loan.bond_status {
+                    "not issued" => "proposed",
+                    "burned" => "repaid",
+                    _ => "issued",
+                };
                 Ok(LoanView {
-                    accepted: loan.accepted,
+                    accepted: Some(loan.accepted),
+                    stage,
                     mint_sent: loan.mint_block.is_some(),
                     bond_status: Some(loan.bond_status),
                     bond: Some(bond),
@@ -327,23 +354,30 @@ impl Originator {
             .collect::<Result<_>>()?;
         Ok(PartyView {
             account: self.actor.id.to_hex(),
-            balance: None,
             loans,
-            unclaimed: vec![],
+            ..PartyView::default()
         })
     }
 }
 
-/// The terms of a loan, which all of its parties know.
+/// The terms of a loan, as the originator and the borrower know them.
 pub(super) fn terms_view(terms: &CreditTerms) -> Result<LoanView> {
     Ok(LoanView {
-        id: terms.bond_commitment().to_hex(),
+        borrower: Some(terms.borrower_id.to_hex()),
+        ..bond_terms_view(&terms.bond_terms())?
+    })
+}
+
+/// A loan as a fund knows it: without the borrower.
+pub(super) fn bond_terms_view(terms: &BondTerms) -> Result<LoanView> {
+    Ok(LoanView {
+        id: terms.bond_commitment.to_hex(),
         principal: terms.principal.as_u64(),
         interest_percent: terms.interest_percent,
         interest: terms.interest()?.as_u64(),
         repayment: terms.repayment_amount()?.as_u64(),
-        borrower: terms.borrower_id.to_hex(),
         creditor: terms.creditor_id.to_hex(),
+        stage: "open",
         ..LoanView::default()
     })
 }

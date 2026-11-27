@@ -1,0 +1,84 @@
+# A payment to an account that the payer cannot name.
+#
+# A P2ID note's storage is the target's ID, so whoever creates the note knows whom it pays. This
+# script is P2ID with the target behind a commitment. The note storage is one word:
+#
+#   TARGET_COMMITMENT = hash([target_id_suffix, target_id_prefix, 0, 0], BLINDING)
+#
+# The payer is told the commitment and the note's serial number. With the script, which is
+# public, they are the whole note, so the payer can create it and its transaction can be proven.
+# Without the blinding, which only the parties that agreed on the recipient hold, the commitment
+# says nothing about the target: the payer cannot test it against the account IDs it knows.
+#
+# The target consumes the note by opening the commitment: the transaction's advice map holds
+#
+#   TARGET_COMMITMENT -> [target_id_suffix, target_id_prefix, 0, 0, BLINDING]
+#
+# Knowing the opening is not enough to take the assets: the script also requires that the
+# consuming account is the target, as P2ID does.
+
+use miden::core::crypto::hashes::eidos
+use miden::protocol::active_note
+use miden::standards::note::note_target
+use miden::standards::wallets::basic as basic_wallet
+
+const ERR_BLINDED_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS="blinded payment note expects exactly 4 note storage items"
+
+const ERR_BLINDED_PAYMENT_OPENING_MISMATCH="opening of a blinded payment note does not hash to its target commitment"
+
+# The target commitment.
+const NUM_STORAGE_ITEMS = 4
+
+const STORAGE_PTR = 0
+
+#! Adds the note's assets to the account if it is the target the note's commitment opens to.
+#!
+#! Requires that the account exposes:
+#! - miden::standards::wallets::basic::receive_asset procedure.
+#!
+#! Inputs:
+#!   Operand stack: []
+#!   Advice map: {
+#!     TARGET_COMMITMENT: [target_id_suffix, target_id_prefix, 0, 0, BLINDING],
+#!   }
+#! Outputs:
+#!   Operand stack: []
+#!
+#! Panics if:
+#! - the note does not have exactly 4 storage items.
+#! - the advice map has no opening of the target commitment, or it does not hash to it.
+#! - the executing account is not the target account.
+@note_script
+pub proc main()
+    push.NUM_STORAGE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    eq.NUM_STORAGE_ITEMS assert.err=ERR_BLINDED_PAYMENT_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => []
+
+    padw mem_loadw_le.STORAGE_PTR
+    # => [TARGET_COMMITMENT]
+
+    # push the opening of the commitment from the advice map
+    adv.push_mapval
+    # OS => [TARGET_COMMITMENT]
+    # AS => [TARGET, BLINDING]
+
+    padw adv_loadw padw adv_loadw swapw
+    # => [TARGET, BLINDING, TARGET_COMMITMENT]
+
+    dupw.1 dupw.1 exec.eidos::hash_double_word
+    # => [RECOMPUTED_COMMITMENT, TARGET, BLINDING, TARGET_COMMITMENT]
+
+    movupw.3 assert_eqw.err=ERR_BLINDED_PAYMENT_OPENING_MISMATCH
+    # => [target_account_id_suffix, target_account_id_prefix, 0, 0, BLINDING]
+
+    exec.note_target::assert_active_account_is_target_account
+    # => [0, 0, BLINDING]
+
+    drop drop dropw
+    # => []
+
+    exec.basic_wallet::move_note_assets_to_account
+    # => []
+end

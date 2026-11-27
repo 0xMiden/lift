@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::terms::CreditTerms;
-use miden_protocol::{Word, note::Note};
+use miden_protocol::{Word, account::Account, note::Note};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -12,7 +12,7 @@ use super::{
     messages::{Envelope, Message, Role},
     originator::terms_view,
     views::{LoanView, PartyView},
-    wallet::{Done, Wallet},
+    wallet::{Done, Wallet, submit},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -96,8 +96,10 @@ impl Borrower {
         loan.accepted = true;
         Ok((
             Done::Confirmed(format!(
-                "The borrower accepted loan {} and told the originator.",
-                id.to_hex()
+                "{} accepted loan {} and told {}, which now tells the fund.",
+                Role::Borrower.label(),
+                id.to_hex(),
+                Role::Originator.label()
             )),
             vec![Envelope {
                 from: Role::Borrower,
@@ -114,18 +116,22 @@ impl Borrower {
             .loan_note
             .clone()
             .context("the borrower has not found the loan note on-chain")?;
+        // The loan note names its target only in a commitment, which the borrower opens.
+        let opening = self.loan(id)?.terms.loan_opening();
         let consumed = net
-            .claim(
+            .claim_opening(
                 "borrower-consumes-loan-note",
                 &mut self.wallet.actor,
                 std::slice::from_ref(&note),
+                vec![opening],
             )
             .await?;
         net.verify_private_update(&self.wallet.actor, consumed.block)
             .await?;
         self.loan(id)?.drawn = true;
         Ok(Done::Confirmed(format!(
-            "The borrower consumed loan note {} in block {}.",
+            "{} consumed loan note {} in block {}.",
+            Role::Borrower.label(),
             note.id(),
             consumed.block
         )))
@@ -137,22 +143,31 @@ impl Borrower {
         let terms = self.loan(id)?.terms;
         let repayment = terms.repayment_note()?;
         let request = send_request(std::slice::from_ref(&repayment), self.wallet.id(), &[])?;
-        let repaid = net
-            .submit(
-                "borrower-sends-repayment-note",
-                &mut self.wallet.actor,
-                request,
-            )
-            .await?;
+        // the stablecoin's policy decides whether the repayment leaves the account
+        let label = "borrower-sends-repayment-note";
+        let repaid = match submit(net, &mut self.wallet.actor, label, request).await? {
+            Ok(repaid) => repaid,
+            Err(rejected) => return Ok(rejected),
+        };
         net.verify_private_update(&self.wallet.actor, repaid.block)
             .await?;
         self.loan(id)?.repaid = true;
         Ok(Done::Confirmed(format!(
-            "The borrower sent {} stablecoins in a private repayment note in block {}. Only the \
-             holder of the bond can fill it.",
+            "{} sent {} stablecoins in a private repayment note in block {}. Only the holder \
+             of the bond can fill it.",
+            Role::Borrower.label(),
             terms.repayment_amount()?.as_u64(),
             repaid.block
         )))
+    }
+
+    /// The loan whose note is on-chain and not taken yet, if any. The note pays the borrower
+    /// and nobody else, so a wallet that claims by itself takes it without being asked.
+    pub fn loan_to_take(&self) -> Option<Word> {
+        self.loans
+            .iter()
+            .find(|loan| loan.loan_note.is_some() && !loan.drawn)
+            .map(|loan| loan.terms.bond_commitment())
     }
 
     /// Search the new blocks for the loan notes of accepted loans. The borrower derives each
@@ -177,7 +192,7 @@ impl Borrower {
         Ok(())
     }
 
-    pub async fn view(&self) -> Result<PartyView> {
+    pub async fn view(&self, faucet: Option<&Account>) -> Result<PartyView> {
         let loans = self
             .loans
             .iter()
@@ -185,12 +200,15 @@ impl Borrower {
                 let status = match (loan.accepted, &loan.loan_note, loan.drawn, loan.repaid) {
                     (false, ..) => "Proposed by the originator. Not accepted yet.",
                     (true, None, ..) => "Accepted. Watching the chain for the loan note.",
-                    (true, Some(_), false, _) => "The loan note is on-chain.",
+                    (true, Some(_), false, _) => {
+                        "The loan note is on-chain, addressed to this account."
+                    }
                     (_, _, true, false) => "Holds the principal. The repayment is due.",
                     (_, _, true, true) => "Repaid principal plus interest.",
                 };
                 Ok(LoanView {
-                    accepted: loan.accepted,
+                    accepted: Some(loan.accepted),
+                    stage: if loan.repaid { "repaid" } else { "open" },
                     loan_note_seen: loan.loan_note.is_some(),
                     drawn: loan.drawn,
                     repaid: loan.repaid,
@@ -199,11 +217,6 @@ impl Borrower {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(PartyView {
-            account: self.wallet.id().to_hex(),
-            balance: Some(self.wallet.balance().await?),
-            loans,
-            unclaimed: self.wallet.unclaimed(),
-        })
+        self.wallet.view(faucet, loans).await
     }
 }

@@ -175,6 +175,31 @@ async fn consume(
         .await?)
 }
 
+/// A wallet's transaction that consumes the loan `note` of `terms`, a blinded payment: the
+/// borrower opens the commitment in the note's storage.
+async fn consume_loan(
+    chain: &MockChain,
+    account: impl Into<MockTransactionInput>,
+    note: &Note,
+    terms: &CreditTerms,
+    foreign: &[AccountId],
+) -> Result<ExecutedTransaction> {
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    let (key, value) = terms.loan_opening();
+    Ok(chain
+        .build_transaction(account)
+        .authenticated_input_note(note.clone())
+        .add_advice_map_entry(key, value)
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await?)
+}
+
 /// The derived `note` as `tx` sealed it.
 fn sealed_by(note: &Note, tx: &ExecutedTransaction) -> Result<Note> {
     let output = tx
@@ -336,7 +361,7 @@ async fn originator_tracks_private_bond_transfers() -> Result<()> {
         anyhow::bail!("filling the issue note must create exactly the loan note");
     };
     let loan_note = terms.loan_note(loan_note_header.metadata())?;
-    let tx = consume(&chain, borrower.clone(), &loan_note, vec![], &[]).await?;
+    let tx = consume_loan(&chain, borrower.clone(), &loan_note, &terms, &[]).await?;
     commit_private(&mut chain, &mut borrower, &tx)?;
 
     // STEP 3: the creditor transfers the bond to the other fund in a private P2ID note
@@ -796,9 +821,31 @@ async fn ledgers_match_the_wallets_and_the_supply() -> Result<()> {
     let loan = sealed_by(&expected_loan, &tx)?;
     books.check(&chain, "loan funded", 1000)?;
     books.bond_held_by(&chain, &terms, creditor)?;
-    assert_eq!(books.money.in_transit_to(borrower, FUNGIBLE), 1000);
-    take(&mut chain, borrower, &loan, vec![], &[money_faucet]).await?;
+    // The loan note is a payment to a RECIPIENT that names no account, not even to the issuer:
+    // its storage is a commitment to the target under a blinding. The issuer sees the amount
+    // in transit and learns the borrower when the borrower consumes the note.
+    assert_eq!(books.money.in_transit_to(borrower, FUNGIBLE), 0);
+    let [in_loan_note] = books.money.in_transit()[..] else {
+        anyhow::bail!("exactly the loan note must be in transit");
+    };
+    assert_eq!(
+        (
+            in_loan_note.kind,
+            in_loan_note.target,
+            in_loan_note.amount()
+        ),
+        (NoteKind::BlindedPayment, None, 1000)
+    );
+    let tx = consume_loan(&chain, borrower, &loan, &terms, &[money_faucet]).await?;
+    commit(&mut chain, &tx)?;
     books.check(&chain, "loan taken", 0)?;
+    assert_eq!(books.money.balance(borrower, FUNGIBLE), 1050);
+    let taken = books
+        .money
+        .consumed()
+        .last()
+        .context("the loan note was consumed")?;
+    assert_eq!(taken.consumed.map(|(_, account)| account), Some(borrower));
 
     // THE SECONDARY SALE: the bond moves in a private SWAP note the originator did not derive
     // --------------------------------------------------------------------------------------------

@@ -1,18 +1,35 @@
-// Check the desks' sign-in and seat in headless Chrome, with two visitors in separate browser
+// Check the desks' sign-in and seat in headless Chrome, with visitors in separate browser
 // contexts: a wrong password is refused the same way whatever the desk's state, a second
-// visitor gets neither the page nor the desk's actions, the seat is released on leaving and
-// when its holder's page stops polling, and a presenter takes a seat over. Needs Node 22 or later.
+// visitor gets neither the page nor the desk's actions, and a presenter takes a seat over.
 //
-//   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… CREDIT_SEAT_TIMEOUT_SECONDS=20 \
+// Nobody is signed out without asking. The seat's holder closes its page and stays away for
+// longer than the old timeout, comes back in a new browser window that has only its cookie,
+// and, if the script is told how, the desk's container is restarted: the holder still has the
+// seat each time, and the visitor who waits never gets it. The seat is given up by "Leave
+// desk" and by nothing else.
+//
+// Midenscan, at the `network` hostname, has no seat. It answers nobody without its own
+// password: the script asks for its front page and its GraphQL endpoint without credentials,
+// with the desk password, and, if CREDIT_EXPLORER_PASSWORD is set, with the right one. Needs
+// Node 22 or later.
+//
+//   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… \
 //     node seat.mjs 'https://{desk}.desk.localhost:8443' <directory for the browser profile>
 //
-// The passwords are read from the environment and never printed.
-import { spawn } from "node:child_process";
+// CREDIT_SEAT_AWAY_SECONDS is how long the holder stays away (75 by default: the seat used to
+// free itself after 60). CREDIT_SEAT_RESTART is a shell command that restarts the fund's desk,
+// for example `docker compose … restart credit-creditor-web`. Without it that check is skipped,
+// and the script says so. The passwords are read from the environment and never printed.
+import { execSync, spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import https from "node:https";
+import http from "node:http";
 
 const [pattern, out] = process.argv.slice(2);
 const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
-const timeout = Number(process.env.CREDIT_SEAT_TIMEOUT_SECONDS ?? 60);
+const away = Number(process.env.CREDIT_SEAT_AWAY_SECONDS ?? 75);
+const restart = process.env.CREDIT_SEAT_RESTART;
 if (!pattern || !out || !password || !presenter) throw new Error("usage: see the head of this file");
 const url = (desk) => pattern.replace("{desk}", desk);
 const port = 9348;
@@ -43,9 +60,11 @@ const send = (method, params = {}, sessionId) => new Promise((resolve, reject) =
   ws.send(JSON.stringify({ id, method, params, sessionId }));
 });
 
-/// A visitor with its own cookies: one page in a browser context of its own.
-async function visitor() {
+/// A visitor with its own cookies: one page in a browser context of its own. `cookie` is a
+/// cookie the visitor's browser kept from an earlier visit.
+async function visitor(cookie) {
   const { browserContextId } = await send("Target.createBrowserContext");
+  if (cookie) await send("Storage.setCookies", { cookies: [cookie], browserContextId });
   const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   await send("Page.enable", {}, sessionId);
@@ -61,6 +80,10 @@ async function visitor() {
     text,
     open: async (desk) => { await send("Page.navigate", { url: url(desk) + "/" }, sessionId); await sleep(2500); },
     away: () => send("Page.navigate", { url: "about:blank" }, sessionId),
+    shot: async (name) => {
+      const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }, sessionId);
+      writeFileSync(`${out}/seat-${name}.png`, Buffer.from(data, "base64"));
+    },
     cookies: async (desk) => (await send("Network.getCookies", { urls: [url(desk) + "/"] }, sessionId)).cookies,
     /// Fill the sign-in form and submit it. Returns how long the desk took to answer.
     signIn: async (name, secret) => {
@@ -105,6 +128,8 @@ try {
   await alice.open("fund");
   let page = await alice.text();
   expect("an unsigned visitor gets the sign-in and nothing from the backend", /Take this desk/.test(page) && !data(page));
+  expect("the sign-in page names the desk's party", /FIDC 1 \(first fund\)/.test(page));
+  await alice.shot("signin");
   const wrongFree = await alice.signIn("Alice", "not-the-password");
   const refusedFree = (await alice.text()).match(/That password was not accepted\./)?.[0];
   expect("a wrong password is refused, after a delay", Boolean(refusedFree) && wrongFree >= 1000);
@@ -115,6 +140,8 @@ try {
   expect("the session cookie is HttpOnly, SameSite=Strict and, over HTTPS, Secure",
     cookie.httpOnly && cookie.sameSite === "Strict" && cookie.secure === url("fund").startsWith("https"));
   expect("the cookie is named for this desk", cookie.name === "desk_session_fund");
+  expect("the cookie outlives the browser: it is no session cookie and lasts about 400 days",
+    cookie.session === false && cookie.expires - Date.now() / 1000 > 390 * 24 * 60 * 60);
 
   await alice.open("borrower");
   expect("a seat at one desk is no seat at another", /Take this desk/.test(await alice.text()));
@@ -171,20 +198,56 @@ try {
   const control = await alice.js(replay);
   expect("and with the holder's cookies it reaches the backend", /must be between 1 and/.test(control));
 
-  // release when the holder's page stops polling
+  // Nothing but its holder gives a seat up. The holder closes its page and stays away for
+  // longer than a seat used to last. The visitor who waits is still told who holds the desk.
   await alice.away();
-  console.log(`     the holder's page is closed; waiting up to ${timeout + 15}s for the seat`);
-  await bob.until("the seat frees itself and the waiting page shows it", (text) => /Take this desk/.test(text) && !/in use by/.test(text), timeout + 15);
+  console.log(`     the holder's page is closed; ${away}s pass`);
+  for (let waited = 0; waited < away; waited += 5) {
+    await sleep(5000);
+    page = await bob.text();
+    if (!/This desk is in use by Alice\./.test(page) || data(page)) throw new Error(`the seat was given up after ${waited + 5}s without its holder asking`);
+  }
+  expect(`the seat is still its holder's after ${away}s without a page`, true);
   await bob.signIn("Bob", password);
-  await bob.until("the next visitor takes the seat", (text) => /At this desk:\s*Bob/.test(text) && data(text));
+  expect("and the desk password still does not take it", /This desk is in use by Alice\./.test(await bob.text()));
   await alice.open("fund");
-  page = await alice.text();
-  expect("the earlier session no longer opens the desk", /This desk is in use by Bob\./.test(page) && !data(page));
+  await alice.until("the holder comes back to its desk without signing in again", (text) => /At this desk:\s*Alice/.test(text) && data(text), 20);
+
+  // The same browser after it was closed: a new window that has nothing but the kept cookie.
+  const kept = await visitor({ name: cookie.name, value: cookie.value, domain: cookie.domain, path: cookie.path,
+    secure: cookie.secure, httpOnly: cookie.httpOnly, sameSite: cookie.sameSite, expires: cookie.expires });
+  await kept.open("fund");
+  await kept.until("a browser that kept the cookie still holds the seat", (text) => /At this desk:\s*Alice/.test(text) && data(text), 20);
+
+  // A restart of the desk loses nothing: the seats are in the desk's own volume.
+  if (restart) {
+    execSync(restart, { stdio: "ignore" });
+    console.log("     the fund's desk was restarted");
+    for (let i = 0; i < 90; i++) {
+      await sleep(2000);
+      await alice.open("fund");
+      if (/At this desk|Take this desk|in use by/.test(await alice.text())) break;
+    }
+    page = await alice.text();
+    expect("after a restart of the desk its holder still has the seat", /At this desk:\s*Alice/.test(page) && data(page));
+    await bob.open("fund");
+    page = await bob.text();
+    expect("and everybody else is still kept out", /This desk is in use by Alice\./.test(page) && !data(page));
+  } else {
+    console.log("skip the restart of the desk: set CREDIT_SEAT_RESTART to a command that restarts it");
+  }
 
   // release on leaving
+  await alice.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Leave desk").click()`);
+  await alice.until("leaving frees the seat", (text) => /Take this desk/.test(text) && !data(text), 20);
+  await bob.until("and the waiting visitor's page shows the free desk by itself", (text) => /Take this desk/.test(text) && !/in use by/.test(text), 20);
+  await kept.open("fund");
+  expect("the session that left opens the desk for nobody any more", /Take this desk/.test(await kept.text()) && !data(await kept.text()));
+  await bob.signIn("Bob", password);
+  await bob.until("the next visitor takes the seat", (text) => /At this desk:\s*Bob/.test(text) && data(text));
   await bob.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Leave desk").click()`);
-  await bob.until("leaving frees the seat", (text) => /Take this desk/.test(text) && !data(text), 20);
-  await alice.until("and the waiting visitor's page shows the free desk by itself", (text) => /Take this desk/.test(text), 20);
+  await bob.until("and leaves it", (text) => /Take this desk/.test(text) && !data(text), 20);
+  await alice.open("fund");
 
   // presenter takeover
   await alice.signIn("Alice", password);
@@ -196,6 +259,34 @@ try {
   await bob.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Leave desk").click()`);
   await bob.until("the presenter leaves", (text) => /Take this desk/.test(text), 20);
 
+  // Midenscan behind the front door: nothing without its password, and the desk password is
+  // not its password.
+  const explorer = new URL(url("network"));
+  const explorerPassword = process.env.CREDIT_EXPLORER_PASSWORD;
+  const ask = (path, credentials, body) => new Promise((resolve, reject) => {
+    const local = explorer.hostname.endsWith(".localhost");
+    const request = (explorer.protocol === "https:" ? https : http).request({
+      // a name under .localhost is this machine, whatever the resolver says
+      host: local ? "127.0.0.1" : explorer.hostname, servername: explorer.hostname, port: explorer.port || undefined,
+      path, method: body ? "POST" : "GET", rejectUnauthorized: !local,
+      headers: {
+        Host: explorer.host,
+        ...(body && { "Content-Type": "application/json" }),
+        ...(credentials && { Authorization: "Basic " + Buffer.from(credentials).toString("base64") }),
+      },
+    }, (response) => { response.resume(); response.on("end", () => resolve(response.statusCode)); });
+    request.on("error", reject);
+    request.end(body);
+  });
+  const query = JSON.stringify({ query: "{__typename}" });
+  expect("Midenscan gives an unsigned visitor nothing", (await ask("/")) === 401 && (await ask("/graphql", null, query)) === 401);
+  expect("the desk password does not open Midenscan",
+    (await ask("/", "viewer:" + password)) === 401 && (await ask("/graphql", "viewer:" + presenter, query)) === 401);
+  if (explorerPassword) {
+    expect("its own password does", (await ask("/", "viewer:" + explorerPassword)) === 200 && (await ask("/graphql", "viewer:" + explorerPassword, query)) === 200);
+  } else {
+    console.log("skip Midenscan with its password: set CREDIT_EXPLORER_PASSWORD");
+  }
   console.log("seat passed");
 } finally {
   ws.close();

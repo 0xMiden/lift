@@ -17,10 +17,12 @@ import {
   Wallet,
 } from "lucide-react";
 import { participantApi } from "./api";
+import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
-import { AutoRefresh, Leave, SignIn, Step } from "./controls";
+import { AutoRefresh, Leave, SignIn, Step, Tabs } from "./controls";
 import { AccountLink, TransactionLink } from "./midenscan";
-import { leave, locked, signIn, standing } from "./seat";
+import { accent, names, tabIcon } from "./parties";
+import { durable, leave, locked, signIn, standing } from "./seat";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
 // it, the app serves every desk from the single backend that plays all roles.
@@ -28,64 +30,66 @@ export const only = process.env.CREDIT_DESK || null;
 const split = Boolean(only);
 
 // One desk per role. `roles` are the roles of the API's state the desk may read: a desk never
-// renders another role's part of the state.
+// renders another role's part of the state. A desk is named for its party (see ./parties).
 export const desks = {
   originator: {
-    name: "Originator",
+    name: names.originator,
     title: "Loan origination",
-    about: "Proposes loan terms, issues the bond (CCB) of an accepted loan through its network faucet, and follows who holds each bond.",
+    about: `Agrees loan terms with ${names.borrower}, issues the bond (CCB) of an accepted loan through its network faucet, asks a fund to finance it, and follows who holds each bond.`,
     roles: ["originator"],
     Icon: Landmark,
   },
   fund: {
-    name: "Fund (creditor)",
-    title: "Fund portfolio",
-    about: "Finances loans, holds their bonds, collects repayments and can sell a bond to the second investor.",
+    name: names.creditor,
+    title: "FIDC 1 portfolio",
+    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It is not told who borrows.`,
     roles: ["creditor"],
     Icon: Layers,
   },
   investor: {
-    name: "Second investor",
-    title: "Investor portfolio",
-    about: "A second fund. It can finance loans itself or buy a bond from the first fund before repayment.",
+    name: names.investor,
+    title: "FIDC 2 portfolio",
+    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It is not told who borrows.`,
     roles: ["investor"],
     Icon: Layers,
   },
   borrower: {
-    name: "Borrower",
+    name: names.borrower,
     title: "My credit",
-    about: "Accepts loan terms, takes the principal and repays it with interest.",
+    about: "Accepts loan terms, receives the principal and repays it with interest.",
     roles: ["borrower"],
     Icon: Wallet,
   },
   authority: {
-    name: "Stablecoin authority",
+    name: names.authority,
     title: "Stablecoin treasury",
     about: "Issues the stablecoin, blocks accounts, freezes or confiscates funds, re-mints, and follows every account's balance once it decrypts the chain.",
     roles: ["authority"],
     Icon: Banknote,
   },
   holder: {
-    name: "Account holder",
-    title: split ? "Holder account" : "Holder and recovery accounts",
+    name: names.holder,
+    title: split ? "Company B account" : "Company B and recovery accounts",
     about: split
-      ? "A public account, which the authority can block and seize from."
-      : "The public account the authority can block and seize from, and the recovery account that receives re-minted funds.",
+      ? "A public account, which the stablecoin issuer can block and seize from."
+      : "The public account the stablecoin issuer can block and seize from, and the recovery account that receives re-minted funds.",
     roles: split ? ["holder"] : ["holder", "recovery"],
     Icon: Wallet,
   },
   ...(split && {
     recovery: {
-      name: "Recovery account",
+      name: names.recovery,
       title: "Recovery account",
-      about: "The public account that receives what the authority re-mints after a confiscation.",
+      about: "The public account that receives what the stablecoin issuer re-mints after a confiscation.",
       roles: ["recovery"],
       Icon: Wallet,
     },
   }),
+  // With a backend per role, the network is looked at in Midenscan, which every account and
+  // transaction on a desk links to.
   ...(!split && {
     network: {
-      name: "Network",
+      name: names.network,
       title: "Network and timeline",
       about: "What anyone reads from the chain, every executed step with its transaction and block, and the demo's controls.",
       roles: ["network"],
@@ -94,16 +98,9 @@ export const desks = {
   }),
 };
 
-const names = {
-  originator: "Originator",
-  creditor: "Fund (creditor)",
-  investor: "Second investor",
-  borrower: "Borrower",
-  authority: "Stablecoin authority",
-  holder: "Account holder",
-  recovery: "Recovery account",
-  system: "Demo",
-};
+// The icon of a desk's browser tab: its colour and initial, or the logo where there is no desk.
+export const deskIcon = (desk) => tabIcon(desk, desks[desk]?.name) ?? logo.src;
+
 const loanActions = {
   "accept-terms": "Accept the terms",
   "issue-bond": "Issue the bond",
@@ -114,8 +111,30 @@ const loanActions = {
   "offer-sale": "Offer to the other fund",
   "buy-bond": "Buy the bond",
 };
+// The lists a desk sorts its loans into, by the stage its backend reports. The first is the
+// one a desk opens on: what is still in progress.
+const loanTabs = {
+  originator: [
+    { id: "progress", label: "In progress", stages: ["proposed", "issued"], empty: "No loan in progress" },
+    { id: "proposed", label: "Proposed", stages: ["proposed"], empty: "No loan waiting for its bond" },
+    { id: "issued", label: "Issued", stages: ["issued"], empty: "No bond issued and not yet repaid" },
+    { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+  ],
+  fund: [
+    { id: "progress", label: "In progress", stages: ["open"], empty: "No loan in progress" },
+    { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+    { id: "sold", label: "Sold", stages: ["sold"], empty: "No bond sold", optional: true },
+  ],
+  borrower: [
+    { id: "progress", label: "In progress", stages: ["open"], empty: "No loan in progress" },
+    { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+  ],
+};
 const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
+// What a wallet can spend: what it holds, less what the issuer froze or confiscated. The
+// faucet's record of those is public. Without it, what the wallet holds.
+const walletBalance = (view) => (view.availableBalance == null ? view.balance : BigInt(view.availableBalance));
 function short(id) {
   return id && id.length > 20 ? id.slice(0, 10) + "…" + id.slice(-6) : id;
 }
@@ -128,6 +147,8 @@ function Fact({ label, children }) {
     </div>
   );
 }
+// Every technical value a desk shows (an account, note, transaction or bond ID) goes through
+// here, so that a later, plainer view has one place to change.
 function Identifier({ value }) {
   return <code className="identifier">{value}</code>;
 }
@@ -177,8 +198,10 @@ function bondPlace(bond) {
   }
 }
 
-function Loan({ loan, role, submit }) {
+function Loan({ loan, role, submit, automatic }) {
   const sale = loan.sale;
+  // an account that claims by itself takes the loan note without a click
+  const actions = loan.actions.filter((name) => !(automatic && name === "take-loan"));
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -192,7 +215,7 @@ function Loan({ loan, role, submit }) {
             <code>{short(loan.id)}</code>
           </div>
         </div>
-        <span className={"pill " + (loan.actions.length ? "ready" : "")}>{loan.status}</span>
+        <span className={"pill " + (actions.length ? "ready" : "")}>{loan.status}</span>
       </div>
       <div className="record-main">
         <div>
@@ -221,18 +244,21 @@ function Loan({ loan, role, submit }) {
         )}
       </div>
       <details>
-        <summary>Terms</summary>
+        <summary>{loan.borrower ? "Terms" : "Details"}</summary>
         <dl className="details">
           <Fact label="Bond identifier">
             <Identifier value={loan.id} />
           </Fact>
-          <Fact label="Borrower account">
-            <AccountLink value={loan.borrower} />
-          </Fact>
-          <Fact label="Creditor account">
+          {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
+          {loan.borrower && (
+            <Fact label="Borrower account">
+              <AccountLink value={loan.borrower} />
+            </Fact>
+          )}
+          <Fact label="Fund account">
             <AccountLink value={loan.creditor} />
           </Fact>
-          <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>
+          {loan.accepted != null && <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
           {loan.bondStatus && <Fact label="Bond in the faucet's public record">{loan.bondStatus}</Fact>}
           {loan.bond?.account && (
             <Fact label={loan.bond.state === "held" ? "Holder's account" : "Last account to hold it"}>
@@ -242,7 +268,10 @@ function Loan({ loan, role, submit }) {
           {loan.bond?.block != null && <Fact label="Last change seen in block">{quantity.format(loan.bond.block)}</Fact>}
         </dl>
       </details>
-      {loan.actions.map((name) => (
+      {actions.length < loan.actions.length && (
+        <p className="hint">This account takes the loan by itself, as it claims every note addressed to it.</p>
+      )}
+      {actions.map((name) => (
         <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
           {name === "offer-sale" && (
             <label>
@@ -257,18 +286,28 @@ function Loan({ loan, role, submit }) {
 }
 
 function Loans({ view, role, submit, empty }) {
-  return (
-    <section aria-label="Loans">
-      <Heading>Loans</Heading>
-      {view.loans.length ? (
+  const kind = role === "originator" ? "originator" : role === "borrower" ? "borrower" : "fund";
+  const tabs = loanTabs[kind]
+    .map((tab) => ({ ...tab, loans: view.loans.filter((loan) => tab.stages.includes(loan.stage)) }))
+    .filter((tab) => !tab.optional || tab.loans.length > 0)
+    .map(({ id, label, loans, empty: none }) => ({
+      id,
+      label,
+      count: loans.length,
+      panel: loans.length ? (
         <div className="records">
-          {view.loans.map((loan) => (
-            <Loan key={loan.id} loan={loan} role={role} submit={submit} />
+          {loans.map((loan) => (
+            <Loan key={loan.id} loan={loan} role={role} submit={submit} automatic={view.autoClaim === true} />
           ))}
         </div>
       ) : (
-        <Empty Icon={FileText}>{empty}</Empty>
-      )}
+        <Empty Icon={FileText}>{view.loans.length ? none : empty}</Empty>
+      ),
+    }));
+  return (
+    <section aria-label="Loans">
+      <Heading>Loans</Heading>
+      <Tabs tabs={tabs} label="Loans by stage" />
     </section>
   );
 }
@@ -277,21 +316,50 @@ function Loans({ view, role, submit, empty }) {
 function WalletPanel({ view, role, submit, targets, title }) {
   const claim = action(view, "claim");
   const pay = action(view, "pay");
+  const balance = walletBalance(view);
+  const automatic = view.autoClaim === true;
+  const toggle = action(view, automatic ? "manual-claim" : "auto-claim");
+  const busy = toggle?.reason?.startsWith("A step is running") ? toggle.reason : null;
   return (
     <section aria-label={title}>
       <Heading>{title}</Heading>
       <div className="panel">
+        <div className="switch-row">
+          <span className={"pill " + (automatic ? "ready" : "")} role="status">
+            Automatic claiming: {automatic ? "on" : "off"}
+          </span>
+          <span className="hint">
+            {automatic
+              ? "Notes addressed to this account are claimed by themselves, a few seconds after they arrive."
+              : "Notes addressed to this account wait until they are claimed here."}
+          </span>
+          <Step
+            submit={submit}
+            name={automatic ? "manual-claim" : "auto-claim"}
+            label={automatic ? "Switch to claiming by hand" : "Switch to automatic claiming"}
+            fields={{ actor: role }}
+            reason={busy}
+            secondary
+          />
+        </div>
         {view.unclaimed.length > 0 && (
           <p>
             Notes addressed to this account and not yet claimed:{" "}
-            {view.unclaimed.map((note) => `${units(note.amount)} (${short(note.note)})`).join(", ")}
+            {view.unclaimed.map((note, index) => (
+              <span key={note.note}>
+                {index > 0 && ", "}
+                {units(note.amount)} (<Identifier value={short(note.note)} />)
+              </span>
+            ))}
           </p>
         )}
-        <Step submit={submit} name="claim" label="Claim received notes" fields={{ actor: role }} reason={claim.reason} secondary />
+        {!automatic && (
+          <Step submit={submit} name="claim" label="Claim received notes" fields={{ actor: role }} reason={claim.reason} secondary />
+        )}
         <Step submit={submit} name="pay" label="Send in a private note" fields={{ actor: role }} reason={pay.reason}>
           <label>
             Amount
-            <input type="number" name="amount" min="1" defaultValue={view.balance || ""} required />
+            <input type="number" name="amount" min="1" defaultValue={balance ? String(balance) : ""} required />
           </label>
           <label>
             To
@@ -310,7 +378,8 @@ function WalletPanel({ view, role, submit, targets, title }) {
   );
 }
 
-function Hero({ Icon, label, amount, foot }) {
+function Hero({ Icon, label, amount, foot, restrictions }) {
+  const value = <div className="amount">{amount}</div>;
   return (
     <div className="hero">
       <span className="engraving" aria-hidden="true" />
@@ -319,12 +388,33 @@ function Hero({ Icon, label, amount, foot }) {
           <Icon size={18} />
           {label}
         </div>
-        <div className="amount">{amount}</div>
+        {restrictions ? (
+          <div className="balance-with-restrictions">
+            {value}
+            {restrictions}
+          </div>
+        ) : value}
         <div className="hero-foot">{foot}</div>
       </div>
     </div>
   );
 }
+
+// Next to what a wallet holds: what of it is available, and what the issuer froze or
+// confiscated, if anything.
+function walletRestrictions(view) {
+  if (view.availableBalance == null) return null;
+  const frozen = BigInt(view.frozenAmount ?? 0);
+  const confiscated = BigInt(view.confiscatedAmount ?? 0);
+  return (
+    <span className="balance-restrictions">
+      <span>Available {units(BigInt(view.availableBalance))}</span>
+      {frozen > 0n && <span>Frozen {units(frozen)}</span>}
+      {confiscated > 0n && <span>Confiscated {units(confiscated)}</span>}
+    </span>
+  );
+}
+
 function Account({ title, children }) {
   return (
     <div className="account">
@@ -339,9 +429,9 @@ function Account({ title, children }) {
 
 // Terms the presenter can fill in with one click. The first is the protocol test's loan.
 const examples = [
-  { label: "1,000 at 5% from the fund", principal: 1000, interest: 5, creditor: "creditor" },
-  { label: "500 at 4% from the fund", principal: 500, interest: 4, creditor: "creditor" },
-  { label: "250 at 12% from the second investor", principal: 250, interest: 12, creditor: "investor" },
+  { label: "1,000 at 5% from FIDC 1", principal: 1000, interest: 5, creditor: "creditor" },
+  { label: "500 at 4% from FIDC 1", principal: 500, interest: 4, creditor: "creditor" },
+  { label: "250 at 12% from FIDC 2", principal: 250, interest: 12, creditor: "investor" },
 ];
 
 function Originator({ view, submit, example }) {
@@ -352,7 +442,7 @@ function Originator({ view, submit, example }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay off-chain between the three parties" />
+        <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay off-chain, between the originator and the borrower" />
         <Account title="Originator details">
           <Fact label="Account ID">
             <AccountLink value={view.account} />
@@ -366,10 +456,10 @@ function Originator({ view, submit, example }) {
         <Heading>Propose a loan</Heading>
         <div className="panel">
           <p>
-            Every loan starts here. The terms are assumed to have been agreed between the originator, the borrower and
-            the fund outside the system. Entering them sends them to the borrower and the chosen fund, off-chain;
-            nothing goes on-chain until the borrower accepts and the bond is issued. The originator's account, its bond
-            faucet, the stablecoin and a random salt complete the terms.
+            Every loan starts here. Entering the terms sends them to the borrower, off-chain. Nothing goes on-chain
+            until the borrower accepts and the bond is issued. The chosen fund hears of the loan only once the borrower
+            accepted, and then gets the amounts and where to pay the principal, without the borrower's account. The
+            originator's account, its bond faucet, the stablecoin and a random salt complete the terms.
           </p>
           <Step
             key={`${principal}-${interest}-${creditor}`}
@@ -429,7 +519,13 @@ function Party({ view, role, submit, targets, Icon }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Icon} label="Stablecoin balance" amount={units(view.balance)} foot="From this account's own private state" />
+        <Hero
+          Icon={Icon}
+          label="Stablecoin balance"
+          amount={units(view.balance)}
+          foot="From this account's own private state"
+          restrictions={walletRestrictions(view)}
+        />
         <Account title="Account details">
           <Fact label="Account ID">
             <AccountLink value={view.account} />
@@ -440,11 +536,20 @@ function Party({ view, role, submit, targets, Icon }) {
           )}
         </Account>
       </section>
+      {role !== "borrower" && (
+        <div className="notice">
+          <Eye size={17} />
+          A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
+          pays the principal into a private note for a recipient the originator and the borrower agreed on. It
+          recognizes the repayment by what the note holds, whoever sends it. A fund and the borrower exchange no message
+          and do not pay each other by name: the originator stands between them.
+        </div>
+      )}
       <Loans
         view={view}
         role={role}
         submit={submit}
-        empty={role === "investor" ? "No loan proposed or offered to this fund yet" : "No loan proposed to this account yet"}
+        empty={role === "borrower" ? "No loan proposed to this account yet" : "No loan to finance and no bond offered to this fund yet"}
       />
       <WalletPanel view={view} role={role} submit={submit} targets={targets} title="Payments outside a loan" />
     </>
@@ -456,7 +561,13 @@ function PublicAccount({ view, role, submit }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Wallet} label="Stablecoin balance" amount={units(view.balance)} foot="A public account: its balance is readable on-chain" />
+        <Hero
+          Icon={Wallet}
+          label="Stablecoin balance"
+          amount={units(view.balance)}
+          foot="A public account: its balance is readable on-chain"
+          restrictions={walletRestrictions(view)}
+        />
         <Account title="Account details">
           <Fact label="Account ID">
             <AccountLink value={view.account} />
@@ -469,21 +580,36 @@ function PublicAccount({ view, role, submit }) {
 }
 
 function Holder({ holder, recovery, submit }) {
+  const recoveryBalance = units(recovery.balance);
+  const recoveryRestrictions = walletRestrictions(recovery);
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Wallet} label="Holder's stablecoin balance" amount={units(holder.balance)} foot="A public account: its balance is readable on-chain" />
+        <Hero
+          Icon={Wallet}
+          label="Company B's stablecoin balance"
+          amount={units(holder.balance)}
+          foot="A public account: its balance is readable on-chain"
+          restrictions={walletRestrictions(holder)}
+        />
         <Account title="Accounts">
-          <Fact label="Holder account">
+          <Fact label="Company B account">
             <AccountLink value={holder.account} />
           </Fact>
           <Fact label="Recovery account">
             <AccountLink value={recovery.account} />
           </Fact>
-          <Fact label="Recovery balance">{units(recovery.balance)}</Fact>
+          <Fact label="Recovery balance">
+            {recoveryRestrictions ? (
+              <span className="balance-with-restrictions">
+                <span>{recoveryBalance}</span>
+                {recoveryRestrictions}
+              </span>
+            ) : recoveryBalance}
+          </Fact>
         </Account>
       </section>
-      <WalletPanel view={holder} role="holder" submit={submit} targets={[]} title="Holder's wallet" />
+      <WalletPanel view={holder} role="holder" submit={submit} targets={[]} title="Company B's wallet" />
       <WalletPanel view={recovery} role="recovery" submit={submit} targets={[]} title="Recovery account's wallet" />
     </>
   );
@@ -519,10 +645,18 @@ function Authority({ view, submit }) {
   const tracking = view.tracking;
   const totals = view.totals;
   const busy = (candidate) => (candidate.reason?.startsWith("A step is running") ? candidate.reason : null);
+  // Amounts come as decimal strings where a number could lose digits.
   const rows = [
     ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
     ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo", actions: [] })),
-  ];
+  ].map((row) => {
+    // what the account holds: by the ledger once the chain is decrypted, or on-chain if public
+    const held = row.heldAmount ?? row.balance ?? row.publicBalance;
+    const frozen = BigInt(row.frozenAmount ?? row.frozen);
+    const confiscated = BigInt(row.confiscatedAmount ?? row.confiscated);
+    const available = held == null ? null : BigInt(held) - frozen - confiscated;
+    return { ...row, frozen, confiscated, available: available != null && available < 0n ? 0n : available };
+  });
   const balance = (row) => {
     if (row.balance != null) return units(row.balance);
     return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Not decrypted";
@@ -585,6 +719,7 @@ function Authority({ view, submit }) {
                 <th className="number" title="Sent to the account in a note it has not claimed yet">In transit to it</th>
                 <th className="number" title="Part of the balance the authority has frozen for now. It cannot be spent until it is released">Frozen</th>
                 <th className="number" title="Part of the balance the authority seized. It stays in the account and cannot be spent">Confiscated</th>
+                <th className="number" title="What the account can spend: its balance, less what is frozen or confiscated">Available</th>
                 <th />
               </tr>
             </thead>
@@ -598,8 +733,9 @@ function Authority({ view, submit }) {
                   </td>
                   <td className="number">{balance(row)}</td>
                   <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozenAmount == null ? row.frozen : BigInt(row.frozenAmount))}</td>
+                  <td className="number">{units(row.frozen)}</td>
                   <td className="number">{units(row.confiscated)}</td>
+                  <td className="number">{units(row.available)}</td>
                   <td>
                     <div className="row-actions">
                       {row.actions.includes("block") && (
@@ -638,23 +774,31 @@ function Authority({ view, submit }) {
                     <td className="number">{units(totals.inTransitUnnamed)}</td>
                     <td className="number" />
                     <td className="number" />
+                    <td className="number" />
                     <td />
                   </tr>
                 )}
+                {/* the totals are of what the accounts hold, which is what the line below adds up */}
                 <tr>
                   <td>
                     <b>Total</b>
                   </td>
                   <td className="number">{units(totals.held)}</td>
                   <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0))}</td>
+                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0n))}</td>
                   <td className="number">{units(totals.confiscated)}</td>
+                  <td className="number" />
                   <td />
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
+        <p className="reconciliation">
+          No more than an account holds can be confiscated. For a private account the authority knows that only from
+          the decrypted ledger, so it has to decrypt and catch up first. Freezing more than a private account holds is
+          allowed: the faucet then also freezes what the account receives later.
+        </p>
         {totals && (
           <p className="reconciliation">
             <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
@@ -730,6 +874,17 @@ function Authority({ view, submit }) {
   );
 }
 
+// A step of the timeline in words: the backend labels a step by its internal role, as in
+// `creditor-fills-issue-note`, and the page puts the party's name there.
+const stepActors = { ...names, issuer: names.authority, "other-fund": names.investor, faucet: "The network faucet" };
+function stepLabel(label) {
+  const actor = Object.keys(stepActors)
+    .sort((one, other) => other.length - one.length)
+    .find((candidate) => label.startsWith(candidate + "-"));
+  const words = (text) => text.replaceAll("-", " ");
+  return actor ? `${stepActors[actor]}: ${words(label.slice(actor.length + 1))}` : words(label);
+}
+
 function Network({ view, state, submit }) {
   const reset = state.system.actions[0];
   const events = [...state.log].reverse();
@@ -762,7 +917,7 @@ function Network({ view, state, submit }) {
               <span className="tile">{event.kind === "rejected" ? <CircleAlert size={18} /> : <ArrowDownLeft size={18} />}</span>
               <div>
                 <h3>
-                  {event.label}{" "}
+                  {stepLabel(event.label)}{" "}
                   <span className={"pill " + (event.kind === "rejected" ? "warn" : event.kind === "network" ? "sealed" : "")}>
                     {event.kind === "network" ? "Executed by the network" : event.kind === "rejected" ? "Rejected" : "Transaction"}
                   </span>
@@ -843,11 +998,13 @@ async function load() {
   }
 }
 
-function Shell({ name, online, synced, seat, gated, children }) {
+function Shell({ desk, name, online, synced, seat, gated, children }) {
   return (
-    <>
+    // the desk's colour, for everything inside: the band, the hero, the buttons
+    <div className="desk" data-desk={desk ?? "index"} style={accent(desk)}>
       <AutoRefresh seconds={2} />
       <header>
+        <div className="band" aria-hidden="true" />
         <div className="bar">
           <Brand />
           <span className="divider" />
@@ -878,7 +1035,7 @@ function Shell({ name, online, synced, seat, gated, children }) {
           desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
           network.{" "}
           {locked()
-            ? "One person at a time holds this desk's seat."
+            ? `One person at a time holds this desk's seat, until they leave the desk or a presenter takes it over.${durable() ? "" : " The seats are kept in memory only: restarting this desk frees its seat."}`
             : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine's loopback only."}
         </footer>
       ) : (
@@ -888,7 +1045,7 @@ function Shell({ name, online, synced, seat, gated, children }) {
           transaction on the network. The scenario lives in memory: restarting the backend starts a fresh one.
         </footer>
       )}
-    </>
+    </div>
   );
 }
 
@@ -912,7 +1069,7 @@ function Status({ state, roles, all }) {
       {phase === "failed" && (
         <div className="notice failed" role="alert">
           <CircleAlert size={17} />
-          The scenario could not be provisioned: {state.error} Start a fresh scenario at the Network desk.
+          The scenario could not be provisioned: {state.error} Start a fresh scenario at the network desk.
         </div>
       )}
       {!running && last && (
@@ -948,7 +1105,7 @@ function Gate({ access, enter }) {
           <p>
             <LogIn size={15} />{" "}
             {taken
-              ? "The desk frees itself when its holder leaves or closes the page. A presenter can take it over with the presenter password."
+              ? "The desk stays with its holder until they leave it. A presenter can take it over with the presenter password."
               : "Sign in with your name and the demo password to take this desk. One person holds a desk at a time."}
           </p>
           {/* a new form when the seat changes hands, so an old answer does not linger */}
@@ -973,11 +1130,11 @@ export default async function CreditDesk({ desk, example }) {
     await leave(desk);
     revalidatePath("/", "layout");
   }
-  // The page's own refresh is the sign that the seat's holder is still there.
-  const access = await standing(desk, true);
+  // A seat is held until its holder leaves or a presenter takes it. Nothing here times it out.
+  const access = await standing(desk);
   if (access.mode === "signin" || access.mode === "occupied") {
     return (
-      <Shell name={name} online={false} synced={null} gated>
+      <Shell desk={desk} name={name} online={false} synced={null} gated>
         <div className="page-heading">
           <h1>{title}</h1>
         </div>
@@ -1016,7 +1173,7 @@ export default async function CreditDesk({ desk, example }) {
   const syncs = view ? roles.map((role) => view[role]?.sync).filter(Boolean) : [];
   const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
   return (
-    <Shell name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }}>
+    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
@@ -1038,13 +1195,13 @@ export default async function CreditDesk({ desk, example }) {
       {state && <Status state={state} roles={roles} all={desk === "network"} />}
       {view && desk === "originator" && <Originator view={view.originator} submit={submit} example={example} />}
       {view && desk === "fund" && (
-        <Party view={view.creditor} role="creditor" submit={submit} targets={["borrower", "investor"]} Icon={Layers} />
+        <Party view={view.creditor} role="creditor" submit={submit} targets={["investor"]} Icon={Layers} />
       )}
       {view && desk === "investor" && (
-        <Party view={view.investor} role="investor" submit={submit} targets={["borrower", "creditor"]} Icon={Layers} />
+        <Party view={view.investor} role="investor" submit={submit} targets={["creditor"]} Icon={Layers} />
       )}
       {view && desk === "borrower" && (
-        <Party view={view.borrower} role="borrower" submit={submit} targets={["creditor", "investor"]} Icon={Wallet} />
+        <Party view={view.borrower} role="borrower" submit={submit} targets={[]} Icon={Wallet} />
       )}
       {state?.undelivered > 0 && (
         <div className="notice" role="status">
@@ -1070,7 +1227,7 @@ export default async function CreditDesk({ desk, example }) {
                     <ArrowDownLeft size={18} />
                   </span>
                   <div>
-                    <h3>{event.label}</h3>
+                    <h3>{stepLabel(event.label)}</h3>
                     {event.transaction ? <TransactionLink value={event.transaction} /> : <Identifier value={event.detail} />}
                   </div>
                   <span className="block">Block {quantity.format(event.block)}</span>
@@ -1103,12 +1260,12 @@ export async function DeskIndex() {
       </div>
       <p className="lede">
         One desk per role. Open each in its own window: a desk shows only what its role knows and can do, and follows the
-        chain by itself. Every loan starts at the Originator desk.
+        chain by itself. Every loan starts at the desk of {names.originator}.
       </p>
       {state && <Status state={state} roles={[]} all={false} />}
       <div className="desks">
         {Object.entries(desks).map(([path, { name, about, Icon }]) => (
-          <a href={"/" + path} key={path}>
+          <a href={"/" + path} key={path} style={accent(path)}>
             <article className="record">
               <div className="record-name">
                 <span className="tile">

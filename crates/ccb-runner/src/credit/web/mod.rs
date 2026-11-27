@@ -115,6 +115,10 @@ pub enum Action {
     BuyBond,
     Pay,
     Claim,
+    /// The wallet consumes the notes addressed to its account by itself. The default.
+    AutoClaim,
+    /// The wallet consumes them only when its holder asks.
+    ManualClaim,
     Mint,
     Block,
     Unblock,
@@ -138,7 +142,7 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::ProposeLoan,
         Self::IssueBond,
         Self::AcceptTerms,
@@ -150,6 +154,8 @@ impl Action {
         Self::BuyBond,
         Self::Pay,
         Self::Claim,
+        Self::AutoClaim,
+        Self::ManualClaim,
         Self::Mint,
         Self::Block,
         Self::Unblock,
@@ -175,6 +181,8 @@ impl Action {
             Self::BuyBond => "buy-bond",
             Self::Pay => "pay",
             Self::Claim => "claim",
+            Self::AutoClaim => "auto-claim",
+            Self::ManualClaim => "manual-claim",
             Self::Mint => "mint",
             Self::Block => "block",
             Self::Unblock => "unblock",
@@ -194,7 +202,7 @@ impl Action {
             Self::ProposeLoan | Self::IssueBond => &[Role::Originator],
             Self::AcceptTerms | Self::TakeLoan | Self::Repay => &[Role::Borrower],
             Self::FundLoan | Self::AcceptRepayment | Self::OfferSale | Self::BuyBond => &FUNDS,
-            Self::Pay | Self::Claim => &HOLDERS,
+            Self::Pay | Self::Claim | Self::AutoClaim | Self::ManualClaim => &HOLDERS,
             Self::Mint
             | Self::Block
             | Self::Unblock
@@ -236,6 +244,8 @@ impl Action {
             Self::BuyBond => "Buy the bond",
             Self::Pay => "Send stablecoins",
             Self::Claim => "Claim received notes",
+            Self::AutoClaim => "Claim automatically",
+            Self::ManualClaim => "Claim by hand",
             Self::Mint => "Mint",
             Self::Block => "Block",
             Self::Unblock => "Unblock",
@@ -253,14 +263,17 @@ impl Action {
     fn summary(self) -> &'static str {
         match self {
             Self::ProposeLoan => {
-                "Sends the terms to the borrower and the chosen fund, off-chain. Nothing goes \
-                 on-chain."
+                "Sends the terms to the borrower, off-chain. Nothing goes on-chain, and the \
+                 chosen fund hears of the loan only once the borrower accepted."
             }
             Self::IssueBond => {
                 "Sends a public MINT note to the network NFT faucet, which mints the bond into \
                  the private issue SWAP note."
             }
-            Self::AcceptTerms => "Tells the originator that the borrower accepts, off-chain.",
+            Self::AcceptTerms => {
+                "Tells the originator that the borrower accepts, off-chain. The originator then \
+                 tells the fund of the loan, without the borrower."
+            }
             Self::TakeLoan => "Consumes the loan note the borrower found on-chain.",
             Self::Repay => {
                 "Sends principal plus interest in a private repayment SWAP note that asks for \
@@ -268,7 +281,7 @@ impl Action {
             }
             Self::FundLoan => {
                 "Fills the issue note: takes the bond and pays the principal into a private \
-                 loan note for the borrower."
+                 loan note for the RECIPIENT the originator and the borrower agreed on."
             }
             Self::AcceptRepayment => {
                 "Fills the repayment note: takes the repayment and sends the bond to the faucet \
@@ -276,7 +289,7 @@ impl Action {
             }
             Self::OfferSale => {
                 "Puts the bond into a private SWAP note that asks for the price, and sends the \
-                 other fund the terms off-chain."
+                 other fund the amounts of the loan off-chain."
             }
             Self::BuyBond => {
                 "Fills the sale note: takes the bond and pays the price to the seller in a \
@@ -287,6 +300,13 @@ impl Action {
                  whether it executes."
             }
             Self::Claim => "Consumes the notes addressed to this account.",
+            Self::AutoClaim => {
+                "From now on this account consumes the notes addressed to it by itself: mints, \
+                 payments and, for the borrower, the loan note."
+            }
+            Self::ManualClaim => {
+                "From now on this account consumes the notes addressed to it only when asked."
+            }
             Self::Mint => "Has the faucet mint stablecoins into a public note for an account.",
             Self::Block => "Puts an account on the faucet's blocklist.",
             Self::Unblock => "Takes an account off the blocklist.",
@@ -340,6 +360,10 @@ impl Action {
         let mut request = Request::new(self, actor);
         let party = snapshot.party(actor);
         let balance = party.and_then(|party| party.balance).unwrap_or(0);
+        // What the account can spend: what it holds, less what the issuer froze or confiscated.
+        // A desk shows it as "Available". Without the faucet's record, what it holds.
+        let restricted = party.and_then(|party| party.restrictions);
+        let available = party.and_then(PartyView::available).unwrap_or(balance);
         let amount = |given: Option<u64>, what: &str, most: u64| match given {
             Some(amount) if (1..=most).contains(&amount) => Ok(amount),
             Some(amount) => Err(format!(
@@ -353,11 +377,18 @@ impl Action {
         };
         let holds = |needed: u64, what: &str| {
             needs(
-                balance >= needed,
-                &format!(
-                    "The {} holds {balance} stablecoins and the {what} is {needed}.",
-                    actor.name()
-                ),
+                available >= needed,
+                &match restricted {
+                    Some(_) if available != balance => format!(
+                        "{} has {available} stablecoins available of the {balance} it holds, \
+                         and the {what} is {needed}.",
+                        actor.label()
+                    ),
+                    _ => format!(
+                        "{} holds {balance} stablecoins and the {what} is {needed}.",
+                        actor.label()
+                    ),
+                },
             )
         };
 
@@ -370,7 +401,7 @@ impl Action {
             Some(
                 party
                     .and_then(|party| party.loan(id))
-                    .ok_or_else(|| format!("The {} knows no loan {id}.", actor.name()))?,
+                    .ok_or_else(|| format!("{} knows no loan {id}.", actor.label()))?,
             )
         } else {
             None
@@ -389,10 +420,16 @@ impl Action {
                 role(&params.borrower, &[Role::Borrower], "borrower")?;
             }
             (Self::AcceptTerms, Some(loan)) => {
-                needs(!loan.accepted, "The borrower already accepted these terms.")?;
+                needs(
+                    loan.accepted != Some(true),
+                    "The borrower already accepted these terms.",
+                )?;
             }
             (Self::IssueBond, Some(loan)) => {
-                needs(loan.accepted, "The borrower has not accepted the terms.")?;
+                needs(
+                    loan.accepted == Some(true),
+                    "The borrower has not accepted the terms.",
+                )?;
                 needs(
                     loan.bond_status == Some("not issued"),
                     "The bond was already issued.",
@@ -455,11 +492,16 @@ impl Action {
             }
             (Self::Pay, _) => {
                 holds(1, "least to send")?;
-                request.amount = amount(params.amount, "amount", balance)?;
+                request.amount = amount(params.amount, "amount", available)?;
                 // without a target the payment goes to an account outside the demo
                 if params.target.is_some() {
                     let target = role(&params.target, &HOLDERS, "target")?;
                     needs(target != actor, "An account cannot pay itself.")?;
+                    needs(
+                        actor.knows(target),
+                        "A fund and the borrower do not pay each other directly. The \
+                         originator stands between them.",
+                    )?;
                     request.target = Some(target);
                 }
             }
@@ -467,6 +509,16 @@ impl Action {
                 needs(
                     party.is_some_and(|party| !party.unclaimed.is_empty()),
                     "No unclaimed note is addressed to this account.",
+                )?;
+            }
+            (Self::AutoClaim | Self::ManualClaim, _) => {
+                let automatic = party.and_then(|party| party.auto_claim) == Some(true);
+                needs(
+                    automatic != (self == Self::AutoClaim),
+                    match automatic {
+                        true => "This account already claims by itself.",
+                        false => "This account already claims only when asked.",
+                    },
                 )?;
             }
             (Self::Mint, _) => {
@@ -497,9 +549,34 @@ impl Action {
                                 "Block the account first, so that its balance cannot change.",
                             )?;
                         }
-                        let most = customer.public_balance.map_or(MAX_AMOUNT, |balance| {
+                        // What the account holds: on-chain for a public account, and for a
+                        // private one in the ledger the issuer keeps once it decrypts.
+                        let tracking = &snapshot.authority.tracking;
+                        let ledger = customer
+                            .balance
+                            .filter(|_| tracking.decrypting && tracking.caught_up)
+                            .map(|balance| u64::try_from(balance).unwrap_or(0));
+                        let held = customer.public_balance.or(ledger);
+                        let unrestricted = |balance: u64| {
                             balance.saturating_sub(customer.frozen + customer.confiscated)
-                        });
+                        };
+                        let most = match (self, held) {
+                            (_, Some(balance)) if customer.public_balance.is_some() => {
+                                unrestricted(balance)
+                            }
+                            // The faucet would confiscate any amount, also more than the
+                            // account holds, and the re-mint would then create stablecoins.
+                            (Self::Confiscate, Some(balance)) => unrestricted(balance),
+                            (Self::Confiscate, None) => {
+                                return Err("The authority does not know what this private \
+                                            account holds. Decrypt the chain first and wait \
+                                            until the ledger has caught up."
+                                    .into());
+                            }
+                            // Freezing more than a private account holds is allowed: the
+                            // faucet then also freezes what the account receives later.
+                            _ => MAX_AMOUNT,
+                        };
                         needs(
                             most > 0,
                             "All of the account's balance is already restricted.",
@@ -565,6 +642,30 @@ impl Request {
             amount: 0,
             percent: 0,
         }
+    }
+}
+
+/// The step `wallet` takes by itself now, if it claims by itself: consuming the notes it was
+/// told about, or `loan_to_take`, the loan whose note the borrower found on-chain. Each is a
+/// note that names this account and nobody else, so consuming it is no decision.
+fn auto_step(wallet: &Wallet, loan_to_take: Option<Word>) -> Option<Request> {
+    if !wallet.claims_now() {
+        return None;
+    }
+    if !wallet.inbox.is_empty() {
+        return Some(Request::new(Action::Claim, wallet.role));
+    }
+    loan_to_take.map(|loan| Request {
+        loan: Some(loan),
+        ..Request::new(Action::TakeLoan, wallet.role)
+    })
+}
+
+/// The label of a step an account took by itself.
+fn auto_label(action: Action) -> &'static str {
+    match action {
+        Action::TakeLoan => "Take the loan (automatic)",
+        _ => "Claim received notes (automatic)",
     }
 }
 
@@ -712,6 +813,25 @@ impl Desk {
         Ok((&mut self.net, wallet))
     }
 
+    /// The step an account that claims by itself takes now, if any: consuming the notes it
+    /// was told about, or, for the borrower, the loan note it found on-chain.
+    fn auto_step(&self) -> Option<Request> {
+        HOLDERS.into_iter().find_map(|role| {
+            let wallet = match role {
+                Role::Creditor => &self.creditor.wallet,
+                Role::Investor => &self.investor.wallet,
+                Role::Borrower => &self.borrower.wallet,
+                Role::Holder => &self.holder,
+                _ => &self.recovery,
+            };
+            let loan = match role {
+                Role::Borrower => self.borrower.loan_to_take(),
+                _ => None,
+            };
+            auto_step(wallet, loan)
+        })
+    }
+
     fn fund(&mut self, role: Role) -> Result<(&mut Net, &mut Fund)> {
         let fund = match role {
             Role::Creditor => &mut self.creditor,
@@ -721,10 +841,19 @@ impl Desk {
         Ok((&mut self.net, fund))
     }
 
-    /// Hand each message to its recipient. This is all one role ever gets from another.
+    /// Hand each message to its recipient. This is all one role ever gets from another. A
+    /// recipient's answer is delivered the same way.
     async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
         let tip = self.net.tip().await?.as_u32();
-        for Envelope { from, to, message } in outbox {
+        let mut outbox = std::collections::VecDeque::from(outbox);
+        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
+            anyhow::ensure!(
+                Message::allowed(message.kind(), from, to),
+                "{} may not send a {} message to {}",
+                from.label(),
+                message.kind(),
+                to.label()
+            );
             self.delivered.push(Delivered {
                 from,
                 to,
@@ -733,7 +862,9 @@ impl Desk {
                 block: tip,
             });
             match (to, message) {
-                (Role::Originator, message) => self.originator.receive(from, message)?,
+                (Role::Originator, message) => {
+                    outbox.extend(self.originator.receive(from, message)?);
+                }
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
                 (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
                 (Role::Investor, message) => self.investor.receive(from, message, tip)?,
@@ -804,6 +935,10 @@ impl Desk {
             Action::Claim => {
                 let (net, wallet) = self.wallet(actor)?;
                 (wallet.claim(net).await?, vec![])
+            }
+            Action::AutoClaim | Action::ManualClaim => {
+                let (_, wallet) = self.wallet(actor)?;
+                (wallet.set_auto_claim(action == Action::AutoClaim), vec![])
             }
             Action::Mint => {
                 let to = target(self)?;
@@ -887,31 +1022,35 @@ impl Desk {
             self.originator.view()
         };
         party(&mut snapshot, Role::Originator, tip, view.await);
+
+        // A wallet shows what it holds also when the faucet cannot be read: its restrictions are
+        // then unknown. The authority's view is of the faucet and fails without it.
+        let stablecoin = self.authority.stablecoin.faucet(&self.net).await;
+        let faucet = || {
+            stablecoin
+                .as_ref()
+                .map_err(|error| anyhow::anyhow!("Could not read the stablecoin faucet: {error:#}"))
+        };
         for fund in [&mut self.creditor, &mut self.investor] {
             let role = fund.wallet.role;
             let view = async {
                 fund.wallet.actor.client.sync_state().await?;
                 fund.observe(&self.net, tip).await?;
-                fund.view().await
+                fund.view(stablecoin.as_ref().ok()).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
-            self.borrower.view().await
+            self.borrower.view(stablecoin.as_ref().ok()).await
         };
         party(&mut snapshot, Role::Borrower, tip, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
-                Ok(PartyView {
-                    account: wallet.id().to_hex(),
-                    balance: Some(wallet.balance().await?),
-                    loans: vec![],
-                    unclaimed: wallet.unclaimed(),
-                })
+                wallet.view(stablecoin.as_ref().ok(), vec![]).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
@@ -920,7 +1059,7 @@ impl Desk {
         let view: Result<AuthorityView> = async {
             self.authority.stablecoin.issuer.client.sync_state().await?;
             self.authority.observe(&self.net, tip).await?;
-            self.authority.view(&self.net, tip).await
+            self.authority.view(&self.net, tip, faucet()?).await
         }
         .await;
         let sync = snapshot.sync.entry(Role::Authority).or_default();
@@ -1073,10 +1212,19 @@ impl Service {
                     Ok(Some(request)) => request,
                     Ok(None) => return,
                     Err(_) => {
-                        // nothing to do: keep every role current with the chain
+                        // nothing to do: keep every role current with the chain, and let an
+                        // account that claims by itself take what is addressed to it
                         if let Some(desk) = &mut desk {
                             let snapshot = desk.refresh().await;
                             self.lock().snapshot = snapshot;
+                            if let Some(request) = desk.auto_step()
+                                && self.begin_auto(&request)
+                            {
+                                let confirmed = self.perform(desk, &request).await;
+                                if let Ok((_, wallet)) = desk.wallet(request.actor) {
+                                    wallet.claimed_by_itself(confirmed);
+                                }
+                            }
                         }
                         continue;
                     }
@@ -1085,22 +1233,44 @@ impl Service {
                     // the next scenario replaces this one
                     break;
                 };
-                desk.net.scope = request.action.name().to_owned();
-                let done = desk.run(&request).await;
-                // A failed action can still have confirmed transactions, so read the state
-                // again whatever happened.
-                let snapshot = desk.refresh().await;
-                let (outcome, message) = match done {
-                    Ok(Done::Confirmed(message)) => ("confirmed", message),
-                    Ok(Done::Rejected(message)) => ("rejected", message),
-                    Err(error) => ("failed", format!("{error:#}")),
-                };
-                if outcome == "failed" {
-                    eprintln!("{} failed: {message}", request.action.name());
-                }
-                self.finish(outcome, message, Some((snapshot, desk)));
+                self.perform(desk, &request).await;
             }
         }
+    }
+
+    /// Mark a step an account takes by itself as running, unless a step somebody asked for
+    /// is running or waiting: one transaction at a time, and the person goes first.
+    fn begin_auto(&self, request: &Request) -> bool {
+        let mut inner = self.lock();
+        if inner.running.is_some() {
+            return false;
+        }
+        inner.running = Some(Running {
+            action: request.action.name(),
+            role: request.actor.name(),
+            label: auto_label(request.action),
+            started_at: now(),
+        });
+        true
+    }
+
+    /// Execute one step and record how it ended. Returns whether it was confirmed.
+    async fn perform(&self, desk: &mut Desk, request: &Request) -> bool {
+        desk.net.scope = request.action.name().to_owned();
+        let done = desk.run(request).await;
+        // A failed action can still have confirmed transactions, so read the state again
+        // whatever happened.
+        let snapshot = desk.refresh().await;
+        let (outcome, message) = match done {
+            Ok(Done::Confirmed(message)) => ("confirmed", message),
+            Ok(Done::Rejected(message)) => ("rejected", message),
+            Err(error) => ("failed", format!("{error:#}")),
+        };
+        if outcome == "failed" {
+            eprintln!("{} failed: {message}", request.action.name());
+        }
+        self.finish(outcome, message, Some((snapshot, desk)));
+        outcome == "confirmed"
     }
 
     pub fn router(self: Arc<Self>) -> Router {
@@ -1199,10 +1369,10 @@ fn presets() -> Value {
             "test": "credit_issuance_and_repayment",
             "steps": [
                 "originator: propose-loan principal=1000 interestPercent=5 creditor=creditor",
-                "borrower: accept-terms",
+                "borrower: accept-terms (the originator then tells the fund, without the borrower)",
                 "originator: issue-bond",
-                "creditor: fund-loan",
-                "borrower: take-loan",
+                "creditor: fund-loan (pays the principal to a note RECIPIENT)",
+                "borrower: take-loan (by itself, unless it claims by hand)",
                 "borrower: repay",
                 "creditor: accept-repayment",
             ],
@@ -1215,9 +1385,9 @@ fn presets() -> Value {
                 "holder: pay amount=200 (rejected: account is blocked)",
                 "authority: confiscate target=holder amount=300",
                 "authority: remint",
-                "recovery: claim",
+                "recovery: claim (by itself, unless it claims by hand)",
                 "authority: unblock target=holder",
-                "holder: pay amount=201 (rejected: exceeds the unrestricted balance)",
+                "holder: pay amount=201 (refused: 200 of its 500 are available)",
                 "holder: pay amount=200",
                 "authority: decrypt (the holder keeps the 300 it cannot spend)",
             ],
@@ -1226,11 +1396,12 @@ fn presets() -> Value {
             "name": "tracking",
             "test": "issuer_tracks_private_stablecoin_transfers",
             "steps": [
-                "creditor: pay target=borrower amount=1000",
-                "authority: decrypt (1000 left the creditor and is in transit to the borrower)",
-                "borrower: claim (the authority sees the borrower's balance grow)",
-                "borrower: pay target=creditor amount=1050",
-                "creditor: claim",
+                "investor: manual-claim (so that the payment stays in transit)",
+                "creditor: pay target=investor amount=1000",
+                "authority: decrypt (1000 left the creditor and is in transit to the investor)",
+                "investor: claim (the authority sees the investor's balance grow)",
+                "investor: pay target=creditor amount=1050",
+                "creditor: claim (by itself, unless it claims by hand)",
             ],
         },
         {
@@ -1284,12 +1455,24 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
 
     if role == Role::Authority {
         let authority = &snapshot.authority;
+        // Keep the treasury's balance calculation exact for amounts above JavaScript's safe integer range.
+        let account_amounts =
+            |mut value: Value, held: Option<i128>, frozen: u64, confiscated: u64| {
+                value["heldAmount"] = json!(held.map(|amount| amount.to_string()));
+                value["frozenAmount"] = json!(frozen.to_string());
+                value["confiscatedAmount"] = json!(confiscated.to_string());
+                value
+            };
         let customers: Vec<Value> = authority
             .customers
             .iter()
             .map(|customer| {
-                let mut value = json!(customer);
-                value["frozenAmount"] = json!(customer.frozen.to_string());
+                let held = customer
+                    .balance
+                    .map(i128::from)
+                    .or_else(|| customer.public_balance.map(i128::from));
+                let mut value =
+                    account_amounts(json!(customer), held, customer.frozen, customer.confiscated);
                 value["actions"] = [
                     Action::Block,
                     Action::Unblock,
@@ -1311,10 +1494,23 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                 value
             })
             .collect();
+        let others: Vec<Value> = authority
+            .others
+            .iter()
+            .map(|account| {
+                account_amounts(
+                    json!(account),
+                    Some(i128::from(account.balance)),
+                    account.frozen,
+                    account.confiscated,
+                )
+            })
+            .collect();
         let mut view = json!(authority);
         view["role"] = json!(role);
         view["sync"] = json!(snapshot.sync.get(&role));
         view["customers"] = json!(customers);
+        view["others"] = json!(others);
         // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and
         // no note of the NFT faucet, and no role sends it a message.
         view["loans"] = Value::Null;
@@ -1353,11 +1549,23 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
             ..Params::default()
         },
         _ => Params {
-            amount: party.balance.filter(|balance| *balance > 0),
+            // what the page offers to send: all the account can spend
+            amount: party
+                .available()
+                .or(party.balance)
+                .filter(|amount| *amount > 0),
             ..Params::default()
         },
     };
     let mut value = json!(party);
+    if let (Some(available), Some((frozen, confiscated))) = (party.available(), party.restrictions)
+    {
+        let frozen = frozen.as_u64();
+        let confiscated = confiscated.as_u64();
+        value["availableBalance"] = json!(available.to_string());
+        value["frozenAmount"] = json!(frozen.to_string());
+        value["confiscatedAmount"] = json!(confiscated.to_string());
+    }
     value["role"] = json!(role);
     value["sync"] = json!(snapshot.sync.get(&role));
     value["actions"] = json!(actions(&defaults));
@@ -1433,6 +1641,8 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use miden_protocol::asset::AssetAmount;
+
     use super::{
         views::{AuthorityView, CustomerView, LoanView, PartyView, SaleView},
         *,
@@ -1550,8 +1760,8 @@ mod tests {
                 .request(&snapshot, &on_loan("borrower"))
                 .is_ok()
         );
-        the_loan(&mut snapshot, Role::Borrower).accepted = true;
-        the_loan(&mut snapshot, Role::Originator).accepted = true;
+        the_loan(&mut snapshot, Role::Borrower).accepted = Some(true);
+        the_loan(&mut snapshot, Role::Originator).accepted = Some(true);
         assert!(
             Action::AcceptTerms
                 .request(&snapshot, &on_loan("borrower"))
@@ -1657,6 +1867,231 @@ mod tests {
         );
     }
 
+    /// The terms name the borrower, so only the borrower gets them. A fund is told of a loan
+    /// by the originator alone, in a message of its own kind, and what a fund shows of a loan
+    /// has neither the borrower nor whether it accepted.
+    #[test]
+    fn a_fund_never_gets_the_terms() {
+        for fund in FUNDS {
+            for sender in Role::ALL {
+                assert!(!Message::allowed("terms", sender, fund));
+                assert_eq!(
+                    Message::allowed("funding", sender, fund),
+                    sender == Role::Originator
+                );
+            }
+        }
+        assert!(Message::allowed("terms", Role::Originator, Role::Borrower));
+        assert!(!Message::allowed(
+            "funding",
+            Role::Originator,
+            Role::Borrower
+        ));
+
+        let view = serde_json::to_value(LoanView {
+            creditor: "0xfund".into(),
+            ..loan()
+        })
+        .unwrap();
+        assert!(view.get("borrower").is_none() && view.get("accepted").is_none());
+        let view = serde_json::to_value(LoanView {
+            borrower: Some("0xborrower".into()),
+            accepted: Some(false),
+            ..loan()
+        })
+        .unwrap();
+        assert_eq!(view["borrower"], "0xborrower");
+        assert_eq!(view["accepted"], false);
+    }
+
+    /// What an account can spend is what it holds less what the issuer froze or confiscated.
+    /// Paying, funding, buying and repaying are bounded by that, and the reason names both
+    /// numbers the desk shows. Without the faucet's record, by what the account holds.
+    #[test]
+    fn spending_is_bounded_by_the_available_amount() {
+        let mut snapshot = ready();
+        let restrict = |snapshot: &mut Snapshot, role, frozen: u64, confiscated: u64| {
+            snapshot.parties.get_mut(&role).unwrap().restrictions = Some((
+                AssetAmount::new(frozen).unwrap(),
+                AssetAmount::new(confiscated).unwrap(),
+            ));
+        };
+        let pay = |snapshot: &Snapshot, amount| {
+            let params = Params {
+                actor: Some("holder".into()),
+                amount: Some(amount),
+                ..Params::default()
+            };
+            Action::Pay.request(snapshot, &params).map(|_| ())
+        };
+        // the holder holds 500
+        assert!(pay(&snapshot, 500).is_ok());
+        restrict(&mut snapshot, Role::Holder, 100, 300);
+        assert!(pay(&snapshot, 100).is_ok());
+        assert_eq!(
+            pay(&snapshot, 101).unwrap_err(),
+            "The amount must be between 1 and 100, not 101."
+        );
+        let view = role_json(&snapshot, Role::Holder, false);
+        let offered = view["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["name"] == "pay")
+            .unwrap();
+        assert_eq!(offered["available"], true, "{offered}");
+        restrict(&mut snapshot, Role::Holder, 200, 300);
+        assert_eq!(
+            pay(&snapshot, 1).unwrap_err(),
+            "Company B (account holder) has 0 stablecoins available of the 500 it holds, and \
+             the least to send is 1."
+        );
+
+        // the fund holds 1,000 and the loan's principal is 1,000
+        the_loan(&mut snapshot, Role::Creditor).issue_note_seen = true;
+        let fund = on_loan("creditor");
+        assert!(Action::FundLoan.request(&snapshot, &fund).is_ok());
+        restrict(&mut snapshot, Role::Creditor, 1, 0);
+        assert_eq!(
+            Action::FundLoan.request(&snapshot, &fund).unwrap_err(),
+            "FIDC 1 (first fund) has 999 stablecoins available of the 1000 it holds, and the \
+             principal is 1000."
+        );
+    }
+
+    /// The issuer confiscates no more than an account holds. It reads a public account's
+    /// balance on-chain. A private account's it knows only from its ledger, so it confiscates
+    /// from one only while it decrypts and has caught up. Freezing more than a private account
+    /// holds stays allowed: the faucet then freezes what the account receives later.
+    #[test]
+    fn a_confiscation_is_bounded_by_what_the_account_holds() {
+        let mut snapshot = ready();
+        snapshot.authority.customers.push(CustomerView {
+            role: Role::Creditor,
+            account: String::new(),
+            public_balance: None,
+            blocked: true,
+            frozen: 100,
+            confiscated: 0,
+            balance: None,
+            in_transit: None,
+        });
+        let on = |amount| Params {
+            target: Some("creditor".into()),
+            amount: Some(amount),
+            ..Params::default()
+        };
+        fn fund(snapshot: &mut Snapshot) -> &mut CustomerView {
+            snapshot.authority.customers.last_mut().unwrap()
+        }
+        let confiscate = |snapshot: &Snapshot, amount| {
+            Action::Confiscate
+                .request(snapshot, &on(amount))
+                .map(|_| ())
+        };
+        // not decrypting: the authority does not know what the fund holds
+        assert!(
+            confiscate(&snapshot, 1)
+                .unwrap_err()
+                .starts_with("The authority does not know what this private account holds.")
+        );
+        // decrypting, but the ledger is behind the chain
+        snapshot.authority.tracking.decrypting = true;
+        fund(&mut snapshot).balance = Some(1000);
+        assert!(confiscate(&snapshot, 1).is_err());
+        snapshot.authority.tracking.caught_up = true;
+        assert!(confiscate(&snapshot, 900).is_ok());
+        assert_eq!(
+            confiscate(&snapshot, 1500).unwrap_err(),
+            "The amount must be between 1 and 900, not 1500."
+        );
+        fund(&mut snapshot).confiscated = 900;
+        assert_eq!(
+            confiscate(&snapshot, 1).unwrap_err(),
+            "All of the account's balance is already restricted."
+        );
+        // freezing more than it holds is allowed for a private account, with or without ledger
+        assert!(Action::Freeze.request(&snapshot, &on(5000)).is_ok());
+        snapshot.authority.tracking.decrypting = false;
+        assert!(Action::Freeze.request(&snapshot, &on(5000)).is_ok());
+        // a public account's balance is on-chain: both are bounded by it, as before
+        let holder = |amount| Params {
+            target: Some("holder".into()),
+            amount: Some(amount),
+            ..Params::default()
+        };
+        assert!(Action::Freeze.request(&snapshot, &holder(500)).is_ok());
+        assert!(Action::Freeze.request(&snapshot, &holder(501)).is_err());
+    }
+
+    /// A fund and the borrower do not pay each other by name. The two funds do, and anybody
+    /// pays the account holder or an outside account.
+    #[test]
+    fn a_fund_and_the_borrower_do_not_pay_each_other() {
+        let snapshot = ready();
+        let pay = |actor: &str, target: Option<&str>| {
+            let params = Params {
+                actor: Some(actor.into()),
+                target: target.map(str::to_owned),
+                amount: Some(1),
+                ..Params::default()
+            };
+            Action::Pay.request(&snapshot, &params).map(|_| ())
+        };
+        for (actor, target) in [
+            ("creditor", "borrower"),
+            ("investor", "borrower"),
+            ("borrower", "creditor"),
+            ("borrower", "investor"),
+        ] {
+            assert!(
+                pay(actor, Some(target))
+                    .unwrap_err()
+                    .starts_with("A fund and the borrower do not pay each other directly."),
+                "{actor} to {target}"
+            );
+        }
+        for (actor, target) in [
+            ("creditor", Some("investor")),
+            ("investor", Some("creditor")),
+            ("creditor", Some("holder")),
+            ("borrower", Some("holder")),
+            ("holder", Some("borrower")),
+            ("borrower", None),
+            ("creditor", None),
+        ] {
+            assert_eq!(pay(actor, target), Ok(()), "{actor} to {target:?}");
+        }
+    }
+
+    /// An account claims by itself by default, and its holder can switch that off and on.
+    #[test]
+    fn an_account_claims_by_itself_unless_told_not_to() {
+        let mut snapshot = ready();
+        let holder = Params {
+            actor: Some("holder".into()),
+            ..Params::default()
+        };
+        let set = |snapshot: &mut Snapshot, automatic| {
+            snapshot.parties.get_mut(&Role::Holder).unwrap().auto_claim = Some(automatic);
+        };
+        set(&mut snapshot, true);
+        assert!(Action::ManualClaim.request(&snapshot, &holder).is_ok());
+        assert_eq!(
+            Action::AutoClaim.request(&snapshot, &holder).unwrap_err(),
+            "This account already claims by itself."
+        );
+        set(&mut snapshot, false);
+        assert!(Action::AutoClaim.request(&snapshot, &holder).is_ok());
+        assert!(Action::ManualClaim.request(&snapshot, &holder).is_err());
+        // the originator and the authority hold no stablecoins
+        let originator = Params {
+            actor: Some("originator".into()),
+            ..Params::default()
+        };
+        assert!(Action::AutoClaim.request(&snapshot, &originator).is_err());
+    }
+
     #[test]
     fn only_the_holder_of_the_bond_sells_it() {
         let mut snapshot = ready();
@@ -1718,17 +2153,48 @@ mod tests {
     }
 
     #[test]
-    fn authority_customer_json_keeps_exact_frozen_decimal() {
+    fn authority_customer_json_keeps_exact_balance_amounts() {
+        const HELD: i64 = 18_014_398_509_482_013;
         const FROZEN: u64 = 9_007_199_254_740_993;
+        const CONFISCATED: u64 = 9_007_199_254_740_995;
 
         let mut snapshot = ready();
-        snapshot.authority.customers[0].frozen = FROZEN;
+        let holder = &mut snapshot.authority.customers[0];
+        holder.balance = Some(HELD);
+        holder.frozen = FROZEN;
+        holder.confiscated = CONFISCATED;
 
         let view = role_json(&snapshot, Role::Authority, false);
         let customer = &view["customers"][0];
 
+        assert_eq!(customer["heldAmount"].as_str(), Some("18014398509482013"));
         assert_eq!(customer["frozen"].as_u64(), Some(FROZEN));
         assert_eq!(customer["frozenAmount"].as_str(), Some("9007199254740993"));
+        assert_eq!(
+            customer["confiscatedAmount"].as_str(),
+            Some("9007199254740995")
+        );
+    }
+
+    #[test]
+    fn party_json_keeps_the_balance_and_restrictions_exact() {
+        const HELD: u64 = 27_021_597_764_222_985;
+        const FROZEN: u64 = 9_007_199_254_740_993;
+        const CONFISCATED: u64 = 9_007_199_254_740_995;
+
+        let mut snapshot = ready();
+        let holder = snapshot.parties.get_mut(&Role::Holder).unwrap();
+        holder.balance = Some(HELD);
+        holder.restrictions = Some((
+            AssetAmount::new(FROZEN).unwrap(),
+            AssetAmount::new(CONFISCATED).unwrap(),
+        ));
+
+        let view = role_json(&snapshot, Role::Holder, false);
+        assert_eq!(view["balance"].as_u64(), Some(HELD));
+        assert_eq!(view["availableBalance"].as_str(), Some("9007199254740997"));
+        assert_eq!(view["frozenAmount"].as_str(), Some("9007199254740993"));
+        assert_eq!(view["confiscatedAmount"].as_str(), Some("9007199254740995"));
     }
 
     #[test]

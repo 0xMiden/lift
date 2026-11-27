@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useTransition } from "react";
+import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, RefreshCw } from "lucide-react";
 
@@ -115,5 +115,36 @@ export function Leave({ submit }) {
     <form action={submit}>
       <button className="refresh">Leave desk</button>
     </form>
+  );
+}
+
+// Lists under tabs with a count each. The chosen tab is this component's own state, so it
+// stays chosen while the page reloads its data around it. `tabs` are { id, label, count,
+// panel }, with the panel rendered on the server.
+export function Tabs({ tabs, label }) {
+  const [chosen, choose] = useState(tabs[0].id);
+  const current = tabs.find((tab) => tab.id === chosen) ?? tabs[0];
+  return (
+    <div className="tabs">
+      <div className="tablist" role="tablist" aria-label={label}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`tab-${tab.id}`}
+            aria-selected={tab.id === current.id}
+            aria-controls={`panel-${tab.id}`}
+            onClick={() => choose(tab.id)}
+          >
+            {tab.label}
+            <span className="count">{tab.count}</span>
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`panel-${current.id}`} aria-labelledby={`tab-${current.id}`}>
+        {current.panel}
+      </div>
+    </div>
   );
 }

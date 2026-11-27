@@ -3,6 +3,8 @@ FROM rust:1.99.1-bookworm AS build
 # Use Gateway's indexer with the same block decoder as the LIFT node and SDK.
 ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d65c140d48eaa4dbf /src/
 WORKDIR /src
+# node-next.patch changes gateway-fm/midenscan-indexer, whose LICENSE goes into the image below,
+# to decode the blocks of the node revision this repository pins.
 COPY node-next.patch Cargo.lock /tmp/
 RUN git apply /tmp/node-next.patch && cp /tmp/Cargo.lock Cargo.lock
 

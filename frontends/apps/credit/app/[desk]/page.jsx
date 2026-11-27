@@ -1,11 +1,11 @@
 import { notFound } from "next/navigation";
-import CreditDesk, { desks, only } from "@lift/desk/credit";
+import CreditDesk, { deskIcon, desks, only } from "@lift/desk/credit";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }) {
   const { desk } = await params;
-  return { title: `${desks[desk]?.name ?? "Credit demo"} · LIFT` };
+  return { title: `${desks[desk]?.name ?? "Credit demo"} · LIFT`, icons: { icon: deskIcon(desk) } };
 }
 
 // One standalone page per desk. A desk shows only what its role knows and can do.

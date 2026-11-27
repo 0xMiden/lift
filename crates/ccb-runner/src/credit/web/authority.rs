@@ -14,7 +14,11 @@ use drex_credit::{
     issuer::{blocklist_note, confiscate_note, supply_restriction_note},
     tracker::{FUNGIBLE, Movement, NoteKind, Tracker},
 };
-use miden_protocol::{account::AccountId, asset::AssetAmount, transaction::OutputNote};
+use miden_protocol::{
+    account::{Account, AccountId},
+    asset::AssetAmount,
+    transaction::OutputNote,
+};
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 
 use super::{
@@ -130,10 +134,10 @@ impl Authority {
             block: net.tip().await?.as_u32(),
         });
         let done = Done::Confirmed(format!(
-            "The faucet minted {amount} stablecoins into public note {} for the {}, which has \
-             yet to claim it.",
+            "The faucet minted {amount} stablecoins into public note {} for {}, which has yet \
+             to claim it.",
             note.id(),
-            to.0.name()
+            to.0.label()
         ));
         Ok((
             done,
@@ -166,9 +170,9 @@ impl Authority {
         )?;
         let block = self.stablecoin.issuer_note(net, label, &note).await?;
         Ok(Done::Confirmed(format!(
-            "The faucet {} the {} in block {block}.",
+            "The faucet {} {} in block {block}.",
             if blocked { "blocked" } else { "unblocked" },
-            target.0.name()
+            target.0.label()
         )))
     }
 
@@ -202,8 +206,8 @@ impl Authority {
         )?;
         let block = self.stablecoin.issuer_note(net, label, &note).await?;
         Ok(Done::Confirmed(format!(
-            "The faucet {verb} {amount} stablecoins for the {} in block {block}.",
-            role.name()
+            "The faucet {verb} {amount} stablecoins for {} in block {block}.",
+            role.label()
         )))
     }
 
@@ -228,9 +232,9 @@ impl Authority {
             .await?;
         self.pending_remint += amount;
         Ok(Done::Confirmed(format!(
-            "The faucet confiscated {amount} of the {}'s stablecoins in block {block}. They \
+            "The faucet confiscated {amount} of the stablecoins of {} in block {block}. They \
              left the token supply and stay in its vault, unspendable.",
-            target.0.name()
+            target.0.label()
         )))
     }
 
@@ -311,14 +315,13 @@ impl Authority {
 
     /// The issuer's view: the faucet's public storage, the public state of public accounts,
     /// and its ledger.
-    pub async fn view(&self, net: &Net, tip: u32) -> Result<AuthorityView> {
-        let faucet = self.stablecoin.faucet(net).await?;
-        let supply = token_supply(&faucet)?.as_u64();
+    pub async fn view(&self, net: &Net, tip: u32, faucet: &Account) -> Result<AuthorityView> {
+        let supply = token_supply(faucet)?.as_u64();
         let ledger = self.ledger.as_ref();
         let mut customers = Vec::new();
         let mut confiscated_total = 0;
         for (role, account) in &self.customers {
-            let (frozen, confiscated) = restricted_amounts(&faucet, *account)?;
+            let (frozen, confiscated) = restricted_amounts(faucet, *account)?;
             confiscated_total += confiscated.as_u64();
             let public_balance = match account.is_public() {
                 true => Some(
@@ -334,7 +337,7 @@ impl Authority {
                 role: *role,
                 account: account.to_hex(),
                 public_balance,
-                blocked: is_blocked(&faucet, *account)?,
+                blocked: is_blocked(faucet, *account)?,
                 frozen: frozen.as_u64(),
                 confiscated: confiscated.as_u64(),
                 balance: ledger.map(|ledger| ledger.balance(*account, FUNGIBLE)),
@@ -349,13 +352,13 @@ impl Authority {
             let known = |account: AccountId| self.customers.iter().any(|(_, id)| *id == account);
             let mut named = 0;
             for (account, _, balance) in ledger.balances().filter(|(id, ..)| !known(*id)) {
-                let (frozen, confiscated) = restricted_amounts(&faucet, account)?;
+                let (frozen, confiscated) = restricted_amounts(faucet, account)?;
                 confiscated_total += confiscated.as_u64();
                 others.push(OtherAccountView {
                     account: account.to_hex(),
                     balance,
                     in_transit: ledger.in_transit_to(account, FUNGIBLE),
-                    blocked: is_blocked(&faucet, account)?,
+                    blocked: is_blocked(faucet, account)?,
                     frozen: frozen.as_u64(),
                     confiscated: confiscated.as_u64(),
                 });

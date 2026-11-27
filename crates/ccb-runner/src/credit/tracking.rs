@@ -1,7 +1,11 @@
-//! `issuer_tracks_private_stablecoin_transfers`: the issuer follows the principal and the
-//! repayment in private P2ID notes between private accounts.
+//! `issuer_tracks_private_stablecoin_transfers`: the issuer follows a payment and the payment
+//! back in private P2ID notes between private accounts.
 //!
-//! A block holds only the new commitments to the creditor's and the borrower's states. The
+//! The protocol's test pays a loan's principal from the creditor to the borrower this way and
+//! the repayment back. In this repository a fund and the borrower never pay each other by
+//! account, so the same transfers run between two funds, with the test's amounts.
+//!
+//! A block holds only the new commitments to the fund's and the other fund's states. The
 //! stablecoin faucet's send policy attaches the details of every private note holding the
 //! stablecoin, encrypted to the issuer's public key. Of all observers of the chain, only the
 //! issuer learns what a note holds and which nullifier it has: it sees the out-flow from the
@@ -30,49 +34,49 @@ const INTEREST_PERCENT: u8 = 5;
 pub(super) async fn run(net: &mut Net) -> Result<()> {
     let principal = AssetAmount::new(PRINCIPAL)?;
     let interest = compute_interest(principal, INTEREST_PERCENT)?;
-    let repayment_amount = (principal + interest)?;
+    let return_amount = (principal + interest)?;
 
-    // SETUP: the creditor holds the principal and the borrower the interest
+    // SETUP: the fund holds the amount it will pay and the other fund what it adds when it pays back
     // --------------------------------------------------------------------------------------------
 
     let issuer = net.wallet("issuer", AccountType::Private).await?;
-    let mut creditor = net.wallet("creditor", AccountType::Private).await?;
-    let mut borrower = net.wallet("borrower", AccountType::Private).await?;
-    let fees = net.fund(&[issuer.id, creditor.id, borrower.id]).await?;
-    let [issuer_fees, creditor_fees, borrower_fees] = fees.as_slice() else {
+    let mut fund = net.wallet("fund", AccountType::Private).await?;
+    let mut other_fund = net.wallet("other-fund", AccountType::Private).await?;
+    let fees = net.fund(&[issuer.id, fund.id, other_fund.id]).await?;
+    let [issuer_fees, fund_fees, other_fund_fees] = fees.as_slice() else {
         bail!("the distributor must fund three wallets");
     };
     // the issuer's ledger starts before its faucet exists
     let first = net.tip().await?.as_u32();
     let mut stablecoin = Stablecoin::deploy(net, issuer, issuer_fees.clone()).await?;
     let mut ledger = Tracker::new(stablecoin.faucet_id, first);
-    ledger.know(creditor.id);
-    ledger.know(borrower.id);
+    ledger.know(fund.id);
+    ledger.know(other_fund.id);
     let stablecoin_id = stablecoin.asset_id();
     let principal_asset = stablecoin.asset(principal.as_u64())?;
-    let repayment_asset = stablecoin.asset(repayment_amount.as_u64())?;
+    let return_asset = stablecoin.asset(return_amount.as_u64())?;
 
     let minted = stablecoin
-        .mint(net, "mint-principal", creditor.id, principal.as_u64())
+        .mint(net, "mint-to-fund", fund.id, principal.as_u64())
         .await?;
     net.claim(
-        "creditor-claims-fees-and-principal",
-        &mut creditor,
-        &[creditor_fees.clone(), minted],
+        "fund-claims-fees-and-mint",
+        &mut fund,
+        &[fund_fees.clone(), minted],
     )
     .await?;
     let minted = stablecoin
-        .mint(net, "mint-interest", borrower.id, interest.as_u64())
+        .mint(net, "mint-to-other-fund", other_fund.id, interest.as_u64())
         .await?;
     let funded = net
         .claim(
-            "borrower-claims-fees-and-interest",
-            &mut borrower,
-            &[borrower_fees.clone(), minted],
+            "other-fund-claims-fees-and-mint",
+            &mut other_fund,
+            &[other_fund_fees.clone(), minted],
         )
         .await?;
 
-    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    let wallets = [("fund", &fund), ("other fund", &other_fund)];
     check_ledger(net, &stablecoin, &mut ledger, funded.block, &wallets, 0).await?;
 
     // From here on the issuer uses only its decryption key and the public RPC.
@@ -81,50 +85,52 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         next: funded.block + 1,
     };
 
-    // STEP 1: the creditor funds the borrower with the principal in a private P2ID note
+    // STEP 1: the fund pays the other fund in a private P2ID note
     // --------------------------------------------------------------------------------------------
 
-    let note = stablecoin.payment(creditor.id, borrower.id, principal.as_u64())?;
-    let request = send_request(std::slice::from_ref(&note), creditor.id, &[])?;
-    let sent = net
-        .submit("creditor-sends-principal", &mut creditor, request)
-        .await?;
-    net.verify_private_update(&creditor, sent.block).await?;
-    // the creditor shares the details of the note with the borrower off-chain
-    let loan_note = sealed_by(&note, &sent.result)?;
+    let note = stablecoin.payment(fund.id, other_fund.id, principal.as_u64())?;
+    let request = send_request(std::slice::from_ref(&note), fund.id, &[])?;
+    let sent = net.submit("fund-sends-payment", &mut fund, request).await?;
+    net.verify_private_update(&fund, sent.block).await?;
+    // the fund shares the details of the note with the other fund off-chain
+    let payment_note = sealed_by(&note, &sent.result)?;
 
-    // STEP 2: the issuer decrypts the loan note in the new block
+    // STEP 2: the issuer decrypts the payment note in the new block
     // --------------------------------------------------------------------------------------------
 
-    // Anyone sees in the block that the creditor's account changed and that it created a
+    // Anyone sees in the block that the fund's account changed and that it created a
     // private note, but only the account's new commitment and the note's header and
     // attachments. The issuer decrypts the attachment, which it accepts only if the decrypted
-    // details recompute the note's ID: it learns the amount the creditor sent, and computes the
+    // details recompute the note's ID: it learns the amount the fund sent, and computes the
     // nullifier that consuming the note will reveal.
-    let (loan_block, loan_on_chain, loan_details) =
+    let (payment_block, payment_on_chain, payment_details) =
         issuer_view.single_new_note(net, sent.block).await?;
-    check("issuer found the loan note's block", loan_block, sent.block)?;
     check(
-        "issuer read the principal",
-        loan_details.assets().clone(),
+        "issuer found the payment note's block",
+        payment_block,
+        sent.block,
+    )?;
+    check(
+        "issuer read the payment",
+        payment_details.assets().clone(),
         NoteAssets::new(vec![principal_asset.into()])?,
     )?;
     check(
-        "decrypted details recompute the loan note's ID",
-        loan_details.note_id(loan_on_chain.metadata()),
-        loan_on_chain.id(),
+        "decrypted details recompute the payment note's ID",
+        payment_details.note_id(payment_on_chain.metadata()),
+        payment_on_chain.id(),
     )?;
-    let loan_nullifier = loan_details.nullifier(loan_on_chain.metadata());
+    let payment_nullifier = payment_details.nullifier(payment_on_chain.metadata());
     // the nullifier is not on-chain until the note is consumed
     check(
-        "loan note is unspent",
-        net.spent_at(loan_nullifier, loan_block).await?,
+        "payment note is unspent",
+        net.spent_at(payment_nullifier, payment_block).await?,
         None,
     )?;
 
-    // account by account: the creditor's balance went down and the amount is on its way to the
-    // borrower
-    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    // account by account: the fund's balance went down and the amount is on its way to the
+    // other fund
+    let wallets = [("fund", &fund), ("other fund", &other_fund)];
     check_ledger(
         net,
         &stablecoin,
@@ -135,8 +141,8 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     )
     .await?;
     check(
-        "issuer's ledger: the principal is in transit to the borrower",
-        ledger.in_transit_to(borrower.id, FUNGIBLE),
+        "issuer's ledger: the payment is in transit to the other fund",
+        ledger.in_transit_to(other_fund.id, FUNGIBLE),
         principal.as_u64(),
     )?;
 
@@ -144,117 +150,123 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     let other_secret_key = SecretKey::with_rng(&mut rand::rng());
     ensure!(
         EncryptedAssetsAttachment::decrypt_and_verify_note(
-            loan_on_chain.header(),
-            loan_on_chain.attachments(),
+            payment_on_chain.header(),
+            payment_on_chain.attachments(),
             &other_secret_key,
         )
         .is_none()
-            && decrypt_block(net.block(loan_block).await?.body(), &other_secret_key).is_empty(),
+            && decrypt_block(net.block(payment_block).await?.body(), &other_secret_key).is_empty(),
         "another key must not decrypt the attachment"
     );
     println!("check  another key decrypts nothing");
 
-    // STEP 3: the borrower consumes the loan note, revealing its nullifier
+    // STEP 3: the other fund consumes the payment note, revealing its nullifier
     // --------------------------------------------------------------------------------------------
 
     let consumed = net
         .claim(
-            "borrower-consumes-loan-note",
-            &mut borrower,
-            std::slice::from_ref(&loan_note),
+            "other-fund-consumes-payment-note",
+            &mut other_fund,
+            std::slice::from_ref(&payment_note),
         )
         .await?;
-    net.verify_private_update(&borrower, consumed.block).await?;
+    net.verify_private_update(&other_fund, consumed.block)
+        .await?;
 
     // the consumption reveals the nullifier the issuer computed, so the issuer sees the note
     // spent
     check(
-        "borrower's transaction reveals the nullifier the issuer computed",
+        "other fund's transaction reveals the nullifier the issuer computed",
         consumed
             .result
             .consumed_notes()
             .get_note(0)
             .note()
             .nullifier(),
-        loan_nullifier,
+        payment_nullifier,
     )?;
-    issuer_sees_spent(net, "loan", loan_nullifier, loan_block, consumed.block).await?;
+    issuer_sees_spent(
+        net,
+        "payment",
+        payment_nullifier,
+        payment_block,
+        consumed.block,
+    )
+    .await?;
 
-    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    let wallets = [("fund", &fund), ("other fund", &other_fund)];
     check_ledger(net, &stablecoin, &mut ledger, consumed.block, &wallets, 0).await?;
 
-    // the chain only commits to the borrower's state, so the borrower checks its own copy
+    // the chain only commits to the other fund's state, so the other fund checks its own copy
     check(
-        "borrower holds principal plus interest",
-        balance(&borrower, stablecoin_id).await?,
-        repayment_amount,
+        "other fund holds the payment plus its own",
+        balance(&other_fund, stablecoin_id).await?,
+        return_amount,
     )?;
 
-    // STEP 4: the borrower repays the principal plus interest in a private P2ID note
+    // STEP 4: the other fund pays everything back in a private P2ID note
     // --------------------------------------------------------------------------------------------
 
-    let note = stablecoin.payment(borrower.id, creditor.id, repayment_amount.as_u64())?;
-    let request = send_request(std::slice::from_ref(&note), borrower.id, &[])?;
-    let repaid = net
-        .submit("borrower-sends-repayment", &mut borrower, request)
+    let note = stablecoin.payment(other_fund.id, fund.id, return_amount.as_u64())?;
+    let request = send_request(std::slice::from_ref(&note), other_fund.id, &[])?;
+    let returned = net
+        .submit("other-fund-sends-payment-back", &mut other_fund, request)
         .await?;
-    net.verify_private_update(&borrower, repaid.block).await?;
-    let repayment_note = sealed_by(&note, &repaid.result)?;
+    net.verify_private_update(&other_fund, returned.block)
+        .await?;
+    let return_note = sealed_by(&note, &returned.result)?;
 
-    // the issuer decrypts the repayment note like the loan note
-    let (repayment_block, repayment_on_chain, repayment_details) =
-        issuer_view.single_new_note(net, repaid.block).await?;
+    // the issuer decrypts the return note like the payment note
+    let (return_block, return_on_chain, return_details) =
+        issuer_view.single_new_note(net, returned.block).await?;
     check(
-        "issuer read the repayment",
-        repayment_details.assets().clone(),
-        NoteAssets::new(vec![repayment_asset.into()])?,
+        "issuer read the payment back",
+        return_details.assets().clone(),
+        NoteAssets::new(vec![return_asset.into()])?,
     )?;
-    let repayment_nullifier = repayment_details.nullifier(repayment_on_chain.metadata());
+    let return_nullifier = return_details.nullifier(return_on_chain.metadata());
 
-    // STEP 5: the creditor consumes the repayment note, revealing its nullifier
+    // STEP 5: the fund consumes the return note, revealing its nullifier
     // --------------------------------------------------------------------------------------------
 
     let consumed = net
         .claim(
-            "creditor-consumes-repayment-note",
-            &mut creditor,
-            std::slice::from_ref(&repayment_note),
+            "fund-consumes-return-note",
+            &mut fund,
+            std::slice::from_ref(&return_note),
         )
         .await?;
-    net.verify_private_update(&creditor, consumed.block).await?;
+    net.verify_private_update(&fund, consumed.block).await?;
     check(
-        "creditor's transaction reveals the nullifier the issuer computed",
+        "fund's transaction reveals the nullifier the issuer computed",
         consumed
             .result
             .consumed_notes()
             .get_note(0)
             .note()
             .nullifier(),
-        repayment_nullifier,
+        return_nullifier,
     )?;
     issuer_sees_spent(
         net,
-        "repayment",
-        repayment_nullifier,
-        repayment_block,
+        "payment back",
+        return_nullifier,
+        return_block,
         consumed.block,
     )
     .await?;
 
     check(
-        "creditor holds principal plus interest",
-        balance(&creditor, stablecoin_id).await?,
-        repayment_amount,
+        "fund holds what it paid plus what the other fund added",
+        balance(&fund, stablecoin_id).await?,
+        return_amount,
     )?;
-    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    let wallets = [("fund", &fund), ("other fund", &other_fund)];
     check_ledger(net, &stablecoin, &mut ledger, consumed.block, &wallets, 0).await?;
     check(
-        "issuer's ledger: everything minted is with the creditor",
-        (
-            ledger.minted(FUNGIBLE),
-            ledger.balance(creditor.id, FUNGIBLE),
-        ),
-        (repayment_amount.as_u64(), repayment_amount.as_u64() as i64),
+        "issuer's ledger: everything minted is with the fund",
+        (ledger.minted(FUNGIBLE), ledger.balance(fund.id, FUNGIBLE)),
+        (return_amount.as_u64(), return_amount.as_u64() as i64),
     )?;
     Ok(())
 }

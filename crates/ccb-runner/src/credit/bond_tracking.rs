@@ -194,7 +194,10 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
 
     // Taking the bond runs the bond faucet's policy and paying the principal the stablecoin's,
     // so both faucets are foreign accounts of this transaction.
-    let expected_loan = terms.expected_loan_note()?;
+    // The creditor knows the loan without the borrower: it pays the principal to the recipient
+    // the originator gave it, whose target is behind a commitment.
+    let funding = terms.bond_terms();
+    let expected_loan = funding.loan_note_from(creditor.id)?;
     let input = net.input(&mut creditor, &issue_note).await?;
     let request = consume_request(
         vec![input],
@@ -228,12 +231,13 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         Some(bond),
     )?;
 
-    let loan_note = sealed_by(&expected_loan, &filled.result)?;
+    let loan_note = sealed_by(&terms.expected_loan_note()?, &filled.result)?;
     let taken = net
-        .claim(
+        .claim_opening(
             "borrower-consumes-loan-note",
             &mut borrower,
             std::slice::from_ref(&loan_note),
+            vec![terms.loan_opening()],
         )
         .await?;
     net.verify_private_update(&borrower, taken.block).await?;
@@ -368,11 +372,12 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         .submit("borrower-sends-repayment-note", &mut borrower, request)
         .await?;
     net.verify_private_update(&borrower, repaid.block).await?;
-    // the other fund learnt the terms with the bond, and recognizes the note on-chain
+    // The other fund learnt with the bond what the creditor knew of the loan, which does not
+    // name the borrower. It recognizes the repayment note on-chain by its contents.
     let (repayment_note, _) = net
-        .watch_for(
+        .watch_for_contents(
             "other-fund-finds-repayment-note",
-            &expected_repayment,
+            &funding.repayment_note_from(other_fund.id)?,
             received.block,
         )
         .await?;
@@ -382,7 +387,7 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
 
     // The repayment note fixes the BURN note's recipient and not its sender, so whoever holds
     // the bond fills it.
-    let burn_note = terms.burn_note_by(other_fund.id)?;
+    let burn_note = funding.burn_note_by(other_fund.id)?;
     let input = net.input(&mut other_fund, &repayment_note).await?;
     let request = consume_request(
         vec![input],

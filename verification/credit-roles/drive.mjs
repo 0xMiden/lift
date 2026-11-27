@@ -3,6 +3,13 @@
 // its own API with its own token. What one role does reaches another only through the chain
 // and the roles' own messages, so the script waits for it to show there.
 //
+// A fund is never told who borrows. The script reads each fund's whole state after every step
+// of a loan and fails if the borrower's account is anywhere in it, and checks that a fund
+// knows nothing of a loan the borrower has not accepted.
+//
+// An account claims the notes addressed to it by itself unless its holder switched that off.
+// The script uses both: it switches claiming off where it looks at a note in transit.
+//
 // Two authorities follow a token from the chain alone, each with its own key. The stablecoin
 // authority keeps a balance per account, which the script compares with every wallet's own
 // balance and with the faucet's supply. The originator keeps the holder of each bond, which the
@@ -42,23 +49,42 @@ function report(role, current) {
   logged[role] = current.log.length;
 }
 /// Start one step at a role's backend, wait for it and return that role's state.
+///
+/// A role runs one step at a time, and an account may be claiming by itself just now. The step
+/// is then asked for again, and its result is the one the script started, not a claim the
+/// account made by itself in between.
 async function act(role, name, params = {}, expected = "confirmed") {
-  const [status, body] = await call(role, `/actions/${name}?${new URLSearchParams(params)}`, "POST");
-  if (status !== 202) throw new Error(`${role} ${name} was not started: ${status} ${body}`);
-  let current;
+  let seen;
+  for (let attempt = 0; ; attempt++) {
+    seen = (await state(role)).results.length;
+    const [status, body] = await call(role, `/actions/${name}?${new URLSearchParams(params)}`, "POST");
+    if (status === 202) break;
+    if (status !== 400 || !body.includes("Another step") || attempt >= 120) {
+      throw new Error(`${role} ${name} was not started: ${status} ${body}`);
+    }
+    await sleep(1500);
+  }
+  let current, result;
   do {
     await sleep(1500);
     current = await state(role);
-  } while (current.running);
-  const result = current.lastResult;
+    result = current.results.slice(seen).find((candidate) => candidate.action === name && !candidate.label.includes("(automatic)"));
+  } while (!result || current.running);
   console.log(`${result.outcome.toUpperCase()}  ${role}: ${name} ${JSON.stringify(params)}\n    ${result.message}`);
   report(role, current);
-  if (result.action !== name || result.outcome !== expected) throw new Error(`${role} ${name}: expected ${expected}`);
+  if (result.outcome !== expected) throw new Error(`${role} ${name}: expected ${expected}`);
+  current.lastResult = result;
   return current;
 }
 /// A step the role's backend must refuse to start.
 async function refused(role, name, params, reason) {
-  const [status, body] = await call(role, `/actions/${name}?${new URLSearchParams(params)}`, "POST");
+  let [status, body] = [0, ""];
+  for (let attempt = 0; attempt < 120; attempt++) {
+    [status, body] = await call(role, `/actions/${name}?${new URLSearchParams(params)}`, "POST");
+    // an account that is claiming by itself refuses every step until it is done
+    if (status !== 400 || !body.includes("Another step")) break;
+    await sleep(1500);
+  }
   if (status !== 400 || !body.includes(reason)) {
     throw new Error(`${role} ${name} should be refused with "${reason}": ${status} ${body}`);
   }
@@ -115,17 +141,52 @@ async function bondIs(loan, state, role) {
     (v) => loanOf(v, loan)?.bond.state === state && (loanOf(v, loan).bond.role ?? null) === (role ?? null));
   return loanOf(originator, loan).bond;
 }
-/// Wait for a payment's details to arrive, then claim it.
-async function claim(role) {
+/// Wait for a payment to reach the role's account, which then holds `expected`. An account
+/// that claims by itself needs no step. One that claims by hand is asked to.
+async function claim(role, expected) {
+  if ((await view(role)).autoClaim) {
+    const arrived = await until(role, `${expected} in its account, claimed by itself`,
+      (v, all) => v.balance === expected && v.unclaimed.length === 0 && !all.running);
+    const last = (await state(role)).results.findLast((result) => result.action === "claim");
+    check(`${role} claimed without being asked`, [last?.label, last?.outcome], ["Claim received notes (automatic)", "confirmed"]);
+    return arrived;
+  }
   await until(role, "a note addressed to it", (v) => v.unclaimed.length > 0);
-  return act(role, "claim");
+  const claimed = await act(role, "claim");
+  check(`${role}'s balance after claiming by hand`, claimed.view.balance, expected);
+  return claimed.view;
 }
-/// Top a party up to `amount` with a mint and a claim.
+/// Switch a role's own claiming on or off, unless it already is.
+async function claiming(role, automatic) {
+  if ((await view(role)).autoClaim === automatic) return;
+  const switched = await act(role, automatic ? "auto-claim" : "manual-claim");
+  check(`${role} claims by itself`, switched.view.autoClaim, automatic);
+}
+/// Top a party up to `amount` with a mint, which it claims.
 async function hold(role, amount) {
   const missing = amount - (await balance(role));
   if (missing <= 0) return;
   await act("authority", "mint", { target: role, amount: missing });
-  await claim(role);
+  await claim(role, amount);
+}
+/// Nothing a fund's backend shows holds the borrower's account: not a loan, not a message it
+/// reports, not a log line. The borrower's own state is the control: it does hold it.
+async function fundsBlind(when) {
+  const borrower = (await view("borrower")).account;
+  const bare = borrower.replace(/^0x/, "");
+  for (const fund of ["creditor", "investor"]) {
+    const [status, body] = await call(fund, "/state");
+    if (status !== 200) throw new Error(`${fund}: /state answered ${status}`);
+    if (body.toLowerCase().includes(bare.toLowerCase())) {
+      throw new Error(`the ${fund}'s state holds the borrower's account ${borrower} (${when})`);
+    }
+    const loans = JSON.parse(body).roles[fund].loans;
+    const told = loans.filter((loan) => "borrower" in loan || "accepted" in loan);
+    if (told.length) throw new Error(`the ${fund} is shown a borrower or an acceptance (${when})`);
+  }
+  const [, own] = await call("borrower", "/state");
+  if (!own.includes(bare)) throw new Error("the control failed: the borrower's own state lacks its account");
+  console.log(`  check  no fund's state holds the borrower's account (${when})`);
 }
 /// Propose a loan at the originator's desk and take it up to the bond being issued.
 async function originate(principal, percent) {
@@ -134,14 +195,28 @@ async function originate(principal, percent) {
   const loan = originator.view.loans.find((candidate) => !before.has(candidate.id));
   check("terms", [loan.principal, loan.repayment], [principal, principal + loan.interest]);
   const id = { loan: loan.id };
-  await until("borrower", "the terms, from the originator's message", (v) => loanOf(v, loan.id));
-  await until("creditor", "the terms, from the originator's message", (v) => loanOf(v, loan.id));
-  check("the investor was not told", Boolean(loanOf(await view("investor"), loan.id)), false);
+  const proposed = await until("borrower", "the terms, from the originator's message", (v) => loanOf(v, loan.id));
+  check("the borrower is shown its own account and that it has not accepted",
+    [loanOf(proposed, loan.id).borrower, loanOf(proposed, loan.id).accepted], [proposed.account, false]);
+  // A fund hears of a loan only once the borrower accepted. Give a message time to arrive,
+  // then look at everything each fund's API holds.
+  await sleep(6000);
+  for (const fund of ["creditor", "investor"]) {
+    const [, body] = await call(fund, "/state");
+    check(`the ${fund} knows nothing of the unaccepted proposal`, [Boolean(loanOf(JSON.parse(body).roles[fund], loan.id)), body.includes(loan.id)], [false, false]);
+  }
   await refused("originator", "issue-bond", id, "has not accepted");
-  await refused("creditor", "fund-loan", id, "has not seen the issue note");
+  await refused("creditor", "fund-loan", id, "knows no loan");
   await refused("investor", "fund-loan", id, "knows no loan");
   await act("borrower", "accept-terms", id);
   await until("originator", "the borrower's acceptance", (v) => loanOf(v, loan.id).accepted);
+  const asked = await until("creditor", "the loan, from the originator's message after the acceptance", (v) => loanOf(v, loan.id));
+  check("the fund is shown the amounts and itself as the fund",
+    [loanOf(asked, loan.id).principal, loanOf(asked, loan.id).repayment, loanOf(asked, loan.id).creditor],
+    [principal, loan.repayment, asked.account]);
+  check("the investor was not told", Boolean(loanOf(await view("investor"), loan.id)), false);
+  await fundsBlind("asked to finance the loan");
+  await refused("creditor", "fund-loan", id, "has not seen the issue note");
   check("the originator's ledger before the bond is issued", loanOf(await view("originator"), loan.id).bond.state, "not-issued");
   const issued = await act("originator", "issue-bond", id);
   check("bond in the faucet's public storage", loanOf(issued.view, loan.id).bondStatus, "issued");
@@ -154,69 +229,95 @@ const latestLoan = async () => (await view("originator")).loans.at(-1);
 
 for (const stage of stages) {
   if (stage === "setup") {
-    console.log("== setup: every role follows the chain, and the account holders claim what the issuer minted ==");
+    console.log("== setup: every role follows the chain, and each account holder claimed by itself what the issuer minted ==");
     const before = Math.max(...(await Promise.all(parties.map(async (role) => (await state(role)).view.sync.block))));
     for (const role of parties) {
       await until(role, `a block after ${before}, by its own sync`, (v) => !v.sync.error && v.sync.block > before);
     }
     check("the issuer knows no loan", (await view("authority")).loans, null);
-    // four roles act at the same time, each in its own backend
+    // Nobody asked: each backend consumed the note addressed to its account, each in its own
+    // process and at its own time.
     const holders = ["creditor", "investor", "borrower", "holder"];
-    const claimed = await Promise.all(holders.map((role) => claim(role)));
-    const spans = claimed.map((current) => [current.lastResult.startedAt, current.lastResult.finishedAt]);
-    const overlapping = spans.filter(([start, end], i) => spans.some(([s, e], j) => i !== j && start <= e && s <= end)).length;
-    check("roles whose steps ran at the same time as another role's", overlapping >= 2, true);
-    check("starting balances", await Promise.all(holders.map(balance)), [1000, 1000, 50, 500]);
+    const starting = [1000, 1000, 50, 500];
+    check("every account claims by itself by default", await Promise.all([...holders, "recovery"].map(async (role) => (await view(role)).autoClaim)), [true, true, true, true, true]);
+    await Promise.all(holders.map((role, index) => claim(role, starting[index])));
+    check("starting balances", await Promise.all(holders.map(balance)), starting);
+    check("the originator and the issuer have no such wallet", [(await view("originator")).autoClaim, (await view("authority")).autoClaim ?? null], [null, null]);
     const authority = await view("authority");
     check("the authority decrypts nothing until asked", [authority.tracking.decrypting, authority.totals, customer(authority, "creditor").balance], [false, null, null]);
     await refused("authority", "stop-decrypting", {}, "is not decrypting");
   }
 
   if (stage === "tracking") {
-    console.log("== tracking: issuer_tracks_private_stablecoin_transfers ==");
-    const [creditor, borrower] = [await balance("creditor"), await balance("borrower")];
+    console.log("== tracking: issuer_tracks_private_stablecoin_transfers, between the two funds ==");
+    // A fund and the borrower do not pay each other by name, in either direction: the
+    // originator stands between them. The protocol's test pays a principal and a repayment
+    // between two private accounts, which here are the two funds.
+    for (const [payer, payee] of [["creditor", "borrower"], ["investor", "borrower"], ["borrower", "creditor"], ["borrower", "investor"]]) {
+      await refused(payer, "pay", { target: payee, amount: 1 }, "do not pay each other directly");
+    }
+    const [creditor, investor] = [await balance("creditor"), await balance("investor")];
     const amount = Math.min(creditor, 1000);
-    await act("creditor", "pay", { target: "borrower", amount });
+    const back = amount + 50;
+    // the two claim by hand here, so that the script sees each payment in transit first
+    await claiming("investor", false);
+    await claiming("creditor", false);
+    await refused("investor", "manual-claim", {}, "already claims only when asked");
+    await act("creditor", "pay", { target: "investor", amount });
     // anyone sees that private notes exist; the authority has opened none
     let authority = await until("authority", "the block of the payment, not decrypted", (v) => !v.tracking.decrypting && v.tracking.privateNotes > 0);
-    check("no balance is known before decrypting", [customer(authority, "creditor").balance, customer(authority, "borrower").inTransit, authority.movements.length], [null, null, 0]);
+    check("no balance is known before decrypting", [customer(authority, "creditor").balance, customer(authority, "investor").inTransit, authority.movements.length], [null, null, 0]);
     await act("authority", "decrypt");
     await refused("authority", "decrypt", {}, "already decrypts");
-    authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "borrower").inTransit === amount);
-    check("authority's ledger: the amount left the creditor and is in transit to the borrower",
-      [customer(authority, "creditor").balance, customer(authority, "borrower").balance, customer(authority, "borrower").inTransit],
-      [creditor - amount, borrower, amount]);
+    authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "investor").inTransit === amount);
+    check("authority's ledger: the amount left the first fund and is in transit to the second",
+      [customer(authority, "creditor").balance, customer(authority, "investor").balance, customer(authority, "investor").inTransit],
+      [creditor - amount, investor, amount]);
     await reconcile("the unclaimed payment", amount);
-    await claim("borrower");
-    check("borrower's balance", await balance("borrower"), borrower + amount);
+    await sleep(8000);
+    check("an account that claims by hand leaves the note alone", [(await view("investor")).unclaimed.length, await balance("investor")], [1, investor]);
+    await claim("investor", investor + amount);
+    check("the second fund's balance", await balance("investor"), investor + amount);
     authority = await reconcile("the claimed payment");
-    check("authority's ledger: the borrower holds it", [customer(authority, "borrower").balance, customer(authority, "borrower").inTransit], [borrower + amount, 0]);
+    check("authority's ledger: the second fund holds it", [customer(authority, "investor").balance, customer(authority, "investor").inTransit], [investor + amount, 0]);
 
-    await act("borrower", "pay", { target: "creditor", amount: borrower + amount });
+    await act("investor", "pay", { target: "creditor", amount: back });
     // without being asked again, the authority reads the new block
-    authority = await until("authority", "the repayment in transit to the creditor, by itself", (v) => customer(v, "creditor").inTransit === borrower + amount);
-    check("authority's ledger: the borrower paid everything", customer(authority, "borrower").balance, 0);
-    await claim("creditor");
-    check("balances", [await balance("creditor"), await balance("borrower")], [creditor + borrower, 0]);
-    authority = await reconcile("the repayment");
+    authority = await until("authority", "the payment back in transit to the first fund, by itself", (v) => customer(v, "creditor").inTransit === back);
+    check("authority's ledger: the second fund paid it back with 50 more", customer(authority, "investor").balance, investor - 50);
+    await claim("creditor", creditor + 50);
+    check("balances", [await balance("creditor"), await balance("investor")], [creditor + 50, investor - 50]);
+    authority = await reconcile("the payment back");
     const last = authority.movements[0];
     check("authority's log: the last movement", [last.amount, last.from, last.consumedBy, last.private],
-      [borrower + amount, customer(authority, "borrower").account, customer(authority, "creditor").account, true]);
+      [back, customer(authority, "investor").account, customer(authority, "creditor").account, true]);
+    // the funds claim by themselves again
+    await claiming("creditor", true);
+    await claiming("investor", true);
+    await fundsBlind("the funds paid each other");
   }
 
   if (stage === "bond-open") {
     console.log("== bond: credit_issuance_and_repayment, up to the funded loan ==");
+    // The borrower claims by hand in this loan, so that its loan note is still there after
+    // the restart. The sale's loan is taken by itself.
+    await claiming("borrower", false);
     const loan = await originate(1000, 5);
     await hold("creditor", 1000);
     const creditor = await balance("creditor");
     const funded = await act("creditor", "fund-loan", { loan: loan.id });
     check("creditor holds the bond", loanOf(funded.view, loan.id).holdsBond, true);
     check("creditor paid the principal", funded.view.balance, creditor - 1000);
+    await fundsBlind("the loan funded");
     // the originator was told nothing: it reads in the block which account took the issue note
     await bondIs(loan.id, "held", "creditor");
     await until("borrower", "the loan note on-chain", (v) => loanOf(v, loan.id).loanNoteSeen);
+    // The fund paid a RECIPIENT whose target is behind a commitment. Not even the issuer, which
+    // opens the note, can tell whom it pays until the borrower takes it.
     const authority = await reconcile("the funded loan", 1000);
-    check("authority's ledger: the principal is in transit to the borrower", customer(authority, "borrower").inTransit, 1000);
+    check("authority's ledger: the principal is in transit and names no account",
+      [customer(authority, "borrower").inTransit, authority.totals.inTransitUnnamed, authority.movements[0].kind, authority.movements[0].to],
+      [0, 1000, "payment", null]);
   }
 
   if (stage === "bond-close") {
@@ -226,9 +327,10 @@ for (const stage of stages) {
     // what each restarted backend saved
     const borrower = await until("borrower", "its synced state after the restart", (v) => v && !v.sync.error);
     check("borrower kept the accepted loan and the loan note it found", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).loanNoteSeen], [true, true]);
+    check("borrower still claims by hand after its restart, and did not take the loan", [borrower.autoClaim, loanOf(borrower, loan.id).drawn], [false, false]);
     check("originator kept the loan", loanOf(await view("originator"), loan.id).accepted, true);
     const kept = await reconcile("the funded loan, after the authority's restart", 1000);
-    check("authority kept its ledger and goes on decrypting", [kept.tracking.decrypting, kept.totals.minted > 0, customer(kept, "borrower").inTransit], [true, true, 1000]);
+    check("authority kept its ledger and goes on decrypting", [kept.tracking.decrypting, kept.totals.minted > 0, kept.totals.inTransitUnnamed], [true, true, 1000]);
     check("originator kept its ledger: the creditor holds the bond", [(await bondIs(loan.id, "held", "creditor")).state], ["held"]);
 
     const creditor = await balance("creditor");
@@ -236,15 +338,24 @@ for (const stage of stages) {
     const before = await balance("borrower");
     const taken = await act("borrower", "take-loan", id);
     check("borrower holds principal plus its own", taken.view.balance, before + 1000);
+    // the block of the borrower's transaction names it: now the issuer knows whom the fund paid
+    const named = await reconcile("the loan taken");
+    check("authority's log: the principal went from the fund to the borrower",
+      [named.movements[0].amount, named.movements[0].from, named.movements[0].consumedBy],
+      [1000, customer(named, "creditor").account, customer(named, "borrower").account]);
     const repaid = await act("borrower", "repay", id);
     check("borrower paid principal plus interest", repaid.view.balance, before + 1000 - loan.repayment);
     // the repayment waits in a note that names no account: whoever holds the bond takes it
     const waiting = await reconcile("the repayment note", loan.repayment);
     check("authority's ledger: the repayment names no recipient", waiting.totals.inTransitUnnamed, loan.repayment);
     await until("creditor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
+    await fundsBlind("the repayment note found");
     const accepted = await act("creditor", "accept-repayment", id);
     const mine = loanOf(accepted.view, loan.id);
     check("creditor no longer holds the bond, which is burned", [mine.holdsBond, mine.burned], [false, true]);
+    check("the loan's stage at the fund, the borrower and the originator",
+      [mine.stage, loanOf(await view("borrower"), loan.id).stage], ["repaid", "repaid"]);
+    await fundsBlind("the repayment collected");
     check("creditor holds principal plus interest", accepted.view.balance, creditor + loan.repayment);
     await until("originator", "the bond burned in its faucet's public storage", (v) => loanOf(v, loan.id).bondStatus === "burned");
 
@@ -255,6 +366,9 @@ for (const stage of stages) {
     const authority = await reconcile("the repaid loan");
     check("the authority knows no loan", authority.loans, null);
     check("the notes holding the bond stay closed to the authority", authority.tracking.notOurs > 0, true);
+    check("the loan's stage at the originator", loanOf(await view("originator"), loan.id).stage, "repaid");
+    // from here on the borrower claims by itself again
+    await claiming("borrower", true);
   }
 
   if (stage === "sale") {
@@ -264,30 +378,36 @@ for (const stage of stages) {
     await hold("creditor", 500);
     await hold("investor", 505);
     const [creditor, investor] = [await balance("creditor"), await balance("investor")];
+    check("the loan's stage before the bond is with a fund", [loanOf(await view("originator"), loan.id).stage, loanOf(await view("creditor"), loan.id).stage], ["issued", "open"]);
+    const owed = await balance("borrower");
     await act("creditor", "fund-loan", id);
     await bondIs(loan.id, "held", "creditor");
+    // nobody asks the borrower: its account takes the loan note addressed to it
+    const drawn = await until("borrower", "the loan taken by itself", (v, all) => loanOf(v, loan.id).drawn && !all.running);
+    check("borrower holds the principal", drawn.balance, owed + 500);
+    const took = (await state("borrower")).results.findLast((result) => result.action === "take-loan");
+    check("the borrower took the loan without being asked", [took?.label, took?.outcome], ["Take the loan (automatic)", "confirmed"]);
     await refused("investor", "buy-bond", id, "knows no loan");
     await act("creditor", "offer-sale", { price: 505, ...id });
     // nobody tells the originator of a sale: it decrypts the note the creditor put the bond into
     await bondIs(loan.id, "offered", "creditor");
     const offered = await until("investor", "the sale offer, from the creditor's message, and the sale note on-chain", (v) => loanOf(v, loan.id)?.sale?.onChain);
-    check("the investor received the terms and the price", loanOf(offered, loan.id).sale.price, 505);
+    check("the investor received the amounts and the price", [loanOf(offered, loan.id).principal, loanOf(offered, loan.id).sale.price], [500, 505]);
+    await fundsBlind("the bond offered to the second fund");
     const bought = await act("investor", "buy-bond", id);
     check("investor holds the bond", loanOf(bought.view, loan.id).holdsBond, true);
     const held = await bondIs(loan.id, "held", "investor");
     check("originator's ledger: the bond's holder is the investor's account", held.account, (await view("investor")).account);
-    await until("creditor", "the buyer's payment on-chain", (v) => v.unclaimed.length > 0);
-    check("creditor no longer holds it", loanOf(await view("creditor"), loan.id).holdsBond, false);
-    const paid = await act("creditor", "claim");
-    check("creditor was paid the price", paid.view.balance, creditor - 500 + 505);
+    // the seller finds the buyer's payment on-chain and claims it by itself
+    const paid = await claim("creditor", creditor - 500 + 505);
+    check("creditor no longer holds it, and the loan is among its sold ones", [loanOf(paid, loan.id).holdsBond, loanOf(paid, loan.id).stage], [false, "sold"]);
     await refused("creditor", "accept-repayment", id, "does not hold the bond");
-    await until("borrower", "the loan note on-chain", (v) => loanOf(v, loan.id).loanNoteSeen);
-    await hold("borrower", loan.interest);
-    await act("borrower", "take-loan", id);
+    await hold("borrower", loan.repayment);
     await act("borrower", "repay", id);
     await until("investor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
     const collected = await act("investor", "accept-repayment", id);
     check("investor collected the repayment", collected.view.balance, investor - 505 + loan.repayment);
+    await fundsBlind("the second fund collected the repayment");
     await until("originator", "the bond burned", (v) => loanOf(v, loan.id).bondStatus === "burned");
     await bondIs(loan.id, "burned", "investor");
     check("the originator learnt no amount", (await view("originator")).balance, null);
@@ -320,14 +440,17 @@ for (const stage of stages) {
     check("authority's ledger: the holder's balance is unchanged", [customer(seized, "holder").balance, seized.totals.confiscated >= taken], [holder, true]);
     check("holder's (frozen, confiscated) amounts", [customer(authority, "holder").frozen, customer(authority, "holder").confiscated], [0, taken]);
     await act("authority", "remint");
-    await claim("recovery");
+    await claim("recovery", recovery + taken);
     authority = await until("authority", "the recovery account's balance on-chain", (v) => customer(v, "recovery").publicBalance === recovery + taken);
     check("token supply after re-mint", authority.supply, supply);
     await reconcile("the re-mint");
     authority = (await act("authority", "unblock", on)).view;
     check("holder's balance on-chain is unchanged", customer(authority, "holder").publicBalance, holder);
-    rejected = await act("holder", "pay", { amount: left + 1 }, "rejected");
-    check("rejection", rejected.lastResult.message.includes("neither frozen nor confiscated"), true);
+    // the holder still holds everything and can spend what was not confiscated
+    const restricted = await until("holder", "the confiscation in the faucet's record of its account", (v) => v.confiscatedAmount === String(taken));
+    check("holder's desk: held, available, frozen, confiscated",
+      [restricted.balance, restricted.availableBalance, restricted.frozenAmount, restricted.confiscatedAmount], [holder, String(left), "0", String(taken)]);
+    await refused("holder", "pay", { amount: left + 1 }, `between 1 and ${left}`);
     await act("holder", "pay", { amount: left });
     // the payee is an account outside the demo, which never claims
     authority = await until("authority", "the holder's balance on-chain and its payment in the ledger", (v) => customer(v, "holder").publicBalance === taken && v.totals.inTransitUnnamed === left);

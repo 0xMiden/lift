@@ -24,6 +24,9 @@ WORKDIR /web
 COPY --from=build /web/apps/${APP}/.next/standalone ./
 COPY --from=build /web/apps/${APP}/.next/static ./apps/${APP}/.next/static
 WORKDIR /web/apps/${APP}
+# Where a credit desk keeps who holds its seat, when a volume is mounted there. A new volume
+# takes the directory's owner from here.
+RUN install -d -o node -g node -m 0700 /run/credit-seat
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use miden_protocol::asset::AssetAmount;
 use serde::{Deserialize, Serialize};
 
 use super::{messages::Role, wallet::Unclaimed};
@@ -50,11 +51,18 @@ pub(super) struct LoanView {
     pub interest_percent: u8,
     pub interest: u64,
     pub repayment: u64,
-    pub borrower: String,
+    /// The borrower's account. A fund is not told it, so its view has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borrower: Option<String>,
     pub creditor: String,
     pub status: String,
-    /// The borrower accepted the terms.
-    pub accepted: bool,
+    /// Whether the borrower accepted the terms, for the two parties that know: the originator
+    /// and the borrower. A fund learns of a loan only once it is accepted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+    /// `open` while the role still has something to do or to wait for on the loan, `issued`
+    /// at the originator once the bond is with a fund, `closed` once it is repaid or sold on.
+    pub stage: &'static str,
 
     // the originator's
     pub mint_sent: bool,
@@ -89,11 +97,28 @@ pub(super) struct PartyView {
     pub account: String,
     /// The stablecoin balance in the party's own copy of its account.
     pub balance: Option<u64>,
+    /// The frozen and confiscated amounts read from the stablecoin faucet.
+    #[serde(skip)]
+    pub restrictions: Option<(AssetAmount, AssetAmount)>,
     pub loans: Vec<LoanView>,
     pub unclaimed: Vec<Unclaimed>,
+    /// Whether the account's wallet claims the notes addressed to it by itself. `None` for a
+    /// role without such a wallet.
+    pub auto_claim: Option<bool>,
 }
 
 impl PartyView {
+    /// What the party can spend: what it holds, less what the issuer froze or confiscated.
+    /// `None` without the faucet's record of those.
+    pub fn available(&self) -> Option<u64> {
+        let (frozen, confiscated) = self.restrictions?;
+        Some(
+            self.balance?
+                .saturating_sub(frozen.as_u64())
+                .saturating_sub(confiscated.as_u64()),
+        )
+    }
+
     pub fn loan(&self, id: &str) -> Option<&LoanView> {
         self.loans.iter().find(|loan| loan.id == id)
     }

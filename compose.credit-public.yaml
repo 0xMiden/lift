@@ -6,6 +6,15 @@
 #   CREDIT_DESK_PASSWORD=...        to sign in and take a desk's seat
 #   CREDIT_PRESENTER_PASSWORD=...   to take over a seat somebody else holds
 #
+# A desk keeps who holds its seat in a volume of its own, so that restarting or updating the
+# desk signs nobody out. The volume holds one small file and no secret: a display name and the
+# SHA-256 of a session per seat.
+#
+# Midenscan, at `network.<domain>`, asks for the user `viewer` and a password of its own, which
+# `make credit-public-up` reads from the environment and which must not be a desk's password:
+#   CREDIT_EXPLORER_PASSWORD=...    to browse the explorer
+# Caddy gets only its Argon2id hash.
+#
 # The role backends and the node stay on their private networks. Caddy uses a separate
 # network to reach Midenscan and its GraphQL API.
 
@@ -16,15 +25,37 @@ x-public-desk: &public-desk
   networks: [credit-front]
   environment:
     MIDENSCAN_URL: https://network.${CREDIT_PUBLIC_DOMAIN:?set CREDIT_PUBLIC_DOMAIN}:${CREDIT_PUBLIC_HTTPS_PORT:-443}
+    CREDIT_SEAT_FILE: /run/credit-seat/seats.json
 
 services:
-  credit-originator-web: *public-desk
-  credit-creditor-web: *public-desk
-  credit-investor-web: *public-desk
-  credit-borrower-web: *public-desk
-  credit-authority-web: *public-desk
-  credit-holder-web: *public-desk
-  credit-recovery-web: *public-desk
+  credit-originator-web:
+    <<: *public-desk
+    volumes:
+      - credit-originator-seat:/run/credit-seat
+  credit-creditor-web:
+    <<: *public-desk
+    volumes:
+      - credit-creditor-seat:/run/credit-seat
+  credit-investor-web:
+    <<: *public-desk
+    volumes:
+      - credit-investor-seat:/run/credit-seat
+  credit-borrower-web:
+    <<: *public-desk
+    volumes:
+      - credit-borrower-seat:/run/credit-seat
+  credit-authority-web:
+    <<: *public-desk
+    volumes:
+      - credit-authority-seat:/run/credit-seat
+  credit-holder-web:
+    <<: *public-desk
+    volumes:
+      - credit-holder-seat:/run/credit-seat
+  credit-recovery-web:
+    <<: *public-desk
+    volumes:
+      - credit-recovery-seat:/run/credit-seat
 
   explorer-frontend:
     networks: [credit-explorer]
@@ -44,7 +75,9 @@ services:
     environment:
       CREDIT_PUBLIC_DOMAIN: ${CREDIT_PUBLIC_DOMAIN:?set CREDIT_PUBLIC_DOMAIN, for example 203-0-113-7.sslip.io}
       CREDIT_CADDY_OPTIONS: ${CREDIT_CADDY_OPTIONS:-}
-      CREDIT_EXPLORER_AUTH_HASH: ${CREDIT_EXPLORER_AUTH_HASH:-}
+      # `make credit-public-up` hashes CREDIT_EXPLORER_PASSWORD into this. Without it Midenscan
+      # would be open, so there is no default.
+      CREDIT_EXPLORER_AUTH_HASH: ${CREDIT_EXPLORER_AUTH_HASH:?run make credit-public-up with CREDIT_EXPLORER_PASSWORD set}
     networks: [credit-front, credit-explorer]
     ports:
       - "${CREDIT_PUBLIC_BIND:-0.0.0.0}:${CREDIT_PUBLIC_HTTP_PORT:-80}:80"
@@ -60,5 +93,12 @@ networks:
     internal: true
 
 volumes:
+  credit-originator-seat:
+  credit-creditor-seat:
+  credit-investor-seat:
+  credit-borrower-seat:
+  credit-authority-seat:
+  credit-holder-seat:
+  credit-recovery-seat:
   credit-caddy-data:
   credit-caddy-config:
