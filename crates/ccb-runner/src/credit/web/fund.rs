@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{faucets::bond_status, sale::BondSale, terms::CreditTerms};
 use miden_protocol::{
     Word,
-    account::AccountId,
+    account::{Account, AccountId},
     asset::{Asset, AssetAmount},
     block::BlockNumber,
     note::Note,
@@ -423,7 +423,7 @@ impl Fund {
         Ok(())
     }
 
-    pub async fn view(&self) -> Result<PartyView> {
+    pub async fn view(&self, faucet: &Account) -> Result<PartyView> {
         let me = self.wallet.id();
         let loans = self
             .loans
@@ -473,11 +473,6 @@ impl Fund {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(PartyView {
-            account: me.to_hex(),
-            balance: Some(self.wallet.balance().await?),
-            loans,
-            unclaimed: self.wallet.unclaimed(),
-        })
+        self.wallet.view(faucet, loans).await
     }
 }

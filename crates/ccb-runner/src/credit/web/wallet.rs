@@ -1,9 +1,11 @@
 //! What every account holder does with its own wallet: pay, and consume notes addressed to it.
 
 use anyhow::{Result, ensure};
-use drex_credit::faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE};
+use drex_credit::faucets::{
+    ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
+};
 use miden_protocol::{
-    account::AccountId,
+    account::{Account, AccountId},
     asset::{AssetId, FungibleAsset},
     block::BlockNumber,
     note::{Note, NoteType},
@@ -14,6 +16,7 @@ use super::{
     super::{Net, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
+    views::{LoanView, PartyView},
 };
 use crate::ledger::Actor;
 
@@ -133,15 +136,18 @@ impl Wallet {
         self.actor.id
     }
 
-    /// The stablecoin balance in the owner's own copy of its account.
-    pub async fn balance(&self) -> Result<u64> {
-        Ok(balance(&self.actor, AssetId::new_fungible(self.stablecoin))
+    /// The wallet's own holdings with the restrictions read from the public faucet.
+    pub async fn view(&self, faucet: &Account, loans: Vec<LoanView>) -> Result<PartyView> {
+        let balance = balance(&self.actor, AssetId::new_fungible(self.stablecoin))
             .await?
-            .as_u64())
-    }
-
-    pub fn unclaimed(&self) -> Vec<Unclaimed> {
-        unclaimed(&self.inbox, self.stablecoin)
+            .as_u64();
+        Ok(PartyView {
+            account: self.id().to_hex(),
+            balance: Some(balance),
+            restrictions: Some(restricted_amounts(faucet, self.id())?),
+            loans,
+            unclaimed: unclaimed(&self.inbox, self.stablecoin),
+        })
     }
 
     /// The notes the wallet was told about and has not consumed, to keep across a restart.

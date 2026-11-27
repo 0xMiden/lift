@@ -236,7 +236,32 @@ h3 {
   font-weight: 530;
   overflow-wrap: anywhere;
 }
-.hero-foot {
+.balance-with-restrictions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.hero .balance-with-restrictions {
+  margin: 12px 0 24px;
+  column-gap: 18px;
+}
+.hero .balance-with-restrictions .amount {
+  margin: 0;
+  min-width: 0;
+}
+.balance-restrictions {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.hero-foot,
+.hero .balance-restrictions {
   color: #d1e4d8;
   font-size: 12px;
 }
@@ -682,49 +707,6 @@ ol.guide {
 .signin > p {
   margin: 0;
 }
-.ledger {
-  overflow-x: auto;
-}
-.ledger table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-.ledger th {
-  text-align: left;
-  font-size: 12px;
-  font-weight: 560;
-  color: var(--muted);
-  padding: 13px 16px 11px;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-.ledger td {
-  padding: 13px 16px;
-  vertical-align: middle;
-}
-.ledger th:first-child,
-.ledger td:first-child {
-  padding-left: 24px;
-}
-.ledger .number {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.ledger tr.activity-row {
-  display: table-row;
-}
-.ledger tbody tr + tr td,
-.ledger tfoot td {
-  border-top: 1px solid var(--line);
-}
-.ledger tfoot td {
-  color: var(--muted);
-  font-size: 13px;
-}
-.ledger tfoot tr:last-child td {
-  color: var(--ink);
-}
 .reconciliation {
   margin-top: 10px;
   font-size: 13px;
@@ -739,19 +721,4 @@ ol.guide {
 }
 .bond-place b {
   font-size: 15px;
-}
-.ledger th:last-child,
-.ledger td:last-child {
-  width: 1%;
-  white-space: nowrap;
-}
-.ledger .row-actions {
-  flex-wrap: nowrap;
-}
-.ledger .row-actions .step {
-  flex-wrap: nowrap;
-  align-items: center;
-}
-.ledger .row-actions .step input[type="number"] {
-  width: 84px;
 }
