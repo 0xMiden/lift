@@ -232,6 +232,8 @@ impl Originator {
                 sent,
             )
             .await?;
+        // the block shows the issue note's header, and the originator knows the note
+        net.reveal(&issue_note);
         Ok(Done::Confirmed(format!(
             "The MINT note was included in block {sent}. The network faucet consumed it in \
              block {minted_at} and minted the bond into private issue note {}.",

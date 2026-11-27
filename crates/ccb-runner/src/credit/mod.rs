@@ -262,6 +262,12 @@ impl Net {
         }
     }
 
+    /// Fill in, in the records, a private note the network created and this party derives
+    /// itself. A block holds only the note's header.
+    pub fn reveal(&self, note: &Note) {
+        self.records.reveal(note, self.fee_faucet);
+    }
+
     pub async fn tip(&self) -> Result<BlockNumber> {
         let (header, _) = self.rpc().get_block_header_by_number(None, false).await?;
         Ok(header.block_num())

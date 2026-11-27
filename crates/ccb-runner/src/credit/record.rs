@@ -151,6 +151,9 @@ pub struct NoteSide {
     /// the party's own transaction created for a recipient it did not name. `header`: the ID
     /// and the metadata, as a block holds a private note. `nullifier`: nothing else.
     pub known: &'static str,
+    /// Whether the party filled the note in from what it knows itself, where the block it read
+    /// holds the note's header only.
+    pub derived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -718,6 +721,28 @@ impl Records {
             .push(frame.rejected(self.step, id, account, pending, reason));
     }
 
+    /// Fill in a note the network created for which a block gave this party the header only,
+    /// from the note as the party derives it itself. Returns whether a record held the note.
+    pub fn reveal(&self, note: &Note, fee_faucet: AccountId) -> bool {
+        let id = note.id().to_hex();
+        let mut records = self.log.lock();
+        let output = records
+            .iter_mut()
+            .rev()
+            .flat_map(|record| record.outputs.iter_mut())
+            .find(|output| output.id.as_deref() == Some(&id) && output.known != "full");
+        match output {
+            Some(output) => {
+                *output = NoteSide {
+                    derived: true,
+                    ..full_side(note, fee_faucet, output.created_block)
+                };
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Give the last rejected transaction the reason its caller recognized in the executor's
     /// error.
     pub fn explain(&self, label: &str, reason: &str) {
@@ -760,6 +785,7 @@ pub(crate) mod tests {
             network: false,
             created_block: Some(11),
             known: "full",
+            derived: false,
         };
         let state = |commitment: &str, nonce| AccountState {
             commitment: commitment.to_owned(),
@@ -925,6 +951,20 @@ pub(crate) mod tests {
         assert_eq!(public.account, record.account);
         assert_eq!(public.inputs, record.inputs);
         assert_eq!(public.outputs, record.outputs);
+
+        // A note a block gave as a header is filled in from the note the party derives.
+        let records = Records::default();
+        let mut read = record.clone();
+        read.outputs = vec![header_side(note.header(), Some(5))];
+        records.log.push(read);
+        assert!(records.reveal(&note, fee_faucet));
+        let revealed = records.log().all().pop().unwrap().outputs.remove(0);
+        assert_eq!((revealed.known, revealed.derived), ("full", true));
+        assert_eq!(revealed.created_block, Some(5));
+        assert_eq!(revealed.script, Some("P2ID"));
+        assert_eq!(revealed.assets, input.assets);
+        // a note that is known already, or that no record holds, is left alone
+        assert!(!records.reveal(&note, fee_faucet));
         Ok(())
     }
 
@@ -976,6 +1016,7 @@ pub(crate) mod tests {
                 "assets",
                 "attachments",
                 "createdBlock",
+                "derived",
                 "fee",
                 "id",
                 "known",
