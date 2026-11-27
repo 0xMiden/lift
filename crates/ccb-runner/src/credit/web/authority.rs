@@ -9,7 +9,7 @@
 use anyhow::{Result, ensure};
 use drex_credit::{
     faucets::{is_blocked, restricted_amounts, token_supply},
-    issuer::{blocklist_note, confiscate_note},
+    issuer::{blocklist_note, confiscate_note, supply_restriction_note},
 };
 use miden_protocol::{
     account::AccountId,
@@ -17,7 +17,10 @@ use miden_protocol::{
     note::Nullifier,
     transaction::{OutputNote, PrivateOutputNote},
 };
-use miden_standards::note::{EncryptedAssetsAttachment, config::BlocklistConfig};
+use miden_standards::note::{
+    EncryptedAssetsAttachment,
+    config::{BlocklistConfig, SupplyRestrictionConfig},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -161,6 +164,41 @@ impl Authority {
             "The faucet {} the {} in block {block}.",
             if blocked { "blocked" } else { "unblocked" },
             target.0.name()
+        )))
+    }
+
+    /// Freeze or release part of the holder's balance through the issuer's network faucet.
+    pub async fn set_frozen(
+        &mut self,
+        net: &mut Net,
+        (role, account): (Role, AccountId),
+        amount: u64,
+        freeze: bool,
+    ) -> Result<Done> {
+        let amount = AssetAmount::new(amount)?;
+        let (config, label, verb) = if freeze {
+            (
+                SupplyRestrictionConfig::Freeze { account, amount },
+                "freeze-note",
+                "froze",
+            )
+        } else {
+            (
+                SupplyRestrictionConfig::Unfreeze { account, amount },
+                "unfreeze-note",
+                "unfroze",
+            )
+        };
+        let note = supply_restriction_note(
+            self.stablecoin.issuer.id,
+            self.stablecoin.faucet_id,
+            config,
+            rand::random(),
+        )?;
+        let block = self.stablecoin.issuer_note(net, label, &note).await?;
+        Ok(Done::Confirmed(format!(
+            "The faucet {verb} {amount} stablecoins for the {} in block {block}.",
+            role.name()
         )))
     }
 

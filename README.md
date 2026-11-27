@@ -262,7 +262,7 @@ Open each desk in its own window. A desk shows only what its role knows and can 
 | Fund (creditor) | [Fund portfolio](http://localhost:3110/fund) | Its balance, the loans proposed to it and the bonds it holds. Funds a loan, accepts the repayment, offers a bond to the second investor. |
 | Second investor | [Investor portfolio](http://localhost:3110/investor) | The same as the fund. It learns of a loan only when it is named as creditor or offered the bond, and collects the repayment of a bond it bought. |
 | Borrower | [My credit](http://localhost:3110/borrower) | Its balance and the terms proposed to it. Accepts terms, takes the loan, repays. |
-| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply, each account's blocked, frozen and confiscated state, and the private notes of the blocks it read. Mints, blocks, confiscates, re-mints, unblocks, and decrypts on request: one note, one transaction's notes, or everything from a block on. It has no loan, no terms and no bond. |
+| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply, each account's blocked, frozen and confiscated state, and the private notes of the blocks it read. Mints, blocks or unblocks accounts, freezes or unfreezes a chosen amount, confiscates and re-mints. Decrypts one note, one transaction's notes or everything from a chosen block. It has no loan, no terms and no bond. |
 | Account holder | [Holder and recovery accounts](http://localhost:3110/holder) | The public account the authority seizes from, which tries to send, and the recovery account, which claims what was re-minted. |
 | Network | [Network and timeline](http://localhost:3110/network) | Public state, every executed step with its transaction and block, which desk sent which kind of message to which, the test's three scenarios as a guide, and the reset. |
 
@@ -298,7 +298,7 @@ The authority receives no message. In this version an acceptance is a plain valu
 | `claim` | any account holder | `actor` |
 | `mint` | authority | `target`, `amount` |
 | `block`, `unblock` | authority | `target` |
-| `confiscate` | authority | `target`, `amount` |
+| `freeze`, `unfreeze`, `confiscate` | authority | `target`, `amount` |
 | `remint` | authority | `amount` (default: everything confiscated and not re-minted) |
 | `decrypt` | authority | one of `note`, `transaction`, `from` (a block), or none for everything sealed |
 | `reset` | | |

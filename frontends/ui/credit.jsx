@@ -56,7 +56,7 @@ export const desks = {
   authority: {
     name: "Stablecoin authority",
     title: "Stablecoin treasury",
-    about: "Issues the stablecoin, blocks accounts, confiscates and re-mints, and decrypts private stablecoin notes on request.",
+    about: "Issues the stablecoin, blocks accounts, freezes or confiscates funds, re-mints and decrypts private stablecoin notes on request.",
     roles: ["authority"],
     Icon: Banknote,
   },
@@ -550,7 +550,7 @@ function Authority({ view, submit }) {
         <Heading>Accounts</Heading>
         <div className="activity">
           {view.customers.map((customer) => (
-            <div className="activity-row" key={customer.account}>
+            <div className="activity-row account-row" key={customer.account}>
               <span className="tile">{customer.blocked ? <ShieldAlert size={18} /> : <Wallet size={18} />}</span>
               <div>
                 <h3>
@@ -574,6 +574,20 @@ function Authority({ view, submit }) {
                 {customer.actions.includes("unblock") && (
                   <Step submit={submit} name="unblock" label="Unblock" fields={{ target: customer.role }} secondary />
                 )}
+                <Step
+                  submit={submit}
+                  fields={{ target: customer.role }}
+                  buttons={[
+                    { name: "freeze", label: "Freeze", disabled: !customer.actions.includes("freeze") },
+                    { name: "unfreeze", label: "Unfreeze", disabled: !customer.actions.includes("unfreeze") },
+                  ]}
+                  secondary
+                >
+                  <label>
+                    Amount
+                    <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
+                  </label>
+                </Step>
                 {customer.actions.includes("confiscate") && (
                   <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: customer.role }} secondary>
                     <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />

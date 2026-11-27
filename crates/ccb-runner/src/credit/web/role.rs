@@ -274,6 +274,12 @@ impl Backend {
                     vec![],
                 )
             }
+            (Party::Authority(authority), Action::Freeze | Action::Unfreeze) => {
+                let done = authority
+                    .set_frozen(net, target()?, amount, action == Action::Freeze)
+                    .await?;
+                (done, vec![])
+            }
             (Party::Authority(authority), Action::Confiscate) => {
                 (authority.confiscate(net, target()?, amount).await?, vec![])
             }

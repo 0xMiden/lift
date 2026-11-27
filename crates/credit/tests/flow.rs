@@ -14,7 +14,9 @@ use anyhow::{Context, Result};
 use drex_credit::faucets::{
     create_nft_faucet, create_stablecoin_faucet, is_burned, restricted_amounts, token_supply,
 };
-use drex_credit::issuer::{blocklist_note, confiscate_note, decrypt_block, mint_note};
+use drex_credit::issuer::{
+    blocklist_note, confiscate_note, decrypt_block, mint_note, supply_restriction_note,
+};
 use drex_credit::terms::{CreditTerms, same_details, sealed};
 use miden_protocol::Word;
 use miden_protocol::account::auth::AuthScheme;
@@ -27,7 +29,7 @@ use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
 };
-use miden_standards::note::config::BlocklistConfig;
+use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 use miden_standards::note::{EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, TxFeeNote};
 use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_testing::{Auth, MockChain, MockChainBuilder, assert_transaction_executor_error};
@@ -336,7 +338,40 @@ async fn issuer_blocks_confiscates_and_remints_through_notes() -> Result<()> {
         AssetAmount::new(HOLDER_AMOUNT)?
     );
 
-    // the confiscated amount cannot be spent
+    // Freezing part of the remaining balance reduces what the holder can spend.
+    let amount = AssetAmount::new(100)?;
+    let restriction = |config| {
+        supply_restriction_note(
+            stablecoin.issuer_id,
+            stablecoin.faucet_id,
+            config,
+            rand::rng().random(),
+        )
+    };
+    let freeze = restriction(SupplyRestrictionConfig::Freeze {
+        account: holder,
+        amount,
+    })?;
+    stablecoin.issuer_note(&mut chain, &freeze).await?;
+    let faucet = faucet_account(&chain)?;
+    assert_eq!(
+        restricted_amounts(&faucet, holder)?,
+        (amount, AssetAmount::new(CONFISCATED_AMOUNT)?)
+    );
+    assert_eq!(token_supply(&faucet)?, supply_before);
+    let note = transfer(&stablecoin, holder, other, SPENDABLE_AMOUNT)?;
+    let result = send(&chain, holder, &[note], &[stablecoin.faucet_id]).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
+    );
+    let unfreeze = restriction(SupplyRestrictionConfig::Unfreeze {
+        account: holder,
+        amount,
+    })?;
+    stablecoin.issuer_note(&mut chain, &unfreeze).await?;
+
+    // After release, the confiscated amount still cannot be spent.
     let note = transfer(&stablecoin, holder, other, SPENDABLE_AMOUNT + 1)?;
     let result = send(&chain, holder, &[note], &[stablecoin.faucet_id]).await?;
     assert_transaction_executor_error!(

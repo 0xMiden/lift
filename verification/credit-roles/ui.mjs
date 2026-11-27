@@ -32,7 +32,9 @@ const js = async (expression) => {
 };
 await send("Page.enable");
 const open = async (desk, path = "/") => { await send("Page.navigate", { url: `${base}:${ports[desk]}${path}` }); await sleep(2500); };
-const text = () => js("document.body.innerText");
+const text = (row) => row
+  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
+  : js("document.body.innerText");
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
@@ -79,9 +81,9 @@ const untilAmount = async (what, wanted) => {
   throw new Error(`timed out: ${what}: the desk shows ${await amount()}, not ${wanted}`);
 };
 // Wait on the open page, which reloads itself, until its text matches.
-const until = async (what, pattern, seconds = 240) => {
+const until = async (what, pattern, seconds = 240, row) => {
   for (let i = 0; i < seconds; i++) {
-    if (pattern.test(await text())) { console.log("ok   " + what); return; }
+    if (pattern.test(await text(row))) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
@@ -165,6 +167,17 @@ try {
   await press("Claim received notes");
   await untilAmount("holder's balance grew by 100", held + 100);
   await open("authority");
+  const supply = await amount();
+  await press("Freeze", { amount: "35" }, "Account holder");
+  await until("the holder has 35 frozen stablecoins", /\bFrozen 35\b/, 240, "Account holder");
+  expect("freezing preserves supply", await amount() === supply);
+  await press("Unfreeze", { amount: "36" }, "Account holder");
+  await until("the desk rejects releasing more than 35", /between 1 and 35/, 240, "Account holder");
+  await press("Unfreeze", { amount: "15" }, "Account holder");
+  await until("the holder has 20 still frozen", /\bFrozen 20\b/, 240, "Account holder");
+  await press("Unfreeze", { amount: "20" }, "Account holder");
+  await until("the rest is released", /\bFrozen 0\b/, 240, "Account holder");
+  expect("unfreezing preserves supply", await amount() === supply);
   await press("Block", {}, "Account holder");
   await until("the holder is blocked", /Account holder\s*Blocked/);
   await open("holder");
