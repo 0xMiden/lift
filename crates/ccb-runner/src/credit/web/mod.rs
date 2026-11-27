@@ -1093,6 +1093,8 @@ struct Running {
     /// Numbers the steps of this process. The step's outcome, transaction records and events
     /// carry it.
     id: u64,
+    /// Whether an account took the step by itself, with nobody asking.
+    automatic: bool,
     /// The values the step's message will name, from its request.
     #[serde(skip)]
     facts: Value,
@@ -1209,6 +1211,7 @@ impl Service {
                     label: "Provision the demo accounts",
                     started_at: now(),
                     id: inner.steps,
+                    automatic: false,
                     facts: json!({}),
                 });
             }
@@ -1279,6 +1282,7 @@ impl Service {
             label: auto_label(request.action),
             started_at: now(),
             id: inner.steps + 1,
+            automatic: true,
             facts: advanced::automatic(request),
         });
         inner.steps += 1;
@@ -1393,6 +1397,7 @@ async fn act(
         label: action.label(),
         started_at: now(),
         id: inner.steps,
+        automatic: false,
         facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))
@@ -1483,13 +1488,7 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                     ..defaults.clone()
                 };
                 let reason = allowed(action, &params).err();
-                json!({
-                    "name": action.name(),
-                    "label": action.label(),
-                    "summary": action.summary(),
-                    "available": reason.is_none(),
-                    "reason": reason,
-                })
+                advanced::action_json(action.name(), action.label(), action.summary(), reason)
             })
             .collect()
     };
@@ -1705,13 +1704,12 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         "lastResult": inner.results.last(),
         "results": inner.results,
         "presets": presets(),
-        "system": {"actions": [{
-            "name": Action::Reset.name(),
-            "label": Action::Reset.label(),
-            "summary": Action::Reset.summary(),
-            "available": reset.is_none(),
-            "reason": reset,
-        }]},
+        "system": {"actions": [advanced::action_json(
+            Action::Reset.name(),
+            Action::Reset.label(),
+            Action::Reset.summary(),
+            reset,
+        )]},
         "roles": roles,
         // off-chain messages between roles: who told whom about what, not the content
         "messages": inner.delivered,

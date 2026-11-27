@@ -618,6 +618,7 @@ impl Service {
             label: super::auto_label(request.action),
             started_at: now(),
             id: inner.steps + 1,
+            automatic: true,
             facts: advanced::automatic(request),
         });
         inner.steps += 1;
@@ -816,6 +817,7 @@ async fn act(
         label: action.label(),
         started_at: now(),
         id: inner.steps,
+        automatic: false,
         facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))

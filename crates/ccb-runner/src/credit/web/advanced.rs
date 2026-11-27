@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use drex_credit::faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE};
+
 use super::{
     super::record::{Log, TxRecord},
     Action, Request,
@@ -74,6 +76,78 @@ pub(super) fn facts(request: &Request) -> Value {
     facts
 }
 
+/// A code for the reason the chain's rules rejected a transaction.
+pub(super) fn rejection_code(reason: &str) -> &'static str {
+    if reason.contains(ERR_ACCOUNT_IS_BLOCKED) {
+        "account-blocked"
+    } else if reason.contains(ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE) {
+        "exceeds-unrestricted-balance"
+    } else {
+        "other"
+    }
+}
+
+/// A code for the reason an action cannot be taken now, which a page shows next to its
+/// button. The reasons are the ones `Action::request` and the services give.
+pub(super) fn reason_code(reason: &str) -> &'static str {
+    const EXACT: [(&str, &str); 9] = [
+        ("A step is running.", "busy"),
+        (
+            "The demo accounts are still being provisioned.",
+            "provisioning",
+        ),
+        (
+            "This scenario could not be provisioned. Start a fresh one.",
+            "not-provisioned",
+        ),
+        (
+            "No unclaimed note is addressed to this account.",
+            "nothing-to-claim",
+        ),
+        (
+            "Nothing is confiscated and not yet re-minted.",
+            "nothing-to-remint",
+        ),
+        (
+            "This account already claims by itself.",
+            "already-automatic",
+        ),
+        (
+            "This account already claims only when asked.",
+            "already-manual",
+        ),
+        (
+            "The authority already decrypts every block.",
+            "already-decrypting",
+        ),
+        ("The authority is not decrypting.", "not-decrypting"),
+    ];
+    if let Some((_, code)) = EXACT.iter().find(|(text, _)| *text == reason) {
+        return code;
+    }
+    if reason.contains(" holds ") && reason.contains(" stablecoins and the ") {
+        "insufficient-balance"
+    } else if reason.contains(" must be between 1 and ") {
+        "amount-out-of-range"
+    } else if reason.contains(" needs the parameter ") || reason.contains(" cannot be the ") {
+        "missing-parameter"
+    } else {
+        "other"
+    }
+}
+
+/// An action as a role's state lists it: whether the role can take it now, and why not.
+pub(super) fn action_json(name: &str, label: &str, summary: &str, reason: Option<String>) -> Value {
+    json!({
+        "name": name,
+        "label": label,
+        "summary": summary,
+        "available": reason.is_none(),
+        "reasonCode": reason.as_deref().map(reason_code),
+        "reason": reason,
+    })
+}
+
 /// The facts of a step an account took by itself, which nobody asked for.
 pub(super) fn automatic(request: &Request) -> Value {
     let mut facts = facts(request);
@@ -115,6 +189,7 @@ impl StepInfo {
         );
         if let Some(reason) = of_step().find_map(|tx| tx.rejection.as_deref()) {
             facts["rejection"] = json!(reason);
+            facts["rejectionCode"] = json!(rejection_code(reason));
         }
         Self {
             id,
@@ -284,6 +359,66 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_and_a_rejection_have_codes() {
+        for (reason, code) in [
+            ("A step is running.", "busy"),
+            (
+                "No unclaimed note is addressed to this account.",
+                "nothing-to-claim",
+            ),
+            (
+                "Nothing is confiscated and not yet re-minted.",
+                "nothing-to-remint",
+            ),
+            (
+                "Company A (borrower) holds 0 stablecoins and the least to send is 1.",
+                "insufficient-balance",
+            ),
+            (
+                "The amount must be between 1 and 35, not 36.",
+                "amount-out-of-range",
+            ),
+            ("pay needs the parameter `amount`.", "missing-parameter"),
+            ("Something nobody listed.", "other"),
+        ] {
+            assert_eq!(reason_code(reason), code, "{reason}");
+        }
+        let action = action_json(
+            "claim",
+            "Claim",
+            "Consumes.",
+            Some("A step is running.".into()),
+        );
+        assert_eq!(
+            (
+                &action["available"],
+                &action["reasonCode"],
+                &action["reason"]
+            ),
+            (&json!(false), &json!("busy"), &json!("A step is running."))
+        );
+        let action = action_json("claim", "Claim", "Consumes.", None);
+        assert_eq!(
+            (
+                &action["available"],
+                &action["reasonCode"],
+                &action["reason"]
+            ),
+            (&json!(true), &Value::Null, &Value::Null)
+        );
+
+        assert_eq!(rejection_code(ERR_ACCOUNT_IS_BLOCKED), "account-blocked");
+        assert_eq!(
+            rejection_code(ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE),
+            "exceeds-unrestricted-balance"
+        );
+        assert_eq!(
+            rejection_code("assertion failed at clock cycle 12"),
+            "other"
+        );
+    }
+
+    #[test]
     fn a_finished_step_names_its_code_and_the_blocks_and_transactions_of_its_records() {
         let log = Log::default();
         log.push(sample(7, "own", "0xoriginator"));
@@ -309,7 +444,12 @@ mod tests {
         assert_eq!(info.code, "pay.rejected");
         assert_eq!(
             info.facts,
-            json!({"blocks": [], "transactions": [], "rejection": "account is blocked"})
+            json!({
+                "blocks": [],
+                "transactions": [],
+                "rejection": "account is blocked",
+                "rejectionCode": "account-blocked",
+            })
         );
     }
 }
