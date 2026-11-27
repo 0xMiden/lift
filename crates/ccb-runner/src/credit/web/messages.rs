@@ -70,6 +70,15 @@ impl Role {
         }
     }
 
+    /// Whether this role has anything to do with `other` directly. A fund and the borrower do
+    /// not: the originator stands between them. Neither holds the other's contact, neither
+    /// accepts a message from the other, and neither pays the other by name. What passes
+    /// between them is on-chain: notes that name no account.
+    pub fn knows(self, other: Self) -> bool {
+        let fund = |role| matches!(role, Self::Creditor | Self::Investor);
+        !((fund(self) && other == Self::Borrower) || (self == Self::Borrower && fund(other)))
+    }
+
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|role| role.name() == name)
     }
@@ -113,10 +122,12 @@ impl Message {
                 (sender, recipient),
                 (Creditor, Investor) | (Investor, Creditor)
             ),
-            // a mint from the issuer, or a payment from another account holder
+            // a mint from the issuer, or a payment from another account holder, but never
+            // between a fund and the borrower
             "payment" => {
                 holds_stablecoins(recipient)
                     && sender != recipient
+                    && sender.knows(recipient)
                     && (sender == Authority || holds_stablecoins(sender))
             }
             _ => false,

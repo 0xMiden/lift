@@ -34,6 +34,8 @@ use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
     account::{AccountId, AccountType},
+    asset::{AssetAmount, FungibleAsset},
+    note::NoteType,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -47,7 +49,7 @@ use tokio::{
 };
 
 use super::{
-    super::{Event, Net, Stablecoin},
+    super::{Event, Net, Stablecoin, p2id},
     Action, HOLDERS, Outcome, Params, Request, Running, SYNC_INTERVAL,
     authority::Authority,
     borrower::Borrower,
@@ -756,35 +758,22 @@ async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> Status
     }
 }
 
-/// Show that the peers authenticate their messages: this role, which may not tell a fund of a
-/// loan, seals such a message for a fund, once under its own role and once claiming to be the
-/// originator. The fund must reject both.
+/// Show that the peers authenticate their messages and that a fund and the borrower have no
+/// direct channel, from this role's own backend with its own keys and contacts.
+///
+/// A role that may not tell a fund of a loan seals such a message for the first fund, once
+/// under its own role and once claiming to be the originator. The fund must reject both.
+///
+/// A fund must hold no contact of the borrower and the borrower none of a fund, and each must
+/// refuse to seal a payment for the other. A role that holds both contacts, such as the account
+/// holder, seals a payment as the fund for the borrower and as the borrower for the fund. Each
+/// must reject it: no payment passes between the two, whoever signed it.
 pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
     let role = Role::parse(role).with_context(|| format!("there is no role `{role}`"))?;
     let messenger = Messenger::load(state, role)?;
     let directory = &messenger.directory;
-    let terms = Message::Funding {
-        terms: drex_credit::terms::CreditTerms {
-            originator_id: directory.account(Role::Originator)?,
-            nft_faucet_id: directory.stablecoin,
-            stablecoin_faucet_id: directory.stablecoin,
-            borrower_id: directory.account(Role::Borrower)?,
-            creditor_id: directory.account(Role::Creditor)?,
-            principal: miden_protocol::asset::AssetAmount::new(1)?,
-            interest_percent: 0,
-            salt: rand::random(),
-        }
-        .bond_terms(),
-    };
-    ensure!(
-        !Message::allowed(terms.kind(), role, Role::Creditor),
-        "the {} may tell a fund of a loan, so this check proves nothing",
-        role.name()
-    );
-    for (claimed, to, message) in [
-        (role, Role::Creditor, &terms),
-        (Role::Originator, Role::Creditor, &terms),
-    ] {
+    let own = directory.account(role)?;
+    let rejected = async |claimed: Role, to: Role, message: &Message| -> Result<()> {
         let envelope = messenger.seal_as(claimed, to, message)?;
         let status = messenger.post(to, envelope).await?;
         ensure!(
@@ -802,6 +791,76 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
             role.name(),
             claimed.name()
         );
+        Ok(())
+    };
+
+    if role.knows(Role::Creditor) && role != Role::Creditor {
+        // the accounts only have to be enrolled ones: the fund rejects the envelope unopened
+        let funding = Message::Funding {
+            terms: drex_credit::terms::CreditTerms {
+                originator_id: directory.account(Role::Originator)?,
+                nft_faucet_id: directory.stablecoin,
+                stablecoin_faucet_id: directory.stablecoin,
+                borrower_id: own,
+                creditor_id: directory.account(Role::Creditor)?,
+                principal: AssetAmount::new(1)?,
+                interest_percent: 0,
+                salt: rand::random(),
+            }
+            .bond_terms(),
+        };
+        ensure!(
+            !Message::allowed(funding.kind(), role, Role::Creditor),
+            "the {} may tell a fund of a loan, so this check proves nothing",
+            role.name()
+        );
+        rejected(role, Role::Creditor, &funding).await?;
+        rejected(Role::Originator, Role::Creditor, &funding).await?;
+    }
+
+    // a note that is never sent: the recipient rejects the envelope by its sender and kind
+    let payment = |sender: AccountId, target: AccountId| -> Result<Message> {
+        let asset = FungibleAsset::new(directory.stablecoin, 1)?;
+        Ok(Message::Payment {
+            note: p2id(sender, target, asset, NoteType::Private)?,
+        })
+    };
+    let strangers: Vec<Role> = Role::ALL
+        .into_iter()
+        .filter(|other| !role.knows(*other))
+        .collect();
+    for other in &strangers {
+        ensure!(
+            directory.peer(*other).is_err(),
+            "the {} holds a contact of the {}",
+            role.name(),
+            other.name()
+        );
+        // without the contact there is no account to pay: the role's own stands in
+        let refused = messenger.enqueue(&Envelope {
+            from: role,
+            to: *other,
+            message: payment(own, own)?,
+        });
+        ensure!(
+            refused.is_err() && messenger.pending() == 0,
+            "the {} sealed a payment for the {}",
+            role.name(),
+            other.name()
+        );
+        println!(
+            "the {} holds no contact of the {} and refuses to seal a payment for it",
+            role.name(),
+            other.name()
+        );
+    }
+    if strangers.is_empty() && !matches!(role, Role::Creditor | Role::Borrower) {
+        let (fund, borrower) = (
+            directory.account(Role::Creditor)?,
+            directory.account(Role::Borrower)?,
+        );
+        rejected(Role::Creditor, Role::Borrower, &payment(fund, borrower)?).await?;
+        rejected(Role::Borrower, Role::Creditor, &payment(borrower, fund)?).await?;
     }
     Ok(())
 }

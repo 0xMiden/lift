@@ -48,7 +48,10 @@ pub struct ContactFile {
     url: String,
 }
 
-/// What every enrolled role knows about the others and about the chain they share.
+/// What an enrolled role knows about the others and about the chain they share. The
+/// provisioner holds the whole directory. A role is handed its own: without the roles it has
+/// nothing to do with directly (see [`Role::knows`]), so a fund's has no contact and no account
+/// of the borrower, and the borrower's none of the funds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DirectoryFile {
     pub(super) genesis: String,
@@ -103,19 +106,43 @@ impl ContactFile {
 }
 
 impl DirectoryFile {
-    /// Check that the directory names every role once, with distinct accounts and keys.
-    pub(super) fn validate(&self) -> Result<Directory> {
+    /// The directory as `viewer` gets it: without the roles it has nothing to do with.
+    pub(super) fn for_role(&self, viewer: Role) -> Self {
+        Self {
+            peers: self
+                .peers
+                .iter()
+                .filter(|peer| viewer.knows(peer.role))
+                .cloned()
+                .collect(),
+            ..self.clone()
+        }
+    }
+
+    /// Check that the directory names every role once, with distinct accounts and keys. The
+    /// directory of `viewer` must name exactly the roles it may know: one that names more, such
+    /// as a fund's with the borrower in it, is refused.
+    pub(super) fn validate(&self, viewer: Option<Role>) -> Result<Directory> {
         let peers = self
             .peers
             .iter()
             .map(ContactFile::peer)
             .collect::<Result<Vec<_>>>()?;
         for role in Role::ALL {
-            ensure!(
-                peers.iter().filter(|peer| peer.role == role).count() == 1,
-                "the directory must name the {} exactly once",
-                role.name()
-            );
+            let named = peers.iter().filter(|peer| peer.role == role).count();
+            match viewer {
+                Some(viewer) if !viewer.knows(role) => ensure!(
+                    named == 0,
+                    "the {}'s directory must not name the {}",
+                    viewer.name(),
+                    role.name()
+                ),
+                _ => ensure!(
+                    named == 1,
+                    "the directory must name the {} exactly once",
+                    role.name()
+                ),
+            }
         }
         for (index, peer) in peers.iter().enumerate() {
             ensure!(
@@ -144,9 +171,10 @@ impl DirectoryFile {
 }
 
 impl Directory {
-    pub fn load(state: &Path) -> Result<Self> {
+    /// The directory `role` was handed at enrolment.
+    pub fn load(state: &Path, role: Role) -> Result<Self> {
         let bytes = fs::read(state.join(PEER_FILE)).context("reading the enrolled contacts")?;
-        serde_json::from_slice::<DirectoryFile>(&bytes)?.validate()
+        serde_json::from_slice::<DirectoryFile>(&bytes)?.validate(Some(role))
     }
 
     pub fn peer(&self, role: Role) -> Result<&Peer> {
@@ -184,7 +212,7 @@ impl Messenger {
         let identity = Identity::from_bytes(
             &fs::read(state.join(IDENTITY)).context("reading the message identity")?,
         )?;
-        let directory = Directory::load(state)?;
+        let directory = Directory::load(state, role)?;
         ensure!(
             directory.peer(role)?.keys == identity.contact(),
             "the local message identity differs from the enrolled keys"
@@ -348,7 +376,10 @@ mod tests {
             .into_iter()
             .map(|role| {
                 let state = work.join(role.name());
-                save(&state.join(PEER_FILE), &serde_json::to_vec(&directory)?)?;
+                save(
+                    &state.join(PEER_FILE),
+                    &serde_json::to_vec(&directory.for_role(role))?,
+                )?;
                 Messenger::load(&state, role)
             })
             .collect()
@@ -388,15 +419,15 @@ mod tests {
         assert!(role(Role::Investor).open(&envelope).is_err());
         assert!(role(Role::Borrower).open(&envelope).is_err());
 
-        // the borrower cannot do so, under its own role or claiming the originator's
-        for claimed in [Role::Borrower, Role::Originator] {
-            let forged = role(Role::Borrower).seal_as(claimed, Role::Creditor, &message)?;
+        // the account holder cannot do so, under its own role or claiming the originator's
+        for claimed in [Role::Holder, Role::Originator] {
+            let forged = role(Role::Holder).seal_as(claimed, Role::Creditor, &message)?;
             let error = role(Role::Creditor)
                 .open(&forged)
                 .err()
                 .expect("a forged message");
             let expected = match claimed {
-                Role::Borrower => "the borrower may not send a funding message to the creditor",
+                Role::Holder => "the holder may not send a funding message to the creditor",
                 _ => "issuance message sender authentication failed",
             };
             assert_eq!(error.to_string(), expected);
@@ -440,7 +471,10 @@ mod tests {
             }
         }
         assert!(Message::allowed("payment", Role::Authority, Role::Holder));
-        assert!(Message::allowed("payment", Role::Creditor, Role::Borrower));
+        assert!(Message::allowed("payment", Role::Authority, Role::Borrower));
+        assert!(Message::allowed("payment", Role::Creditor, Role::Investor));
+        assert!(Message::allowed("payment", Role::Borrower, Role::Holder));
+        assert!(Message::allowed("payment", Role::Holder, Role::Creditor));
         assert!(!Message::allowed(
             "payment",
             Role::Originator,
@@ -487,6 +521,81 @@ mod tests {
         assert_eq!(originator.pending(), 0);
         originator.enqueue(&envelope(Role::Originator, Role::Creditor, funding()))?;
         assert_eq!(originator.pending(), 1);
+        Ok(())
+    }
+
+    /// A fund and the borrower have no direct channel. Neither is handed the other's contact,
+    /// so neither can address the other, and neither accepts a payment that claims to come from
+    /// the other, whoever sealed it. A directory that names more than a role may know is
+    /// refused.
+    #[test]
+    fn a_fund_and_the_borrower_have_no_direct_channel() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let roles = enrolled(work.path())?;
+        let role = |role: Role| &roles[role as usize];
+        let funds = [Role::Creditor, Role::Investor];
+        for fund in funds {
+            assert!(!fund.knows(Role::Borrower) && !Role::Borrower.knows(fund));
+            assert!(role(fund).directory.peer(Role::Borrower).is_err());
+            assert!(role(Role::Borrower).directory.peer(fund).is_err());
+            for (from, to) in [(fund, Role::Borrower), (Role::Borrower, fund)] {
+                assert!(!Message::allowed("payment", from, to));
+                // the account holder holds both contacts and seals as the one for the other
+                let forged = role(Role::Holder).seal_as(
+                    from,
+                    to,
+                    &Message::Acceptance {
+                        loan: Word::empty(),
+                    },
+                )?;
+                assert!(role(to).open(&forged).is_err());
+            }
+        }
+        let funding = Message::Funding {
+            terms: terms(&roles[Role::Originator as usize..=Role::Originator as usize])?
+                .bond_terms(),
+        };
+        // without the contact a role cannot seal anything for the other, whatever the kind
+        assert!(
+            role(Role::Creditor)
+                .seal_as(Role::Creditor, Role::Borrower, &funding)
+                .is_err()
+        );
+        assert!(
+            role(Role::Borrower)
+                .seal_as(Role::Borrower, Role::Investor, &funding)
+                .is_err()
+        );
+        // everybody else is in both directories
+        for other in [
+            Role::Originator,
+            Role::Authority,
+            Role::Holder,
+            Role::Recovery,
+        ] {
+            assert!(role(Role::Creditor).directory.peer(other).is_ok());
+            assert!(role(Role::Borrower).directory.peer(other).is_ok());
+            assert!(role(other).directory.peer(Role::Borrower).is_ok());
+        }
+        assert!(role(Role::Creditor).directory.peer(Role::Investor).is_ok());
+
+        // a fund's backend does not start on a directory that names the borrower
+        let full = serde_json::from_slice::<DirectoryFile>(&fs::read(
+            work.path().join(Role::Originator.name()).join(PEER_FILE),
+        )?)?;
+        assert!(full.validate(None).is_ok());
+        assert_eq!(
+            full.validate(Some(Role::Creditor))
+                .err()
+                .expect("too many contacts")
+                .to_string(),
+            "the creditor's directory must not name the borrower"
+        );
+        assert!(
+            full.for_role(Role::Creditor)
+                .validate(Some(Role::Creditor))
+                .is_ok()
+        );
         Ok(())
     }
 }

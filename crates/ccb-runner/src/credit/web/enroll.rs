@@ -140,7 +140,7 @@ pub async fn bootstrap(
 
     let bytes = receive_bytes(&enrollment.join(DIRECTORY), HANDOFF_TIMEOUT).await?;
     let file: DirectoryFile = serde_json::from_slice(&bytes)?;
-    let directory = file.validate()?;
+    let directory = file.validate(Some(role))?;
     ensure!(
         directory.genesis == net.ledger.genesis,
         "the directory belongs to a different chain"
@@ -256,9 +256,11 @@ pub async fn provision(
         first_block,
         peers: contacts,
     };
-    directory.validate()?;
-    let bytes = serde_json::to_vec_pretty(&directory)?;
+    directory.validate(None)?;
+    // Each role gets the contacts it has to do with. A fund and the borrower get none of each
+    // other: the originator stands between them.
     for role in Role::ALL {
+        let bytes = serde_json::to_vec_pretty(&directory.for_role(role))?;
         save_enrollment(&enrollments.join(role.name()).join(DIRECTORY), &bytes)?;
     }
     println!("funded and enrolled {} roles", Role::ALL.len());

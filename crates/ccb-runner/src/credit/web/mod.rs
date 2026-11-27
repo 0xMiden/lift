@@ -486,6 +486,11 @@ impl Action {
                 if params.target.is_some() {
                     let target = role(&params.target, &HOLDERS, "target")?;
                     needs(target != actor, "An account cannot pay itself.")?;
+                    needs(
+                        actor.knows(target),
+                        "A fund and the borrower do not pay each other directly. The \
+                         originator stands between them.",
+                    )?;
                     request.target = Some(target);
                 }
             }
@@ -1353,11 +1358,11 @@ fn presets() -> Value {
             "name": "tracking",
             "test": "issuer_tracks_private_stablecoin_transfers",
             "steps": [
-                "borrower: manual-claim (so that the payment stays in transit)",
-                "creditor: pay target=borrower amount=1000",
-                "authority: decrypt (1000 left the creditor and is in transit to the borrower)",
-                "borrower: claim (the authority sees the borrower's balance grow)",
-                "borrower: pay target=creditor amount=1050",
+                "investor: manual-claim (so that the payment stays in transit)",
+                "creditor: pay target=investor amount=1000",
+                "authority: decrypt (1000 left the creditor and is in transit to the investor)",
+                "investor: claim (the authority sees the investor's balance grow)",
+                "investor: pay target=creditor amount=1050",
                 "creditor: claim (by itself, unless it claims by hand)",
             ],
         },
@@ -1855,6 +1860,46 @@ mod tests {
         .unwrap();
         assert_eq!(view["borrower"], "0xborrower");
         assert_eq!(view["accepted"], false);
+    }
+
+    /// A fund and the borrower do not pay each other by name. The two funds do, and anybody
+    /// pays the account holder or an outside account.
+    #[test]
+    fn a_fund_and_the_borrower_do_not_pay_each_other() {
+        let snapshot = ready();
+        let pay = |actor: &str, target: Option<&str>| {
+            let params = Params {
+                actor: Some(actor.into()),
+                target: target.map(str::to_owned),
+                amount: Some(1),
+                ..Params::default()
+            };
+            Action::Pay.request(&snapshot, &params).map(|_| ())
+        };
+        for (actor, target) in [
+            ("creditor", "borrower"),
+            ("investor", "borrower"),
+            ("borrower", "creditor"),
+            ("borrower", "investor"),
+        ] {
+            assert!(
+                pay(actor, Some(target))
+                    .unwrap_err()
+                    .starts_with("A fund and the borrower do not pay each other directly."),
+                "{actor} to {target}"
+            );
+        }
+        for (actor, target) in [
+            ("creditor", Some("investor")),
+            ("investor", Some("creditor")),
+            ("creditor", Some("holder")),
+            ("borrower", Some("holder")),
+            ("holder", Some("borrower")),
+            ("borrower", None),
+            ("creditor", None),
+        ] {
+            assert_eq!(pay(actor, target), Ok(()), "{actor} to {target:?}");
+        }
     }
 
     /// An account claims by itself by default, and its holder can switch that off and on.
