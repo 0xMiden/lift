@@ -13,7 +13,7 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
+    fs, io,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -37,6 +37,7 @@ use miden_protocol::{
     asset::{AssetAmount, FungibleAsset},
     note::NoteType,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
@@ -72,6 +73,31 @@ const STATE_FILE: &str = "role-state.json";
 /// How long a sender waits for this role to apply a message before it sends it again.
 const APPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Deserialize)]
+struct SavedRole {
+    party: Value,
+    notes: Value,
+    processed: BTreeSet<String>,
+}
+
+impl SavedRole {
+    fn load(state: &Path) -> Result<Option<Self>> {
+        let path = state.join(STATE_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).context("reading the saved credit role state"),
+        };
+        let saved: Self =
+            serde_json::from_slice(&bytes).context("reading the saved credit role state")?;
+        ensure!(
+            !saved.notes.is_array(),
+            "The saved credit wallet requires a reset before upgrading. See State and restarts in README.md."
+        );
+        Ok(Some(saved))
+    }
+}
+
 pub(super) enum Party {
     Originator(Originator),
     Fund(Fund),
@@ -92,12 +118,15 @@ pub(super) struct Backend {
     outside: AccountId,
     /// The envelopes already applied, so that a message sent again changes nothing.
     processed: BTreeSet<String>,
+    /// A reply was queued, but the application still needs a successful save before it is acknowledged.
+    pending_message_save: bool,
     last: Snapshot,
 }
 
 impl Backend {
     /// Open the enrolled role in `state`, as its bootstrap left it or as it last saved itself.
     pub async fn open(state: &Path, role: Role, rpc: &str) -> Result<Self> {
+        let saved = SavedRole::load(state)?;
         let messenger = Arc::new(Messenger::load(state, role)?);
         let directory = &messenger.directory;
         let file = AccountFile::read(state.join(format!("{WALLET}.mac")))
@@ -166,9 +195,12 @@ impl Backend {
                 .account()
                 .id(),
             processed: BTreeSet::new(),
+            pending_message_save: false,
             last: Snapshot::default(),
         };
-        backend.restore()?;
+        if let Some(saved) = saved {
+            backend.restore(saved)?;
+        }
         Ok(backend)
     }
 
@@ -195,16 +227,19 @@ impl Backend {
             None => Value::Null,
         };
         let saved = json!({"party": party, "notes": notes, "processed": self.processed});
-        save(&self.state.join(STATE_FILE), &serde_json::to_vec(&saved)?)
+        save(&self.state.join(STATE_FILE), &serde_json::to_vec(&saved)?)?;
+        self.pending_message_save = false;
+        Ok(())
     }
 
-    fn restore(&mut self) -> Result<()> {
-        let path = self.state.join(STATE_FILE);
-        if !path.try_exists()? {
-            return Ok(());
-        }
-        let mut saved: Value = serde_json::from_slice(&fs::read(path)?)?;
-        let party = saved["party"].take();
+    fn restore(
+        &mut self,
+        SavedRole {
+            party,
+            notes,
+            processed,
+        }: SavedRole,
+    ) -> Result<()> {
         match &mut self.party {
             Party::Originator(originator) => originator.restore(party)?,
             Party::Fund(fund) => fund.restore(party)?,
@@ -212,11 +247,10 @@ impl Backend {
             Party::Authority(authority) => authority.restore(party)?,
             Party::Holder(_) => {}
         }
-        let notes = saved["notes"].take();
         if let Some(wallet) = self.wallet() {
             wallet.restore(notes)?;
         }
-        self.processed = serde_json::from_value(saved["processed"].take())?;
+        self.processed = processed;
         Ok(())
     }
 
@@ -317,12 +351,9 @@ impl Backend {
         })
     }
 
-    /// Apply a message whose envelope the transport authenticated as coming from `from`, and
-    /// return what this role sends in answer.
-    async fn apply(&mut self, from: Role, message: Message) -> Result<Vec<Envelope>> {
+    fn check_message(&self, from: Role, message: &Message) -> Result<()> {
         let directory = &self.messenger.directory;
-        // The content has to be about the enrolled accounts, not only come from the right role.
-        match &message {
+        match message {
             Message::Terms { terms } => ensure!(
                 terms.originator_id == directory.account(Role::Originator)?
                     && terms.borrower_id == directory.account(Role::Borrower)?
@@ -343,7 +374,11 @@ impl Backend {
             ),
             Message::Acceptance { .. } | Message::Payment { .. } => {}
         }
-        let tip = self.net.tip().await?.as_u32();
+        Ok(())
+    }
+
+    /// Apply an authenticated message and return what this role sends in answer.
+    fn apply(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
         match &mut self.party {
             Party::Originator(originator) => return originator.receive(from, message),
             Party::Fund(fund) => fund.receive(from, message, tip)?,
@@ -358,6 +393,32 @@ impl Backend {
             Party::Authority(_) => bail!("the issuer expects no message"),
         }
         Ok(vec![])
+    }
+
+    async fn receive_message(
+        &mut self,
+        id: Word,
+        from: Role,
+        message: Message,
+    ) -> Result<(), MessageError> {
+        let id = id.to_hex();
+        if !self.processed.contains(&id) {
+            self.check_message(from, &message)
+                .map_err(MessageError::Rejected)?;
+            let tip = self.net.tip().await.map_err(MessageError::Retry)?.as_u32();
+            let outbox = self
+                .apply(from, message, tip)
+                .map_err(MessageError::Rejected)?;
+            // If queuing an acceptance reply fails, reapplying the acceptance recreates it.
+            self.send(&outbox).map_err(MessageError::Retry)?;
+            self.processed.insert(id);
+            self.pending_message_save = true;
+        }
+        // A retry after a failed save must finish the save without applying the message again.
+        if self.pending_message_save {
+            self.save().map_err(MessageError::Retry)?;
+        }
+        Ok(())
     }
 
     /// The step this role's account takes by itself now, if it claims by itself.
@@ -443,6 +504,22 @@ impl Backend {
 // THE SERVICE
 // ================================================================================================
 
+enum MessageError {
+    Rejected(anyhow::Error),
+    Retry(anyhow::Error),
+}
+
+impl MessageError {
+    fn status(self, from: Role) -> StatusCode {
+        let (status, error) = match self {
+            Self::Rejected(error) => (StatusCode::BAD_REQUEST, error),
+            Self::Retry(error) => (StatusCode::SERVICE_UNAVAILABLE, error),
+        };
+        eprintln!("message from the {}: {error:#}", from.name());
+        status
+    }
+}
+
 enum Command {
     Act(Request),
     /// An authenticated message, with the channel on which the worker says it applied it.
@@ -450,7 +527,7 @@ enum Command {
         id: Word,
         from: Role,
         message: Box<Message>,
-        applied: oneshot::Sender<Result<(), String>>,
+        applied: oneshot::Sender<StatusCode>,
     },
 }
 
@@ -509,26 +586,11 @@ impl Service {
                     message,
                     applied,
                 } => {
-                    let id = id.to_hex();
-                    let result = if backend.processed.contains(&id) {
-                        Ok(())
-                    } else {
-                        // the role's answer is in its outbox before the message counts as
-                        // applied, so a message that arrives again is answered again
-                        let done = backend
-                            .apply(from, *message)
-                            .await
-                            .and_then(|outbox| backend.send(&outbox));
-                        if done.is_ok() {
-                            backend.processed.insert(id);
-                        }
-                        // the sender is told only once the message is on disk
-                        done.and_then(|()| backend.save())
+                    let status = match backend.receive_message(id, from, *message).await {
+                        Ok(()) => StatusCode::NO_CONTENT,
+                        Err(error) => error.status(from),
                     };
-                    if let Err(error) = &result {
-                        eprintln!("message from the {}: {error:#}", from.name());
-                    }
-                    let _ = applied.send(result.map_err(|error| format!("{error:#}")));
+                    let _ = applied.send(status);
                     let snapshot = backend.refresh().await;
                     self.lock().snapshot = snapshot;
                 }
@@ -741,6 +803,9 @@ async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> Status
             return StatusCode::BAD_REQUEST;
         }
     };
+    if let Err(error) = service.messenger.archive_received(id, &message) {
+        return MessageError::Retry(error).status(from);
+    }
     let (applied, done) = oneshot::channel();
     let command = Command::Message {
         id,
@@ -752,8 +817,7 @@ async fn receive(State(service): State<Arc<Service>>, envelope: Bytes) -> Status
         return StatusCode::SERVICE_UNAVAILABLE;
     }
     match timeout(APPLY_TIMEOUT, done).await {
-        Ok(Ok(Ok(()))) => StatusCode::NO_CONTENT,
-        Ok(Ok(Err(_))) => StatusCode::BAD_REQUEST,
+        Ok(Ok(status)) => status,
         // The worker is in a step. The sender keeps the message and sends it again.
         Ok(Err(_)) | Err(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
@@ -881,4 +945,67 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
     println!("{}", String::from_utf8_lossy(&body));
     ensure!(status.is_success(), "the API answered {status}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::transport::tests::enrolled;
+    use super::*;
+
+    #[tokio::test]
+    async fn a_legacy_empty_wallet_inbox_reports_the_upgrade_requirement() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        fs::write(
+            work.path().join(STATE_FILE),
+            br#"{"party":null,"notes":[],"processed":[]}"#,
+        )?;
+
+        let Err(error) = Backend::open(work.path(), Role::Holder, "http://127.0.0.1:1").await
+        else {
+            bail!("the legacy wallet was opened");
+        };
+        assert!(format!("{error:#}").contains("reset"), "{error:#}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_authenticated_acceptance_can_retry_an_inbox_write_failure() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let mut roles = enrolled(work.path())?;
+        let envelope = roles[Role::Borrower as usize].seal_as(
+            Role::Borrower,
+            Role::Originator,
+            &Message::Acceptance {
+                loan: Word::empty(),
+            },
+        )?;
+        let inbox = work.path().join("originator/inbox/acceptance");
+        // The receiver cannot create the message directory while a file occupies its path.
+        fs::write(&inbox, b"")?;
+        let (commands, mut received) = unbounded_channel();
+        let service = Arc::new(Service {
+            role: Role::Originator,
+            inner: Mutex::default(),
+            commands,
+            messenger: Arc::new(roles.remove(Role::Originator as usize)),
+        });
+
+        let status = receive(State(service.clone()), Bytes::copy_from_slice(&envelope)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(received.try_recv().is_err());
+
+        fs::remove_file(inbox)?;
+        let retry = receive(State(service), Bytes::from(envelope));
+        let worker = async {
+            let Some(Command::Message { applied, .. }) = received.recv().await else {
+                bail!("the retried acceptance did not reach the worker");
+            };
+            let _ = applied.send(StatusCode::NO_CONTENT);
+            Ok(())
+        };
+        let (status, applied) = tokio::join!(retry, worker);
+        applied?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        Ok(())
+    }
 }

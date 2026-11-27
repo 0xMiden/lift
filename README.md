@@ -432,7 +432,9 @@ A step that is running when its backend stops is not resumed, and its transactio
 
 Different roles act at the same time. One step runs at a time per role.
 
-`make credit-roles-up` on a running deployment stops the backends, rebuilds the images and starts the backends and desks again on the same volumes, so it also updates a deployment. Roles enrolled before the bond faucet had its send policy have a bond faucet without it and a saved state without the ledgers. Roles that saved loans before a fund was told of a loan without the borrower saved them in a form the funds no longer read, and a loan note created before then pays the borrower's account ID, which the borrower no longer looks for. Neither can be updated in place: run `make credit-roles-reset` first, which enrols fresh roles with new faucets on the same chain.
+`make credit-roles-up` updates a running deployment by stopping the backends, rebuilding the images and starting the backends and desks on their existing volumes.
+
+If the deployment predates [the desk and wallet changes in PR #6](https://github.com/0xMiden/lift/pull/6), run `make credit-roles-reset` before updating, even if the deployment has no saved loans. Older wallets saved their inboxes in a different format, including empty inboxes. Some older deployments also have a bond faucet without its send policy or have loan records and notes the current backends cannot read. The reset discards the credit role wallets and their state. The next `make credit-roles-up` enrols fresh roles with new faucets on the same chain.
 
 ### Desks on the internet
 

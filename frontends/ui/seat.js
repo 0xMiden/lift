@@ -25,6 +25,7 @@ const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const FAILURE_DELAY = 1200;
 const FAILURES_PER_MINUTE = 10;
 const REFUSED = "That password was not accepted.";
+const SAVE_FAILED = { ok: false, message: "Could not save the seat. Try again." };
 
 // Seats by desk, each as { key, name, since }, where `key` is the SHA-256 of the session in the
 // visitor's cookie.
@@ -41,18 +42,24 @@ function load() {
 }
 const state = (globalThis.creditDeskSeat ??= load());
 
-// Write the seats next to the file and move them into place, so a crash leaves the old file.
-function persist() {
-  if (!FILE) return;
-  try {
-    mkdirSync(dirname(FILE), { recursive: true });
-    const draft = `${FILE}.${process.pid}.tmp`;
-    writeFileSync(draft, JSON.stringify({ seats: state.seats }), { mode: 0o600 });
-    renameSync(draft, FILE);
-  } catch (cause) {
-    // the seats stay in memory, and a restart of this desk would lose them
-    console.error(`The desk's seats could not be saved: ${cause.code ?? cause.message}`);
+// Publish the new seat in memory only after replacing the saved state.
+function updateSeat(desk, seat) {
+  const seats = { ...state.seats };
+  if (seat) seats[desk] = seat;
+  else delete seats[desk];
+  if (FILE) {
+    try {
+      mkdirSync(dirname(FILE), { recursive: true });
+      const draft = `${FILE}.${process.pid}.tmp`;
+      writeFileSync(draft, JSON.stringify({ seats }), { mode: 0o600 });
+      renameSync(draft, FILE);
+    } catch (cause) {
+      console.error("Could not save desk seats.", cause.code ?? cause.message);
+      return false;
+    }
   }
+  state.seats = seats;
+  return true;
 }
 
 // A password from the environment, or from the file the environment names. It is never logged.
@@ -101,18 +108,6 @@ export async function standing(desk) {
   return { mode: "occupied", by: seat.name };
 }
 
-async function remember(desk, id) {
-  const https = (await headers()).get("x-forwarded-proto") === "https";
-  (await cookies()).set(cookieName(desk), id, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: https,
-    path: "/",
-    // not a session cookie: closing the browser does not give the seat up
-    maxAge: COOKIE_SECONDS,
-  });
-}
-
 // Sign in with a display name and the desk password, or the presenter password, which also
 // takes a seat somebody else holds. A wrong password gets the same answer, after the same
 // delay, whatever the state of the desk.
@@ -133,24 +128,27 @@ export async function signIn(desk, name, password) {
     .trim()
     .slice(0, 40);
   if (!shown) return { ok: false, message: "Enter a display name." };
-  const id = randomBytes(32).toString("hex");
-  const entry = { key: keyOf(id), name: shown, since: now };
+  const [requestHeaders, jar] = await Promise.all([headers(), cookies()]);
   const held = state.seats[desk];
   if (held && !presenter) return { ok: false, message: `This desk is in use by ${held.name}.` };
-  // a presenter's sign-in ends whatever session held the seat
-  state.seats[desk] = entry;
-  persist();
-  await remember(desk, id);
+  const id = randomBytes(32).toString("hex");
+  if (!updateSeat(desk, { key: keyOf(id), name: shown, since: now })) return SAVE_FAILED;
+  jar.set(cookieName(desk), id, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: requestHeaders.get("x-forwarded-proto") === "https",
+    path: "/",
+    maxAge: COOKIE_SECONDS,
+  });
   return { ok: true };
 }
 
 // Give the seat up. Only its holder can.
 export async function leave(desk) {
   const jar = await cookies();
-  const session = jar.get(cookieName(desk))?.value;
-  if (session) {
-    if (holds(session, state.seats[desk])) delete state.seats[desk];
-    persist();
-    jar.delete(cookieName(desk));
-  }
+  const name = cookieName(desk);
+  const session = jar.get(name)?.value;
+  if (holds(session, state.seats[desk]) && !updateSeat(desk, null)) return SAVE_FAILED;
+  if (session) jar.delete(name);
+  return { ok: true };
 }

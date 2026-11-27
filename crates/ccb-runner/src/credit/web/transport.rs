@@ -334,17 +334,22 @@ impl Messenger {
                 })?;
         let (kind, sender) = route.context("the envelope has no route")?;
         let message = Message::from_bytes(kind, &payload)?;
-        let id = Hasher::hash(envelope);
-        // keep what was accepted, by kind, next to the role's state
-        let dir = self.state.join("inbox").join(kind);
+        Ok((Hasher::hash(envelope), sender, message))
+    }
+
+    /// Keep the authenticated message, by kind, next to the role's state.
+    pub fn archive_received(&self, id: Word, message: &Message) -> Result<()> {
+        let dir = self.state.join("inbox").join(message.kind());
         private_dir(&dir)?;
-        save(&dir.join(format!("{}.bin", id.to_hex())), &payload)?;
-        Ok((id, sender, message))
+        save(
+            &dir.join(format!("{}.bin", id.to_hex())),
+            &message.to_bytes(),
+        )
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use drex_credit::terms::CreditTerms;
     use drex_participant::bootstrap::create_wallet;
     use miden_protocol::{account::AccountType, asset::AssetAmount};
@@ -352,7 +357,7 @@ mod tests {
     use super::*;
 
     /// Enrol every role in its own directory and return each one's messenger.
-    fn enrolled(work: &Path) -> Result<Vec<Messenger>> {
+    pub(in crate::credit::web) fn enrolled(work: &Path) -> Result<Vec<Messenger>> {
         let mut contacts = Vec::new();
         for role in Role::ALL {
             let state = work.join(role.name());
