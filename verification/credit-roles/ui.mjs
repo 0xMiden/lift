@@ -499,7 +499,15 @@ try {
     account?.target === "_blank" && account.href === `${explorerOrigin}/account/${account.text}`);
   if (!publicMode) {
     await send("Page.navigate", { url: account.href });
-    await until("Midenscan loads the holder's account ID", /Account ID/, 90);
+    // the explorer's page of this very account, not a page that says it knows none
+    for (let i = 0; ; i++) {
+      const page = await text();
+      const found = /Account ID/.test(page) && page.toLowerCase().includes(account.text.toLowerCase()) && !/not found|no account|404/i.test(page);
+      if (found) { console.log("ok   Midenscan shows the holder's account"); break; }
+      if (i >= 90) throw new Error("timed out: Midenscan shows the holder's account\n" + page.slice(0, 800));
+      await sleep(1000);
+    }
+    expect("the page is the explorer's, at the account's address", (await js("location.href")) === account.href);
     await shot("midenscan-account");
   }
   console.log("ui passed");

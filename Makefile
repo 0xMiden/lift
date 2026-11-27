@@ -107,10 +107,19 @@ define RETIRE_CREDIT_OBSERVER
 endef
 
 .PHONY: roles-midenscan-up frontends-up frontends-down demo-loan credit-web-up credit-web-down
+# Behind the public front door, Midenscan's frontend and API run with the overlay's settings
+# and without the loopback router. Starting them from here would undo that, so while the front
+# door is up only the node and the indexer are brought up to date.
+CREDIT_FRONT_DOOR = docker ps -q --filter "label=com.docker.compose.project=$(ROLE_PROJECT)" --filter "label=com.docker.compose.service=credit-caddy"
 roles-midenscan-up: $(ROLE_TOKEN)
-	@$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer explorer-frontend
+	@if test -n "$$($(CREDIT_FRONT_DOOR))"; then \
+		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer; \
+		echo "The public front door is up: Midenscan's frontend and API were left as they are. make credit-public-up restarts them."; \
+	else \
+		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer explorer-frontend; \
+	fi
 	$(RETIRE_CREDIT_OBSERVER)
-	@$(ROLE_EXPLORER) up --detach --wait router
+	@if test -z "$$($(CREDIT_FRONT_DOOR))"; then $(ROLE_EXPLORER) up --detach --wait router; fi
 
 frontends-up: roles-midenscan-up
 	@$(ROLE_ENV) bash frontends/start.sh $(ROLE_COMPOSE)
@@ -184,24 +193,29 @@ CREDIT_DESKS = $(addsuffix -web,$(CREDIT_BACKENDS))
 CREDIT_PUBLIC = $(CREDIT_ROLES) -f compose.credit-public.yaml --profile explorer
 CREDIT_PUBLIC_SERVICES ?= $(CREDIT_DESKS) credit-caddy
 .PHONY: credit-public-up credit-public-check credit-public-down
+# Midenscan gets a password of its own, CREDIT_EXPLORER_PASSWORD, from the environment. It must
+# not be a desk's password. It reaches Caddy as an Argon2id hash, and the two containers that
+# look at it on their standard input, never as an argument.
 credit-public-up: $(ROLE_TOKEN)
 	@set -eu; \
-		password=$$($(CREDIT_PUBLIC) run --rm --no-deps -T --entrypoint sh credit-originator-web \
-			-ec 'test -n "$$CREDIT_DESK_PASSWORD" && printf "%s\n" "$$CREDIT_DESK_PASSWORD"'); \
-		hash=$$(printf '%s\n' "$$password" | $(CREDIT_PUBLIC) run --rm --no-deps -T \
+		test -n "$${CREDIT_EXPLORER_PASSWORD:-}" || { echo "set CREDIT_EXPLORER_PASSWORD, the password of the user viewer at Midenscan" >&2; exit 1; }; \
+		export CREDIT_EXPLORER_AUTH_HASH=unset; \
+		printf '%s\n' "$$CREDIT_EXPLORER_PASSWORD" | $(CREDIT_PUBLIC) run --rm --no-deps -T --entrypoint sh credit-originator-web \
+			-ec 'read -r explorer; test -n "$$CREDIT_DESK_PASSWORD"; if [ "$$explorer" = "$$CREDIT_DESK_PASSWORD" ] || [ "$$explorer" = "$$CREDIT_PRESENTER_PASSWORD" ]; then echo "CREDIT_EXPLORER_PASSWORD must differ from the desk and presenter passwords" >&2; exit 1; fi'; \
+		hash=$$(printf '%s\n' "$$CREDIT_EXPLORER_PASSWORD" | $(CREDIT_PUBLIC) run --rm --no-deps -T \
 			--entrypoint caddy credit-caddy hash-password --algorithm argon2id); \
-		unset password; \
 		test -n "$$hash"; \
 		export CREDIT_EXPLORER_AUTH_HASH="$$hash"; \
 		$(CREDIT_PUBLIC) up --detach --no-deps --no-build --wait explorer-backend explorer-frontend; \
 		$(CREDIT_PUBLIC) up --detach --no-deps --no-build $(CREDIT_PUBLIC_SERVICES)
 	@$(ROLE_EXPLORER) stop router
 
+# The check only looks at running containers, so the hash Caddy was started with is not needed.
 credit-public-check: $(ROLE_TOKEN)
-	@$(ROLE_ENV) sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml -f compose.credit-public.yaml
+	@$(ROLE_ENV) CREDIT_EXPLORER_AUTH_HASH=unused sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml -f compose.credit-public.yaml
 
 # Back to desks without a sign-in on this machine's loopback.
 credit-public-down: $(ROLE_TOKEN)
-	@CREDIT_PUBLIC_DOMAIN=unused CREDIT_DESK_ENV_FILE=/dev/null $(CREDIT_PUBLIC) rm --stop --force credit-caddy
+	@CREDIT_PUBLIC_DOMAIN=unused CREDIT_DESK_ENV_FILE=/dev/null CREDIT_EXPLORER_AUTH_HASH=unused $(CREDIT_PUBLIC) rm --stop --force credit-caddy
 	@$(ROLE_EXPLORER) up --detach --no-deps --no-build --wait explorer-backend explorer-frontend router
 	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_DESKS)

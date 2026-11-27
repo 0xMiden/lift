@@ -6,7 +6,12 @@
 // longer than the old timeout, comes back in a new browser window that has only its cookie,
 // and, if the script is told how, the desk's container is restarted: the holder still has the
 // seat each time, and the visitor who waits never gets it. The seat is given up by "Leave
-// desk" and by nothing else. Needs Node 22 or later.
+// desk" and by nothing else.
+//
+// Midenscan, at the `network` hostname, has no seat. It answers nobody without its own
+// password: the script asks for its front page and its GraphQL endpoint without credentials,
+// with the desk password, and, if CREDIT_EXPLORER_PASSWORD is set, with the right one. Needs
+// Node 22 or later.
 //
 //   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… \
 //     node seat.mjs 'https://{desk}.desk.localhost:8443' <directory for the browser profile>
@@ -17,6 +22,8 @@
 // and the script says so. The passwords are read from the environment and never printed.
 import { execSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import https from "node:https";
+import http from "node:http";
 
 const [pattern, out] = process.argv.slice(2);
 const password = process.env.CREDIT_DESK_PASSWORD;
@@ -252,6 +259,34 @@ try {
   await bob.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Leave desk").click()`);
   await bob.until("the presenter leaves", (text) => /Take this desk/.test(text), 20);
 
+  // Midenscan behind the front door: nothing without its password, and the desk password is
+  // not its password.
+  const explorer = new URL(url("network"));
+  const explorerPassword = process.env.CREDIT_EXPLORER_PASSWORD;
+  const ask = (path, credentials, body) => new Promise((resolve, reject) => {
+    const local = explorer.hostname.endsWith(".localhost");
+    const request = (explorer.protocol === "https:" ? https : http).request({
+      // a name under .localhost is this machine, whatever the resolver says
+      host: local ? "127.0.0.1" : explorer.hostname, servername: explorer.hostname, port: explorer.port || undefined,
+      path, method: body ? "POST" : "GET", rejectUnauthorized: !local,
+      headers: {
+        Host: explorer.host,
+        ...(body && { "Content-Type": "application/json" }),
+        ...(credentials && { Authorization: "Basic " + Buffer.from(credentials).toString("base64") }),
+      },
+    }, (response) => { response.resume(); response.on("end", () => resolve(response.statusCode)); });
+    request.on("error", reject);
+    request.end(body);
+  });
+  const query = JSON.stringify({ query: "{__typename}" });
+  expect("Midenscan gives an unsigned visitor nothing", (await ask("/")) === 401 && (await ask("/graphql", null, query)) === 401);
+  expect("the desk password does not open Midenscan",
+    (await ask("/", "viewer:" + password)) === 401 && (await ask("/graphql", "viewer:" + presenter, query)) === 401);
+  if (explorerPassword) {
+    expect("its own password does", (await ask("/", "viewer:" + explorerPassword)) === 200 && (await ask("/graphql", "viewer:" + explorerPassword, query)) === 200);
+  } else {
+    console.log("skip Midenscan with its password: set CREDIT_EXPLORER_PASSWORD");
+  }
   console.log("seat passed");
 } finally {
   ws.close();

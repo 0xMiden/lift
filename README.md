@@ -432,10 +432,11 @@ Different roles act at the same time. One step runs at a time per role.
 
 ### Desks on the internet
 
-The local desks are published on loopback and open without a sign-in. `make credit-public-up` serves the desks and Midenscan over HTTPS for people on other machines. It uses the two settings below. [Compose overlay](compose.credit-public.yaml)
+The local desks are published on loopback and open without a sign-in. `make credit-public-up` serves the desks and Midenscan over HTTPS for people on other machines. It uses the three settings below. [Compose overlay](compose.credit-public.yaml)
 
 ```sh
-CREDIT_PUBLIC_DOMAIN=203-0-113-7.sslip.io CREDIT_DESK_ENV_FILE=/path/to/credit-desk.env make credit-public-up
+CREDIT_PUBLIC_DOMAIN=203-0-113-7.sslip.io CREDIT_DESK_ENV_FILE=/path/to/credit-desk.env \
+  CREDIT_EXPLORER_PASSWORD=... make credit-public-up
 make credit-public-check   # the isolation check, with the front door's part
 make credit-public-down    # back to loopback without a sign-in
 ```
@@ -449,11 +450,13 @@ CREDIT_DESK_PASSWORD=...        # to sign in and take a desk
 CREDIT_PRESENTER_PASSWORD=...   # to take over a desk somebody holds
 ```
 
-**Sign-in and seat.** A desk is unusable until the visitor signs in with a display name and the desk password. A desk has one seat. Signing in takes it and sets a cookie for that desk's hostname (HttpOnly, SameSite=Strict, Secure over HTTPS). While the seat is taken, everybody else gets "This desk is in use by <name>" and nothing from the backend: the page and the desk's actions both check the seat on the server. The presenter password takes any seat over and ends the session that held it. The network desk asks for the password and has no seat. A wrong password gets the same answer after the same delay whatever the state of the desk, and a desk looks at no more than ten wrong passwords a minute. Passwords are compared in constant time and never logged. [Seat](frontends/ui/seat.js)
+**Sign-in and seat.** A desk is unusable until the visitor signs in with a display name and the desk password. A desk has one seat. Signing in takes it and sets a cookie for that desk's hostname (HttpOnly, SameSite=Strict, Secure over HTTPS). While the seat is taken, everybody else gets "This desk is in use by <name>" and nothing from the backend: the page and the desk's actions both check the seat on the server. The presenter password takes any seat over and ends the session that held it. A wrong password gets the same answer after the same delay whatever the state of the desk, and a desk looks at no more than ten wrong passwords a minute. Passwords are compared in constant time and never logged. [Seat](frontends/ui/seat.js)
 
 **Nobody is signed out without asking.** A seat is given up by "Leave desk" or taken by a presenter, and by nothing else. There is no timeout: a closed page, a background tab whose timers the browser slows down, or a laptop that sleeps change nothing. The cookie is not a session cookie and lasts 400 days, so closing the browser does not give the seat up, and the same browser coming back still holds it. Each desk keeps its seat in a volume of its own (`credit-<role>-seat`, the file `CREDIT_SEAT_FILE`), so restarting or updating a desk signs nobody out. The file holds a display name and the SHA-256 of a session per seat, no password and no session. A holder who lost the cookie cannot get the seat back by itself: a presenter takes the desk over. Without `CREDIT_SEAT_FILE`, as on loopback where there is no sign-in at all, the seats would be in memory, and the desk's footer says so.
 
-At the Midenscan sign-in prompt, use `viewer` and the desk password. Multiple people can browse Midenscan at the same time.
+**Midenscan has a password of its own.** `CREDIT_EXPLORER_PASSWORD` is read from the environment of `make credit-public-up`, which refuses to start without it or if it equals the desk or the presenter password. At the Midenscan sign-in prompt, use `viewer` and that password. Multiple people can browse Midenscan at the same time. The password is separate because HTTP Basic authentication has no limit on wrong attempts: a password shared with the desks could be guessed at the explorer without the desks' limit. Caddy gets an Argon2id hash, and the password reaches the containers that hash and compare it on their standard input, never as an argument. Each `make credit-public-up` makes a new hash, so it restarts Caddy.
+
+`make credit-roles-up`, `make credit-web-up` and `make frontends-up` leave Midenscan's frontend and API alone while the front door is up and say so. They bring the node and the indexer up to date. `make credit-roles-up` starts the desks without the overlay, so run `make credit-public-up` after it.
 
 **What is reachable from the internet in this mode, and what protects it.**
 
@@ -461,7 +464,7 @@ At the Midenscan sign-in prompt, use `viewer` and the desk password. Multiple pe
 | --- | --- |
 | Caddy on ports 80 and 443 | Port 80 handles the certificate challenge and redirects to HTTPS. Caddy serves the eight hostnames over TLS with HSTS and reaches the desks and Midenscan over dedicated networks. |
 | The seven desks, through Caddy | Sign-in, one seat per desk, an attempt limit, and a 64 KB request limit. Desk pages have `Cache-Control: no-store`. |
-| Midenscan and its GraphQL endpoint, through Caddy | HTTP Basic authentication over HTTPS. Caddy receives an Argon2id hash of the desk password. |
+| Midenscan and its GraphQL endpoint, through Caddy | HTTP Basic authentication over HTTPS with the explorer's own password, of which Caddy holds an Argon2id hash, and a 256 KB request limit. There is no limit on wrong attempts, which is why the password is not a desk's. |
 
 Not reachable: the role backends and their tokens (a token goes from a backend to its own desk through a volume the two share and never leaves the server), the node's RPC, the provisioner, and every other service. The desks lose their host ports in this mode, so Caddy is the only container that publishes anything.
 

@@ -62,13 +62,25 @@ recovery.{$CREDIT_PUBLIC_DOMAIN} {
 	import desk credit-recovery-web
 }
 
+# Midenscan asks for the user `viewer` and a password of its own, never a desk's. Basic
+# authentication answers as fast as it is asked, so a password shared with the desks could be
+# guessed here without the desks' limit on wrong sign-ins.
 network.{$CREDIT_PUBLIC_DOMAIN} {
 	basic_auth argon2id Midenscan {
 		viewer {$CREDIT_EXPLORER_AUTH_HASH}
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
 		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+		defer
+	}
+	request_body {
+		max_size 256KB
 	}
 	handle /graphql* {
 		reverse_proxy explorer-backend:8199 {

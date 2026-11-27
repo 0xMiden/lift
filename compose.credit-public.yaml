@@ -10,6 +10,11 @@
 # desk signs nobody out. The volume holds one small file and no secret: a display name and the
 # SHA-256 of a session per seat.
 #
+# Midenscan, at `network.<domain>`, asks for the user `viewer` and a password of its own, which
+# `make credit-public-up` reads from the environment and which must not be a desk's password:
+#   CREDIT_EXPLORER_PASSWORD=...    to browse the explorer
+# Caddy gets only its Argon2id hash.
+#
 # The role backends and the node stay on their private networks. Caddy uses a separate
 # network to reach Midenscan and its GraphQL API.
 
@@ -70,7 +75,9 @@ services:
     environment:
       CREDIT_PUBLIC_DOMAIN: ${CREDIT_PUBLIC_DOMAIN:?set CREDIT_PUBLIC_DOMAIN, for example 203-0-113-7.sslip.io}
       CREDIT_CADDY_OPTIONS: ${CREDIT_CADDY_OPTIONS:-}
-      CREDIT_EXPLORER_AUTH_HASH: ${CREDIT_EXPLORER_AUTH_HASH:-}
+      # `make credit-public-up` hashes CREDIT_EXPLORER_PASSWORD into this. Without it Midenscan
+      # would be open, so there is no default.
+      CREDIT_EXPLORER_AUTH_HASH: ${CREDIT_EXPLORER_AUTH_HASH:?run make credit-public-up with CREDIT_EXPLORER_PASSWORD set}
     networks: [credit-front, credit-explorer]
     ports:
       - "${CREDIT_PUBLIC_BIND:-0.0.0.0}:${CREDIT_PUBLIC_HTTP_PORT:-80}:80"
