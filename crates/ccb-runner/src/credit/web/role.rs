@@ -64,6 +64,8 @@ use super::{
 pub(super) const WALLET: &str = "wallet";
 pub(super) const ISSUER_KEY: &str = "issuer.key";
 pub(super) const NFT_FAUCET: &str = "nft-faucet.id";
+/// The originator's key, which opens private notes holding a bond. Only its backend holds it.
+pub(super) const BOND_KEY: &str = "bond.key";
 const STATE_FILE: &str = "role-state.json";
 /// How long a sender waits for this role to apply a message before it sends it again.
 const APPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -112,11 +114,22 @@ impl Backend {
             Role::Originator => {
                 let faucet = fs::read_to_string(state.join(NFT_FAUCET))
                     .context("the originator has no bond faucet")?;
-                Party::Originator(Originator::new(
+                let bond_key = issuer_key_from_bytes(
+                    &fs::read(state.join(BOND_KEY)).context("reading the originator's key")?,
+                )?;
+                let mut originator = Originator::new(
                     actor,
                     AccountId::from_hex(faucet.trim())?,
                     token,
-                ))
+                    bond_key,
+                    directory.first_block,
+                );
+                let mut accounts = Vec::new();
+                for known in Role::ALL {
+                    accounts.push((known, directory.account(known)?));
+                }
+                originator.know(accounts);
+                Party::Originator(originator)
             }
             Role::Creditor | Role::Investor => {
                 Party::Fund(Fund::new(Wallet::new(role, actor, token)))
@@ -286,9 +299,9 @@ impl Backend {
             (Party::Authority(authority), Action::Remint) => {
                 authority.remint(net, target()?, amount).await?
             }
-            (Party::Authority(authority), Action::Decrypt) => {
-                let scope = request.scope.as_ref().context("decrypt needs a scope")?;
-                (authority.decrypt(scope), vec![])
+            (Party::Authority(authority), Action::Decrypt) => (authority.decrypt(), vec![]),
+            (Party::Authority(authority), Action::StopDecrypting) => {
+                (authority.stop_decrypting(), vec![])
             }
             _ => bail!(
                 "the {} cannot take the step {}",
@@ -352,7 +365,7 @@ impl Backend {
             match &mut self.party {
                 Party::Originator(originator) => {
                     originator.actor.client.sync_state().await?;
-                    originator.observe(net).await?;
+                    originator.observe(net, tip).await?;
                     snapshot.nft_faucet = originator.nft_faucet.to_hex();
                     snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
                     snapshot.parties.insert(role, originator.view()?);
@@ -381,7 +394,7 @@ impl Backend {
                 Party::Authority(authority) => {
                     authority.stablecoin.issuer.client.sync_state().await?;
                     authority.observe(net, tip).await?;
-                    snapshot.authority = authority.view(net).await?;
+                    snapshot.authority = authority.view(net, tip).await?;
                 }
             }
             Ok(tip)

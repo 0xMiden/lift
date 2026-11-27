@@ -12,12 +12,13 @@ use drex_credit::{
         token_supply,
     },
     issuer::{blocklist_note, confiscate_note},
+    tracker::{FUNGIBLE, Tracker},
 };
 use drex_participant::bootstrap::create_wallet;
 use miden_protocol::{account::AccountType, asset::AssetAmount, note::NoteAssets};
 use miden_standards::note::config::BlocklistConfig;
 
-use super::{IssuerView, Net, Stablecoin, check, sealed_by, send_request};
+use super::{IssuerView, Net, Stablecoin, check, check_ledger, sealed_by, send_request};
 
 const HOLDER_AMOUNT: u64 = 500;
 const CONFISCATED_AMOUNT: u64 = 300;
@@ -43,7 +44,12 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     let [issuer_fees, holder_fees, recovery_fees] = fees.as_slice() else {
         bail!("the distributor must fund three wallets");
     };
+    // the issuer's ledger starts before its faucet exists
+    let first = net.tip().await?.as_u32();
     let mut stablecoin = Stablecoin::deploy(net, issuer, issuer_fees.clone()).await?;
+    let mut ledger = Tracker::new(stablecoin.faucet_id, first);
+    ledger.know(holder.id);
+    ledger.know(recovery.id);
     let stablecoin_id = stablecoin.asset_id();
     let (issuer_id, faucet_id) = (stablecoin.issuer.id, stablecoin.faucet_id);
 
@@ -112,6 +118,12 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         (AssetAmount::ZERO, confiscated),
     )?;
 
+    // The issuer's ledger shows the holder's balance unchanged: the confiscated amount stays in
+    // its vault and leaves the supply.
+    let wallets = [("holder", &holder), ("recovery", &recovery)];
+    let tip = net.tip().await?;
+    check_ledger(net, &stablecoin, &mut ledger, tip, &wallets, 0).await?;
+
     // STEP 3: the faucet consumes the MINT note, re-minting the amount to the recovery account
     // --------------------------------------------------------------------------------------------
 
@@ -128,6 +140,9 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
             .get_balance(stablecoin_id)?,
         confiscated,
     )?;
+    let wallets = [("holder", &holder), ("recovery", &recovery)];
+    let tip = net.tip().await?;
+    check_ledger(net, &stablecoin, &mut ledger, tip, &wallets, 0).await?;
     // the confiscation and the re-mint cancel out
     check(
         "token supply after re-mint",
@@ -202,6 +217,28 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
             .vault()
             .get_balance(stablecoin_id)?,
         confiscated,
+    )?;
+    // Nobody consumes the payee's note, so the amount stays in transit, to an account the
+    // issuer cannot name: the payee never had a transaction.
+    let wallets = [("holder", &holder), ("recovery", &recovery)];
+    check_ledger(
+        net,
+        &stablecoin,
+        &mut ledger,
+        sent.block,
+        &wallets,
+        SPENDABLE_AMOUNT,
+    )
+    .await?;
+    check(
+        "issuer's ledger: the note in transit names no account the issuer knows",
+        ledger.in_transit().first().map(|note| note.target),
+        Some(None),
+    )?;
+    check(
+        "issuer's ledger: minted in total",
+        ledger.minted(FUNGIBLE),
+        HOLDER_AMOUNT + CONFISCATED_AMOUNT,
     )?;
     Ok(())
 }

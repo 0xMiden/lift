@@ -80,3 +80,38 @@ export function Step({ submit, name, label, fields, reason, secondary, children,
     </form>
   );
 }
+
+// Sign in at a desk with a display name and a password.
+export function SignIn({ submit, label }) {
+  const [result, action, pending] = useActionState(submit, null);
+  return (
+    <form action={action} className="operation step">
+      <label>
+        Your name
+        <input type="text" name="name" maxLength={40} autoComplete="off" required />
+      </label>
+      <label>
+        Password
+        <input type="password" name="password" autoComplete="off" required />
+      </label>
+      <button className="primary" disabled={pending}>
+        {pending ? "Checking…" : label}
+        <ArrowRight size={16} />
+      </button>
+      {!pending && result && !result.ok && (
+        <span role="alert" className="error">
+          {result.message}
+        </span>
+      )}
+    </form>
+  );
+}
+
+// Give the desk's seat up.
+export function Leave({ submit }) {
+  return (
+    <form action={submit}>
+      <button className="refresh">Leave desk</button>
+    </form>
+  );
+}

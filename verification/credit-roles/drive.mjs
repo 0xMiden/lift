@@ -1,7 +1,12 @@
-// Drive the credit demo's role backends through the protocol test's three scenarios and a
-// secondary sale, with real transactions, and check the facts the runner asserts. Each role
-// is called at its own API with its own token. What one role does reaches another only
-// through the chain and the roles' own messages, so the script waits for it to show there.
+// Drive the credit demo's role backends through the protocol test's scenarios and a secondary
+// sale, with real transactions, and check the facts the runner asserts. Each role is called at
+// its own API with its own token. What one role does reaches another only through the chain
+// and the roles' own messages, so the script waits for it to show there.
+//
+// Two authorities follow a token from the chain alone, each with its own key. The stablecoin
+// authority keeps a balance per account, which the script compares with every wallet's own
+// balance and with the faucet's supply. The originator keeps the holder of each bond, which the
+// script compares with what the funds hold.
 //
 //   CREDIT_TOKENS='{"originator":"…",…}' node drive.mjs <stage>...
 //
@@ -82,15 +87,34 @@ const view = async (role) => (await state(role)).view;
 const balance = async (role) => (await view(role)).balance;
 const loanOf = (party, id) => party.loans.find((loan) => loan.id === id);
 const customer = (authority, role) => authority.customers.find((c) => c.role === role);
-/// The one note from `sender` the issuer has seen and not been asked to decrypt.
-async function sealed(sender) {
-  const authority = await until("authority", `a sealed note from the ${sender}`, (v) =>
-    v.notes.some((note) => note.state === "sealed" && note.sender === customer(v, sender).account));
-  const notes = authority.notes.filter((note) => note.state === "sealed" && note.sender === customer(authority, sender).account);
-  if (notes.length !== 1) throw new Error(`expected one sealed note from the ${sender}, found ${notes.length}`);
-  return notes[0];
+const holders = ["creditor", "investor", "borrower", "holder", "recovery"];
+/// The authority's ledger at rest: it has read up to the chain tip, its balance of every account
+/// is that account's own, and balances plus what is in transit, less what is confiscated, is the
+/// supply in the faucet's public storage. `inTransit` is what no account has claimed yet.
+async function reconcile(what, inTransit = 0) {
+  const own = Object.fromEntries(await Promise.all(holders.map(async (role) => [role, await balance(role)])));
+  const settled = (v) => v.tracking.decrypting && v.tracking.caughtUp && v.totals.inTransit === inTransit &&
+    holders.every((role) => customer(v, role).balance === own[role]);
+  let authority;
+  try {
+    authority = await until("authority", `its ledger equal to every wallet (${what})`, settled, 60);
+  } catch (error) {
+    const v = await view("authority");
+    throw new Error(`${error.message}\n  wallets ${JSON.stringify(own)}\n  ledger ${JSON.stringify(v.customers.map((c) => [c.role, c.balance, c.inTransit]))} ${JSON.stringify(v.totals)}`);
+  }
+  const totals = authority.totals;
+  check(`ledger of ${what}: balances, in transit, confiscated, supply`,
+    [totals.held, totals.inTransit, totals.confiscated, totals.held + totals.inTransit - totals.confiscated, totals.matchesSupply],
+    [Object.values(own).reduce((sum, amount) => sum + amount, 0), inTransit, totals.confiscated, authority.supply, true]);
+  check("nobody outside the desks holds stablecoins", authority.others.filter((other) => other.balance !== 0), []);
+  return authority;
 }
-const reading = async (id) => (await view("authority")).notes.find((note) => note.note === id);
+/// Wait until the originator's ledger shows the bond of a loan in this state, with this desk.
+async function bondIs(loan, state, role) {
+  const originator = await until("originator", `the bond ${state}${role ? ` (${role})` : ""}, read from the chain with its key`,
+    (v) => loanOf(v, loan)?.bond.state === state && (loanOf(v, loan).bond.role ?? null) === (role ?? null));
+  return loanOf(originator, loan).bond;
+}
 /// Wait for a payment's details to arrive, then claim it.
 async function claim(role) {
   await until(role, "a note addressed to it", (v) => v.unclaimed.length > 0);
@@ -118,8 +142,11 @@ async function originate(principal, percent) {
   await refused("investor", "fund-loan", id, "knows no loan");
   await act("borrower", "accept-terms", id);
   await until("originator", "the borrower's acceptance", (v) => loanOf(v, loan.id).accepted);
+  check("the originator's ledger before the bond is issued", loanOf(await view("originator"), loan.id).bond.state, "not-issued");
   const issued = await act("originator", "issue-bond", id);
   check("bond in the faucet's public storage", loanOf(issued.view, loan.id).bondStatus, "issued");
+  // the faucet minted it into a note without an attachment, which the originator derived
+  await bondIs(loan.id, "issue-note");
   await until("creditor", "the issue note on-chain", (v) => loanOf(v, loan.id).issueNoteSeen);
   return loan;
 }
@@ -140,6 +167,9 @@ for (const stage of stages) {
     const overlapping = spans.filter(([start, end], i) => spans.some(([s, e], j) => i !== j && start <= e && s <= end)).length;
     check("roles whose steps ran at the same time as another role's", overlapping >= 2, true);
     check("starting balances", await Promise.all(holders.map(balance)), [1000, 1000, 50, 500]);
+    const authority = await view("authority");
+    check("the authority decrypts nothing until asked", [authority.tracking.decrypting, authority.totals, customer(authority, "creditor").balance], [false, null, null]);
+    await refused("authority", "stop-decrypting", {}, "is not decrypting");
   }
 
   if (stage === "tracking") {
@@ -147,27 +177,31 @@ for (const stage of stages) {
     const [creditor, borrower] = [await balance("creditor"), await balance("borrower")];
     const amount = Math.min(creditor, 1000);
     await act("creditor", "pay", { target: "borrower", amount });
-    let loan = await sealed("creditor");
-    check("the note is seen and not decrypted", [loan.state, loan.amount], ["sealed", null]);
-    await act("authority", "decrypt", { note: loan.note });
-    loan = await reading(loan.note);
-    check("issuer read the principal", [loan.state, loan.amount, loan.spentBlock], ["decrypted", amount, null]);
+    // anyone sees that private notes exist; the authority has opened none
+    let authority = await until("authority", "the block of the payment, not decrypted", (v) => !v.tracking.decrypting && v.tracking.privateNotes > 0);
+    check("no balance is known before decrypting", [customer(authority, "creditor").balance, customer(authority, "borrower").inTransit, authority.movements.length], [null, null, 0]);
+    await act("authority", "decrypt");
+    await refused("authority", "decrypt", {}, "already decrypts");
+    authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "borrower").inTransit === amount);
+    check("authority's ledger: the amount left the creditor and is in transit to the borrower",
+      [customer(authority, "creditor").balance, customer(authority, "borrower").balance, customer(authority, "borrower").inTransit],
+      [creditor - amount, borrower, amount]);
+    await reconcile("the unclaimed payment", amount);
     await claim("borrower");
-    const borrowerAccount = (await view("borrower")).account;
-    await until("authority", "the loan note's nullifier, spent by the borrower", (v) =>
-      v.notes.find((note) => note.note === loan.note).spentBy === borrowerAccount);
     check("borrower's balance", await balance("borrower"), borrower + amount);
+    authority = await reconcile("the claimed payment");
+    check("authority's ledger: the borrower holds it", [customer(authority, "borrower").balance, customer(authority, "borrower").inTransit], [borrower + amount, 0]);
 
     await act("borrower", "pay", { target: "creditor", amount: borrower + amount });
-    let repayment = await sealed("borrower");
-    await act("authority", "decrypt", { transaction: repayment.transaction });
-    repayment = await reading(repayment.note);
-    check("issuer read the repayment", [repayment.amount, repayment.spentBlock], [borrower + amount, null]);
+    // without being asked again, the authority reads the new block
+    authority = await until("authority", "the repayment in transit to the creditor, by itself", (v) => customer(v, "creditor").inTransit === borrower + amount);
+    check("authority's ledger: the borrower paid everything", customer(authority, "borrower").balance, 0);
     await claim("creditor");
-    const creditorAccount = (await view("creditor")).account;
-    await until("authority", "the repayment's nullifier, spent by the creditor", (v) =>
-      v.notes.find((note) => note.note === repayment.note).spentBy === creditorAccount);
     check("balances", [await balance("creditor"), await balance("borrower")], [creditor + borrower, 0]);
+    authority = await reconcile("the repayment");
+    const last = authority.movements[0];
+    check("authority's log: the last movement", [last.amount, last.from, last.consumedBy, last.private],
+      [borrower + amount, customer(authority, "borrower").account, customer(authority, "creditor").account, true]);
   }
 
   if (stage === "bond-open") {
@@ -178,7 +212,11 @@ for (const stage of stages) {
     const funded = await act("creditor", "fund-loan", { loan: loan.id });
     check("creditor holds the bond", loanOf(funded.view, loan.id).holdsBond, true);
     check("creditor paid the principal", funded.view.balance, creditor - 1000);
+    // the originator was told nothing: it reads in the block which account took the issue note
+    await bondIs(loan.id, "held", "creditor");
     await until("borrower", "the loan note on-chain", (v) => loanOf(v, loan.id).loanNoteSeen);
+    const authority = await reconcile("the funded loan", 1000);
+    check("authority's ledger: the principal is in transit to the borrower", customer(authority, "borrower").inTransit, 1000);
   }
 
   if (stage === "bond-close") {
@@ -189,8 +227,9 @@ for (const stage of stages) {
     const borrower = await until("borrower", "its synced state after the restart", (v) => v && !v.sync.error);
     check("borrower kept the accepted loan and the loan note it found", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).loanNoteSeen], [true, true]);
     check("originator kept the loan", loanOf(await view("originator"), loan.id).accepted, true);
-    const kept = (await view("authority")).notes.filter((note) => note.state === "decrypted").length;
-    check("issuer kept what it had decrypted", kept >= 2, true);
+    const kept = await reconcile("the funded loan, after the authority's restart", 1000);
+    check("authority kept its ledger and goes on decrypting", [kept.tracking.decrypting, kept.totals.minted > 0, customer(kept, "borrower").inTransit], [true, true, 1000]);
+    check("originator kept its ledger: the creditor holds the bond", [(await bondIs(loan.id, "held", "creditor")).state], ["held"]);
 
     const creditor = await balance("creditor");
     await hold("borrower", loan.interest);
@@ -199,6 +238,9 @@ for (const stage of stages) {
     check("borrower holds principal plus its own", taken.view.balance, before + 1000);
     const repaid = await act("borrower", "repay", id);
     check("borrower paid principal plus interest", repaid.view.balance, before + 1000 - loan.repayment);
+    // the repayment waits in a note that names no account: whoever holds the bond takes it
+    const waiting = await reconcile("the repayment note", loan.repayment);
+    check("authority's ledger: the repayment names no recipient", waiting.totals.inTransitUnnamed, loan.repayment);
     await until("creditor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
     const accepted = await act("creditor", "accept-repayment", id);
     const mine = loanOf(accepted.view, loan.id);
@@ -206,20 +248,13 @@ for (const stage of stages) {
     check("creditor holds principal plus interest", accepted.view.balance, creditor + loan.repayment);
     await until("originator", "the bond burned in its faucet's public storage", (v) => loanOf(v, loan.id).bondStatus === "burned");
 
-    // the issuer follows the money and learns nothing of the bond
-    const principal = await sealed("creditor");
-    const repayment = await sealed("borrower");
-    // from the first block that holds a note the issuer has not been asked about
-    const unread = (await view("authority")).notes.filter((note) => note.state === "sealed");
-    await act("authority", "decrypt", { from: Math.min(...unread.map((note) => note.block)) });
-    const [borrowerAccount, creditorAccount] = [(await view("borrower")).account, (await view("creditor")).account];
-    const authority = await until("authority", "both notes spent", (v) =>
-      v.notes.find((note) => note.note === principal.note).spentBy && v.notes.find((note) => note.note === repayment.note).spentBy);
-    const read = (id) => authority.notes.find((note) => note.note === id);
-    check("issuer read the loan note", [read(principal.note).amount, read(principal.note).spentBy], [1000, borrowerAccount]);
-    check("issuer read the repayment note", [read(repayment.note).amount, read(repayment.note).spentBy], [loan.repayment, creditorAccount]);
-    check("the issuer knows no loan", authority.loans, null);
-    check("the issue note holding the bond stays closed to the issuer", authority.notes.some((note) => note.state === "not-ours"), true);
+    const burned = await bondIs(loan.id, "burned", "creditor");
+    check("originator's ledger: the creditor was the last holder", burned.account, (await view("creditor")).account);
+
+    // the authority follows the money and learns nothing of the bond
+    const authority = await reconcile("the repaid loan");
+    check("the authority knows no loan", authority.loans, null);
+    check("the notes holding the bond stay closed to the authority", authority.tracking.notOurs > 0, true);
   }
 
   if (stage === "sale") {
@@ -230,12 +265,17 @@ for (const stage of stages) {
     await hold("investor", 505);
     const [creditor, investor] = [await balance("creditor"), await balance("investor")];
     await act("creditor", "fund-loan", id);
+    await bondIs(loan.id, "held", "creditor");
     await refused("investor", "buy-bond", id, "knows no loan");
     await act("creditor", "offer-sale", { price: 505, ...id });
+    // nobody tells the originator of a sale: it decrypts the note the creditor put the bond into
+    await bondIs(loan.id, "offered", "creditor");
     const offered = await until("investor", "the sale offer, from the creditor's message, and the sale note on-chain", (v) => loanOf(v, loan.id)?.sale?.onChain);
     check("the investor received the terms and the price", loanOf(offered, loan.id).sale.price, 505);
     const bought = await act("investor", "buy-bond", id);
     check("investor holds the bond", loanOf(bought.view, loan.id).holdsBond, true);
+    const held = await bondIs(loan.id, "held", "investor");
+    check("originator's ledger: the bond's holder is the investor's account", held.account, (await view("investor")).account);
     await until("creditor", "the buyer's payment on-chain", (v) => v.unclaimed.length > 0);
     check("creditor no longer holds it", loanOf(await view("creditor"), loan.id).holdsBond, false);
     const paid = await act("creditor", "claim");
@@ -249,6 +289,16 @@ for (const stage of stages) {
     const collected = await act("investor", "accept-repayment", id);
     check("investor collected the repayment", collected.view.balance, investor - 505 + loan.repayment);
     await until("originator", "the bond burned", (v) => loanOf(v, loan.id).bondStatus === "burned");
+    await bondIs(loan.id, "burned", "investor");
+    check("the originator learnt no amount", (await view("originator")).balance, null);
+    const before = await reconcile("the sold and repaid loan");
+
+    // decrypting again from the first block gives the same ledger
+    const stopped = await act("authority", "stop-decrypting");
+    check("the authority forgot the balances", [stopped.view.tracking.decrypting, stopped.view.totals, customer(stopped.view, "investor").balance], [false, null, null]);
+    await act("authority", "decrypt");
+    const again = await reconcile("the chain decrypted again from the first block");
+    check("same balances as before", again.customers.map((c) => c.balance), before.customers.map((c) => c.balance));
   }
 
   if (stage === "confiscation") {
@@ -265,22 +315,25 @@ for (const stage of stages) {
     check("rejection", rejected.lastResult.message.includes("account is blocked"), true);
     authority = (await act("authority", "confiscate", { ...on, amount: taken })).view;
     check("token supply after confiscation", authority.supply, supply - taken);
+    // a confiscated amount stays in the holder's vault and leaves the supply
+    const seized = await reconcile("the confiscation");
+    check("authority's ledger: the holder's balance is unchanged", [customer(seized, "holder").balance, seized.totals.confiscated >= taken], [holder, true]);
     check("holder's (frozen, confiscated) amounts", [customer(authority, "holder").frozen, customer(authority, "holder").confiscated], [0, taken]);
     await act("authority", "remint");
     await claim("recovery");
     authority = await until("authority", "the recovery account's balance on-chain", (v) => customer(v, "recovery").publicBalance === recovery + taken);
     check("token supply after re-mint", authority.supply, supply);
+    await reconcile("the re-mint");
     authority = (await act("authority", "unblock", on)).view;
     check("holder's balance on-chain is unchanged", customer(authority, "holder").publicBalance, holder);
     rejected = await act("holder", "pay", { amount: left + 1 }, "rejected");
     check("rejection", rejected.lastResult.message.includes("neither frozen nor confiscated"), true);
     await act("holder", "pay", { amount: left });
-    let sent = await sealed("holder");
-    await act("authority", "decrypt", { note: sent.note });
-    sent = await reading(sent.note);
-    check("issuer read the amount the holder sent", [sent.state, sent.amount], ["decrypted", left]);
-    authority = await until("authority", "the holder's balance on-chain", (v) => customer(v, "holder").publicBalance === taken);
+    // the payee is an account outside the demo, which never claims
+    authority = await until("authority", "the holder's balance on-chain and its payment in the ledger", (v) => customer(v, "holder").publicBalance === taken && v.totals.inTransitUnnamed === left);
     check("holder's balance on-chain is the confiscated amount", customer(authority, "holder").publicBalance, taken);
+    check("authority's ledger: the holder keeps what it cannot spend", [customer(authority, "holder").balance, customer(authority, "holder").confiscated], [taken, taken]);
+    await reconcile("the seizure", left);
   }
   console.log(`passed: ${stage}`);
 }

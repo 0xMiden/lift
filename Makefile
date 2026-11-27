@@ -84,7 +84,7 @@ roles-upgrade-check: $(ROLE_TOKEN)
 	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
 	@$(ROLE_ENV) COMPAT_REF="$(COMPAT_REF)" python3 verification/roles/check-resilience.py upgrade $(ROLE_COMPOSE)
 
-# CREDIT_SCENARIO selects bond, confiscation, tracking or all (the default).
+# CREDIT_SCENARIO selects bond, confiscation, tracking, bond-tracking or all (the default).
 credit-e2e: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) build credit-e2e
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
@@ -128,6 +128,9 @@ CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
 credit-roles-up: $(ROLE_TOKEN)
 	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@# A running backend holds its wallet's store, which its bootstrap opens too. On an update
+	@# the backends stop here and start again below with the new image.
+	@$(CREDIT_ROLES) stop $(CREDIT_BACKENDS)
 	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_BOOTSTRAP)
 	@$(CREDIT_ROLES) run --rm --no-deps -T credit-provision
 	@set -e; for service in $(CREDIT_BOOTSTRAP); do \
@@ -157,3 +160,21 @@ credit-roles-down: $(ROLE_TOKEN)
 CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES) observer,$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
 credit-roles-reset: credit-roles-down
 	@docker volume rm --force $(CREDIT_VOLUMES)
+
+# The desks on the internet behind Caddy, with a sign-in and one seat per desk. Needs
+# CREDIT_PUBLIC_DOMAIN and CREDIT_DESK_ENV_FILE (see compose.credit-public.yaml). The roles
+# must be up. CREDIT_PUBLIC_SERVICES limits what is (re)started, for example to the desks.
+CREDIT_DESKS = $(addsuffix -web,$(CREDIT_BACKENDS))
+CREDIT_PUBLIC = $(CREDIT_ROLES) -f compose.credit-public.yaml
+CREDIT_PUBLIC_SERVICES ?= $(CREDIT_DESKS) credit-caddy
+.PHONY: credit-public-up credit-public-check credit-public-down
+credit-public-up: $(ROLE_TOKEN)
+	@$(CREDIT_PUBLIC) up --detach --no-deps --no-build $(CREDIT_PUBLIC_SERVICES)
+
+credit-public-check: $(ROLE_TOKEN)
+	@$(ROLE_ENV) sh verification/credit-roles/check-isolation.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml -f compose.credit-public.yaml
+
+# Back to desks without a sign-in on this machine's loopback.
+credit-public-down: $(ROLE_TOKEN)
+	@CREDIT_PUBLIC_DOMAIN=unused CREDIT_DESK_ENV_FILE=/dev/null $(CREDIT_PUBLIC) rm --stop --force credit-caddy
+	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_DESKS)

@@ -8,7 +8,11 @@
 //! sender when the note is created and the in-flow to the recipient when the nullifier appears.
 
 use anyhow::{Result, bail, ensure};
-use drex_credit::{issuer::decrypt_block, terms::compute_interest};
+use drex_credit::{
+    issuer::decrypt_block,
+    terms::compute_interest,
+    tracker::{FUNGIBLE, Tracker},
+};
 use miden_protocol::{
     account::AccountType,
     asset::AssetAmount,
@@ -18,7 +22,7 @@ use miden_protocol::{
 };
 use miden_standards::note::EncryptedAssetsAttachment;
 
-use super::{IssuerView, Net, Stablecoin, balance, check, sealed_by, send_request};
+use super::{IssuerView, Net, Stablecoin, balance, check, check_ledger, sealed_by, send_request};
 
 const PRINCIPAL: u64 = 1000;
 const INTEREST_PERCENT: u8 = 5;
@@ -38,7 +42,12 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     let [issuer_fees, creditor_fees, borrower_fees] = fees.as_slice() else {
         bail!("the distributor must fund three wallets");
     };
+    // the issuer's ledger starts before its faucet exists
+    let first = net.tip().await?.as_u32();
     let mut stablecoin = Stablecoin::deploy(net, issuer, issuer_fees.clone()).await?;
+    let mut ledger = Tracker::new(stablecoin.faucet_id, first);
+    ledger.know(creditor.id);
+    ledger.know(borrower.id);
     let stablecoin_id = stablecoin.asset_id();
     let principal_asset = stablecoin.asset(principal.as_u64())?;
     let repayment_asset = stablecoin.asset(repayment_amount.as_u64())?;
@@ -62,6 +71,9 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
             &[borrower_fees.clone(), minted],
         )
         .await?;
+
+    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    check_ledger(net, &stablecoin, &mut ledger, funded.block, &wallets, 0).await?;
 
     // From here on the issuer uses only its decryption key and the public RPC.
     let mut issuer_view = IssuerView {
@@ -110,6 +122,24 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         None,
     )?;
 
+    // account by account: the creditor's balance went down and the amount is on its way to the
+    // borrower
+    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    check_ledger(
+        net,
+        &stablecoin,
+        &mut ledger,
+        sent.block,
+        &wallets,
+        principal.as_u64(),
+    )
+    .await?;
+    check(
+        "issuer's ledger: the principal is in transit to the borrower",
+        ledger.in_transit_to(borrower.id, FUNGIBLE),
+        principal.as_u64(),
+    )?;
+
     // another key cannot decrypt the attachment
     let other_secret_key = SecretKey::with_rng(&mut rand::rng());
     ensure!(
@@ -149,6 +179,9 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         loan_nullifier,
     )?;
     issuer_sees_spent(net, "loan", loan_nullifier, loan_block, consumed.block).await?;
+
+    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    check_ledger(net, &stablecoin, &mut ledger, consumed.block, &wallets, 0).await?;
 
     // the chain only commits to the borrower's state, so the borrower checks its own copy
     check(
@@ -212,6 +245,16 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         "creditor holds principal plus interest",
         balance(&creditor, stablecoin_id).await?,
         repayment_amount,
+    )?;
+    let wallets = [("creditor", &creditor), ("borrower", &borrower)];
+    check_ledger(net, &stablecoin, &mut ledger, consumed.block, &wallets, 0).await?;
+    check(
+        "issuer's ledger: everything minted is with the creditor",
+        (
+            ledger.minted(FUNGIBLE),
+            ledger.balance(creditor.id, FUNGIBLE),
+        ),
+        (repayment_amount.as_u64(), repayment_amount.as_u64() as i64),
     )?;
     Ok(())
 }

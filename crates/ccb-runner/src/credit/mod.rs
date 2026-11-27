@@ -4,6 +4,7 @@
 //! Each party still has its own SDK store and key store, and learns about the others only from
 //! what they hand over explicitly or from the chain.
 mod bond;
+mod bond_tracking;
 mod confiscation;
 mod tracking;
 pub mod web;
@@ -17,9 +18,10 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{
-    faucets::create_stablecoin_faucet,
+    faucets::{create_stablecoin_faucet, restricted_amounts, token_supply},
     issuer::{decrypt_block, mint_note},
     terms::{same_details, sealed},
+    tracker::{FUNGIBLE, Tracker},
 };
 use drex_participant::{
     bootstrap::create_wallet,
@@ -76,16 +78,24 @@ pub enum Scenario {
     Confiscation,
     /// `issuer_tracks_private_stablecoin_transfers`
     Tracking,
+    /// `issuer_tracks_private_bond_transfers` (protocol PR 4284)
+    BondTracking,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 3] = [Self::Bond, Self::Confiscation, Self::Tracking];
+    pub const ALL: [Self; 4] = [
+        Self::Bond,
+        Self::Confiscation,
+        Self::Tracking,
+        Self::BondTracking,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Bond => "bond",
             Self::Confiscation => "confiscation",
             Self::Tracking => "tracking",
+            Self::BondTracking => "bond-tracking",
         }
     }
 }
@@ -113,6 +123,7 @@ pub async fn run(
             Scenario::Bond => bond::run(&mut net).await,
             Scenario::Confiscation => confiscation::run(&mut net).await,
             Scenario::Tracking => tracking::run(&mut net).await,
+            Scenario::BondTracking => bond_tracking::run(&mut net).await,
         }
         .with_context(|| format!("scenario {}", scenario.name()))?;
         println!("== {} passed ==", scenario.name());
@@ -800,14 +811,7 @@ impl IssuerView<'_> {
         net: &Net,
         through: BlockNumber,
     ) -> Result<(BlockNumber, PrivateOutputNote, EncryptedAssetsAttachment)> {
-        let deadline = Instant::now() + COMMIT_TIMEOUT;
-        while net.tip().await? < through {
-            ensure!(
-                Instant::now() < deadline,
-                "the chain did not reach block {through}"
-            );
-            sleep(POLL).await;
-        }
+        reached(net, through).await?;
         let mut decrypted = Vec::new();
         for number in self.next.as_u32()..=through.as_u32() {
             let block = net.block(number.into()).await?;
@@ -821,6 +825,85 @@ impl IssuerView<'_> {
         };
         Ok(note)
     }
+}
+
+/// Wait until the chain has reached block `through`.
+pub(crate) async fn reached(net: &Net, through: BlockNumber) -> Result<()> {
+    let deadline = Instant::now() + COMMIT_TIMEOUT;
+    while net.tip().await? < through {
+        ensure!(
+            Instant::now() < deadline,
+            "the chain did not reach block {through}"
+        );
+        sleep(POLL).await;
+    }
+    Ok(())
+}
+
+/// An authority reads every block up to `through` into its ledger, with its decryption key and
+/// the public RPC only.
+pub(crate) async fn follow(
+    net: &Net,
+    tracker: &mut Tracker,
+    key: &SecretKey,
+    through: BlockNumber,
+) -> Result<()> {
+    reached(net, through).await?;
+    for number in tracker.next_block()..=through.as_u32() {
+        let block = net.block(number.into()).await?;
+        tracker.read_block(number, block.body(), key)?;
+    }
+    Ok(())
+}
+
+/// The issuer's ledger at rest, against what only the account holders and the faucet know: its
+/// balance of every wallet is the wallet's own, the notes nobody consumed hold `in_transit`, and
+/// what it accounts for, less what the faucet records as confiscated, is the token supply.
+pub(crate) async fn check_ledger(
+    net: &Net,
+    stablecoin: &Stablecoin,
+    tracker: &mut Tracker,
+    through: BlockNumber,
+    wallets: &[(&str, &Actor)],
+    in_transit: u64,
+) -> Result<()> {
+    follow(net, tracker, &stablecoin.secret_key, through).await?;
+    let faucet = stablecoin.faucet(net).await?;
+    let mut held = 0;
+    let mut confiscated = 0;
+    for (name, wallet) in wallets {
+        // a public account's balance is on-chain, a private one's only in its owner's store
+        let own = match wallet.id.is_public() {
+            true => net
+                .public_account(wallet.id)
+                .await?
+                .vault()
+                .get_balance(stablecoin.asset_id())?,
+            false => balance(wallet, stablecoin.asset_id()).await?,
+        };
+        check(
+            &format!("issuer's ledger: {name}'s balance is the wallet's own"),
+            tracker.balance(wallet.id, FUNGIBLE),
+            own.as_u64() as i64,
+        )?;
+        held += own.as_u64();
+        confiscated += restricted_amounts(&faucet, wallet.id)?.1.as_u64();
+    }
+    check(
+        "issuer's ledger: nobody else holds stablecoins",
+        tracker.held(FUNGIBLE),
+        held as i64,
+    )?;
+    check(
+        "issuer's ledger: in notes nobody consumed",
+        tracker.in_transit_amount(FUNGIBLE),
+        in_transit,
+    )?;
+    check(
+        "issuer's ledger: held plus in transit, less confiscated, is the token supply",
+        held + in_transit - confiscated,
+        token_supply(&faucet)?.as_u64(),
+    )
 }
 
 fn error_code(message: &str) -> u64 {

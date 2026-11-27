@@ -2,6 +2,7 @@ import { revalidatePath } from "next/cache";
 import {
   Activity,
   ArrowDownLeft,
+  ArrowRight,
   Banknote,
   Building2,
   CircleAlert,
@@ -10,12 +11,14 @@ import {
   Landmark,
   Layers,
   Lock,
+  LogIn,
   Mail,
-  ShieldAlert,
   Wallet,
 } from "lucide-react";
 import { participantApi } from "./api";
-import { AutoRefresh, Step } from "./controls";
+import { Brand, Logo } from "./brand";
+import { AutoRefresh, Leave, SignIn, Step } from "./controls";
+import { leave, locked, signIn, standing } from "./seat";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
 // it, the app serves every desk from the single backend that plays all roles.
@@ -28,7 +31,7 @@ export const desks = {
   originator: {
     name: "Originator",
     title: "Loan origination",
-    about: "Proposes loan terms and issues the bond (CCB) of an accepted loan through its network faucet.",
+    about: "Proposes loan terms, issues the bond (CCB) of an accepted loan through its network faucet, and follows who holds each bond.",
     roles: ["originator"],
     Icon: Landmark,
   },
@@ -56,7 +59,7 @@ export const desks = {
   authority: {
     name: "Stablecoin authority",
     title: "Stablecoin treasury",
-    about: "Issues the stablecoin, blocks accounts, freezes or confiscates funds, re-mints and decrypts private stablecoin notes on request.",
+    about: "Issues the stablecoin, blocks accounts, freezes or confiscates funds, re-mints, and follows every account's balance once it decrypts the chain.",
     roles: ["authority"],
     Icon: Banknote,
   },
@@ -147,8 +150,32 @@ function Heading({ children }) {
 }
 const action = (view, name) => view.actions.find((candidate) => candidate.name === name);
 
+// Where a bond is, in words. The originator reads this from the chain with its own key.
+function bondPlace(bond) {
+  const who = (role, account) =>
+    role ? names[role] : account ? `account ${short(account)}` : "an account the originator cannot name";
+  const from = who(bond.role, bond.account);
+  switch (bond.state) {
+    case "issue-note":
+      return ["Bond is in", "The issue note, waiting for the fund to pay the principal"];
+    case "held":
+      return ["Bond holder", from];
+    case "in-transit":
+      return ["Bond is in transit", `From ${from} to ${who(bond.toRole, bond.toAccount)}, not yet taken`];
+    case "offered":
+      return ["Bond is in transit", `Offered by ${from} in a private note, not yet taken`];
+    case "returning":
+      return ["Bond is in transit", `Returned by ${from}, waiting for the faucet to burn it`];
+    case "burned":
+      return ["Bond", bond.account ? `Burned. Last holder: ${from}` : "Burned"];
+    default:
+      return ["Bond", "Not issued"];
+  }
+}
+
 function Loan({ loan, role, submit }) {
   const sale = loan.sale;
+  const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
       <div className="record-top">
@@ -182,6 +209,12 @@ function Loan({ loan, role, submit }) {
             <b>{units(sale.price)}</b>
           </div>
         )}
+        {loan.bond && (
+          <div className="bond-place">
+            <span className="caption">{bondLabel}</span>
+            <b>{bondText}</b>
+          </div>
+        )}
       </div>
       <details>
         <summary>Terms</summary>
@@ -196,7 +229,13 @@ function Loan({ loan, role, submit }) {
             <Identifier value={loan.creditor} />
           </Fact>
           <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>
-          {loan.bondStatus && <Fact label="Bond in the faucet">{loan.bondStatus}</Fact>}
+          {loan.bondStatus && <Fact label="Bond in the faucet's public record">{loan.bondStatus}</Fact>}
+          {loan.bond?.account && (
+            <Fact label={loan.bond.state === "held" ? "Holder's account" : "Last account to hold it"}>
+              <Identifier value={loan.bond.account} />
+            </Fact>
+          )}
+          {loan.bond?.block != null && <Fact label="Last change seen in block">{quantity.format(loan.bond.block)}</Fact>}
         </dl>
       </details>
       {loan.actions.map((name) => (
@@ -370,6 +409,13 @@ function Originator({ view, submit, example }) {
           </p>
         </div>
       </section>
+      <div className="notice">
+        <Eye size={17} />
+        The originator follows each bond with a key of its own. The bond faucet attaches the contents of every private
+        note that carries a bond, readable only with that key. Nobody reports a sale to the originator: it reads from
+        the chain who holds the bond. It cannot read what was paid, because notes that carry stablecoins open only with
+        the stablecoin authority's key.
+      </div>
       <Loans view={view} role="originator" submit={submit} empty="No loan proposed yet" />
     </>
   );
@@ -515,16 +561,41 @@ function Holder({ holder, recovery, submit }) {
   );
 }
 
+// One line of the authority's log: a note that moved stablecoins, in words.
+function movementText(movement, named) {
+  const amount = units(movement.amount);
+  const from = named(movement.from);
+  if (movement.minted) {
+    const to = movement.to ? named(movement.to) : "an account";
+    return movement.consumedBy ? `Minted ${amount} to ${named(movement.consumedBy)}` : `Minted ${amount} for ${to}, not yet claimed`;
+  }
+  if (movement.burned) return `${from} returned ${amount} to the faucet, which burned it`;
+  if (movement.consumedBy) return `${from} paid ${amount} to ${named(movement.consumedBy)}`;
+  if (movement.kind === "payment") {
+    return `${from} sent ${amount} to ${movement.to ? named(movement.to) : "an account the authority cannot name"}, not yet claimed`;
+  }
+  return `${from} put ${amount} into a private note that the recipient has not taken yet`;
+}
+
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
-  const named = (account) => (account ? (who[account] ?? short(account)) : null);
+  who[view.faucet] = "the faucet";
+  const named = (account) => (account ? (who[account] ?? `account ${short(account)}`) : null);
   const mint = action(view, "mint");
   const remint = action(view, "remint");
-  const sealed = view.notes.filter((note) => note.state === "sealed");
-  const decrypted = view.notes.filter((note) => note.state === "decrypted");
-  const foreign = view.notes.filter((note) => note.state === "not-ours");
-  const busy = action(view, "decrypt").reason?.startsWith("A step is running") ? action(view, "decrypt").reason : null;
-  const notes = [...view.notes].reverse();
+  const decrypt = action(view, "decrypt");
+  const stop = action(view, "stop-decrypting");
+  const tracking = view.tracking;
+  const totals = view.totals;
+  const busy = (candidate) => (candidate.reason?.startsWith("A step is running") ? candidate.reason : null);
+  const rows = [
+    ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
+    ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo", actions: [] })),
+  ];
+  const balance = (row) => {
+    if (row.balance != null) return units(row.balance);
+    return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Not decrypted";
+  };
   return (
     <>
       <section className="overview" aria-label="Overview">
@@ -542,67 +613,132 @@ function Authority({ view, submit }) {
       </section>
       <div className="notice">
         <Eye size={17} />
-        The authority's key opens private notes that hold its stablecoin: amount, sender and spender. It receives no
-        terms and no message from the other desks, and its key does not open the notes that carry a bond.
+        Private notes hide their contents from everyone. A note that carries this stablecoin also carries its contents
+        encrypted to the authority, so the authority's key opens it. With that, the authority works out every account's
+        balance. It receives no terms and no message from the other desks, and its key does not open the notes that
+        carry a bond.
       </div>
 
       <section aria-label="Accounts">
         <Heading>Accounts</Heading>
-        <div className="activity">
-          {view.customers.map((customer) => (
-            <div className="activity-row account-row" key={customer.account}>
-              <span className="tile">{customer.blocked ? <ShieldAlert size={18} /> : <Wallet size={18} />}</span>
-              <div>
-                <h3>
-                  {names[customer.role]} {customer.blocked && <span className="pill warn">Blocked</span>}
-                </h3>
-                <Identifier value={customer.account} />
-                <div className="facts">
-                  <span>
-                    {customer.publicBalance == null
-                      ? "Private account: no balance on-chain"
-                      : `Balance on-chain ${units(customer.publicBalance)}`}
-                  </span>
-                  <span>Frozen {units(customer.frozen)}</span>
-                  <span>Confiscated {units(customer.confiscated)}</span>
-                </div>
-              </div>
-              <div className="row-actions">
-                {customer.actions.includes("block") && (
-                  <Step submit={submit} name="block" label="Block" fields={{ target: customer.role }} secondary />
-                )}
-                {customer.actions.includes("unblock") && (
-                  <Step submit={submit} name="unblock" label="Unblock" fields={{ target: customer.role }} secondary />
-                )}
-                <Step
-                  submit={submit}
-                  fields={{ target: customer.role }}
-                  buttons={[
-                    { name: "freeze", label: "Freeze", disabled: !customer.actions.includes("freeze") },
-                    { name: "unfreeze", label: "Unfreeze", disabled: !customer.actions.includes("unfreeze") },
-                  ]}
-                  secondary
-                >
-                  <label>
-                    Amount
-                    <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
-                  </label>
-                </Step>
-                {customer.actions.includes("confiscate") && (
-                  <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: customer.role }} secondary>
-                    <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
-                  </Step>
-                )}
-              </div>
-            </div>
-          ))}
+        <div className="panel">
+          {tracking.decrypting ? (
+            <>
+              <p>
+                {tracking.caughtUp
+                  ? `Decrypting every block as it arrives. Blocks ${quantity.format(tracking.readFrom)}–${quantity.format(tracking.readThrough)} are read, up to the chain tip.`
+                  : `Catching up: blocks ${quantity.format(tracking.readFrom)}–${quantity.format(tracking.readThrough)} are read so far. The balances are complete once the chain tip is reached.`}{" "}
+                Of {quantity.format(tracking.privateNotes)} private notes, the key opened {quantity.format(tracking.opened)}.
+                The other {quantity.format(tracking.notOurs)} carry no stablecoin and stay closed.
+              </p>
+              <Step submit={submit} name="stop-decrypting" label="Stop decrypting" reason={busy(stop)} secondary />
+            </>
+          ) : (
+            <>
+              <p>
+                Nothing is decrypted yet. Blocks {quantity.format(tracking.readFrom)}–{quantity.format(tracking.readThrough)} hold{" "}
+                {quantity.format(tracking.privateNotes)} private notes. Anyone can see that they exist, and nobody can see
+                what they carry. Decrypting opens every one that carries this stablecoin, up to the latest block, and
+                keeps doing so for new blocks.
+              </p>
+              <Step submit={submit} name="decrypt" label="Decrypt everything" reason={busy(decrypt)} />
+            </>
+          )}
         </div>
+        <div className="activity ledger" style={{ marginTop: 12 }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="number" title="What the account holds, worked out from the decrypted notes">Balance</th>
+                <th className="number" title="Sent to the account in a note it has not claimed yet">In transit to it</th>
+                <th className="number" title="Part of the balance the authority has frozen for now. It cannot be spent until it is released">Frozen</th>
+                <th className="number" title="Part of the balance the authority seized. It stays in the account and cannot be spent">Confiscated</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr className="activity-row" key={row.account}>
+                  <td>
+                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
+                    <br />
+                    <Identifier value={short(row.account)} />
+                  </td>
+                  <td className="number">{balance(row)}</td>
+                  <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
+                  <td className="number">{units(row.frozen)}</td>
+                  <td className="number">{units(row.confiscated)}</td>
+                  <td>
+                    <div className="row-actions">
+                      {row.actions.includes("block") && (
+                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
+                      )}
+                      {row.actions.includes("unblock") && (
+                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
+                      )}
+                      <Step
+                        submit={submit}
+                        fields={{ target: row.role }}
+                        buttons={[
+                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
+                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
+                        ]}
+                        secondary
+                      >
+                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
+                      </Step>
+                      {row.actions.includes("confiscate") && (
+                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
+                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
+                        </Step>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            {totals && (
+              <tfoot>
+                {totals.inTransitUnnamed > 0 && (
+                  <tr>
+                    <td>In notes that name no account the authority knows</td>
+                    <td className="number" />
+                    <td className="number">{units(totals.inTransitUnnamed)}</td>
+                    <td className="number" />
+                    <td className="number" />
+                    <td />
+                  </tr>
+                )}
+                <tr>
+                  <td>
+                    <b>Total</b>
+                  </td>
+                  <td className="number">{units(totals.held)}</td>
+                  <td className="number">{units(totals.inTransit)}</td>
+                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0))}</td>
+                  <td className="number">{units(totals.confiscated)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+        {totals && (
+          <p className="reconciliation">
+            <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
+              {totals.matchesSupply ? "Adds up" : tracking.caughtUp ? "Does not add up" : "Still catching up"}
+            </span>{" "}
+            Balances {units(totals.held)} + in transit {units(totals.inTransit)} − confiscated {units(totals.confiscated)} ={" "}
+            {units(totals.held + totals.inTransit - totals.confiscated)}. The faucet's public supply is {units(view.supply)}.
+          </p>
+        )}
       </section>
 
       <section aria-label="Issuance">
         <Heading>Issuance</Heading>
         <div className="panel">
-          <Step submit={submit} name="mint" label="Mint" reason={mint.reason?.startsWith("A step is running") ? mint.reason : null}>
+          <Step submit={submit} name="mint" label="Mint" reason={busy(mint)}>
             <label>
               Amount
               <input type="number" name="amount" min="1" defaultValue="50" required />
@@ -636,68 +772,25 @@ function Authority({ view, submit }) {
         </div>
       </section>
 
-      <section aria-label="Private notes">
-        <Heading>Private notes on-chain</Heading>
-        <div className="panel">
-          <p>
-            Blocks {quantity.format(view.readFrom)}–{quantity.format(view.readThrough)} read. {sealed.length} seen and not
-            decrypted, {decrypted.length} decrypted, {foreign.length} the key does not open. Nothing is decrypted until
-            requested here.
-          </p>
-          <Step
-            submit={submit}
-            name="decrypt"
-            label="Decrypt everything not yet decrypted"
-            reason={busy ?? (sealed.length ? null : "No sealed note.")}
-          />
-          <Step submit={submit} name="decrypt" label="Decrypt from this block on" reason={busy ?? (sealed.length ? null : "No sealed note.")} secondary>
-            <label>
-              From block
-              <input type="number" name="from" min="0" defaultValue={sealed[0]?.block ?? view.readFrom} required />
-            </label>
-          </Step>
-        </div>
-        <div className="activity" style={{ marginTop: 12 }}>
-          {notes.map((note) => (
-            <div className="activity-row" key={note.note}>
-              <span className="tile">{note.state === "decrypted" ? <ArrowDownLeft size={18} /> : <Lock size={18} />}</span>
-              <div>
-                <h3>
-                  {note.state === "decrypted"
-                    ? `${units(note.amount)} sent by ${named(note.sender)}`
-                    : note.state === "sealed"
-                      ? `Private note from ${named(note.sender)}`
-                      : `Private note from ${named(note.sender)}: not a stablecoin note`}{" "}
-                  <span className={"pill " + (note.state === "decrypted" ? "ready" : note.state === "sealed" ? "sealed" : "")}>
-                    {note.state === "decrypted" ? "Decrypted" : note.state === "sealed" ? "Seen, not decrypted" : "Key does not open it"}
-                  </span>
-                </h3>
-                <code className="identifier">{short(note.note)}</code>
-                {note.state === "decrypted" && (
-                  <div className="facts">
-                    <span>
-                      {note.spentBlock
-                        ? `Spent by ${named(note.spentBy) ?? "an unknown account"} in block ${quantity.format(note.spentBlock)}`
-                        : "Not spent yet"}
-                    </span>
-                  </div>
-                )}
-              </div>
-              {note.state === "sealed" ? (
-                <div className="row-actions">
-                  <Step submit={submit} name="decrypt" label="Decrypt this note" fields={{ note: note.note }} reason={busy} secondary />
-                  {note.transaction && (
-                    <Step submit={submit} name="decrypt" label="Its transaction" fields={{ transaction: note.transaction }} reason={busy} secondary />
-                  )}
+      {tracking.decrypting && (
+        <section aria-label="Movements">
+          <Heading>Latest movements</Heading>
+          <div className="activity movements">
+            {view.movements.map((movement) => (
+              <div className="activity-row" key={movement.note}>
+                <span className="tile">{movement.consumedBy ? <ArrowDownLeft size={16} /> : <ArrowRight size={16} />}</span>
+                <div>
+                  <h3>{movementText(movement, named)}</h3>
                 </div>
-              ) : (
-                <span className="block">Block {quantity.format(note.block)}</span>
-              )}
-            </div>
-          ))}
-          {!notes.length && <Empty Icon={Lock}>No private note seen yet</Empty>}
-        </div>
-      </section>
+                <span className="block">
+                  Block {quantity.format(movement.consumedBlock ?? movement.block)}
+                </span>
+              </div>
+            ))}
+            {!view.movements.length && <Empty Icon={Lock}>No stablecoin has moved yet</Empty>}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -815,27 +908,32 @@ async function load() {
   }
 }
 
-function Shell({ name, online, synced, children }) {
+function Shell({ name, online, synced, seat, gated, children }) {
   return (
     <>
       <AutoRefresh seconds={2} />
       <header>
         <div className="bar">
-          <div className="brand">
-            <span className="mark" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            LIFT
-          </div>
+          <Brand />
           <span className="divider" />
           <span className="desk-role">{name}</span>
           <span className="participant">Credit demo</span>
           <span className={"connection " + (online ? "online" : "")}>
             <i />
-            {online ? (synced == null ? "Connected" : `Synced at block ${quantity.format(synced)}`) : "Disconnected"}
+            {gated
+              ? "Not signed in"
+              : online
+                ? synced == null
+                  ? "Connected"
+                  : `Synced at block ${quantity.format(synced)}`
+                : "Disconnected"}
           </span>
+          {seat?.name && (
+            <span className="seat">
+              {seat.shared ? "Signed in:" : "At this desk:"} <b>{seat.name}</b>
+              <Leave submit={seat.leave} />
+            </span>
+          )}
         </div>
       </header>
       <main>{children}</main>
@@ -843,7 +941,10 @@ function Shell({ name, online, synced, children }) {
         <footer>
           This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
           desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
-          network.
+          network.{" "}
+          {locked()
+            ? "One person at a time holds this desk's seat."
+            : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine's loopback only."}
         </footer>
       ) : (
         <footer>
@@ -894,12 +995,72 @@ function Status({ state, roles, all }) {
   );
 }
 
+// What a visitor without the seat gets: who holds it, and how to sign in. Nothing here comes
+// from the desk's backend.
+function Gate({ desk, access, enter }) {
+  const taken = access.mode === "occupied";
+  return (
+    <>
+      {taken && (
+        <div className="notice" role="status">
+          <Lock size={17} />
+          This desk is in use by {access.by}.
+        </div>
+      )}
+      <section aria-label="Sign in">
+        <div className="panel signin">
+          <Logo large />
+          <p>
+            <LogIn size={15} />{" "}
+            {desk === "network"
+              ? "Sign in with your name and the demo password to watch the network."
+              : taken
+                ? "The desk frees itself when its holder leaves or closes the page. A presenter can take it over with the presenter password."
+                : "Sign in with your name and the demo password to take this desk. One person holds a desk at a time."}
+          </p>
+          {/* a new form when the seat changes hands, so an old answer does not linger */}
+          <SignIn key={taken ? access.by : "free"} submit={enter} label={taken ? "Take the desk over" : desk === "network" ? "Sign in" : "Take this desk"} />
+        </div>
+      </section>
+    </>
+  );
+}
+
 export default async function CreditDesk({ desk, example }) {
   const { name, title, about, roles } = desks[desk];
+
+  async function enter(_, form) {
+    "use server";
+    const result = await signIn(desk, form.get("name"), form.get("password"));
+    if (result.ok) revalidatePath("/", "layout");
+    return result;
+  }
+  async function exit() {
+    "use server";
+    await leave(desk);
+    revalidatePath("/", "layout");
+  }
+  // The page's own refresh is the sign that the seat's holder is still there.
+  const access = await standing(desk, true);
+  if (access.mode === "signin" || access.mode === "occupied") {
+    return (
+      <Shell name={name} online={false} synced={null} gated>
+        <div className="page-heading">
+          <h1>{title}</h1>
+        </div>
+        <p className="lede">{about}</p>
+        <Gate desk={desk} access={access} enter={enter} />
+      </Shell>
+    );
+  }
   const { state, error } = await load();
 
   async function submit(_, form) {
     "use server";
+    // the seat is checked here as well: the page is not what keeps a visitor out
+    const allowed = await standing(desk);
+    if (allowed.mode === "occupied") return { ok: false, message: `This desk is in use by ${allowed.by}.` };
+    if (allowed.mode === "signin") return { ok: false, message: "Sign in at this desk first." };
     const action = form.get("$action");
     if (typeof action !== "string" || !/^[a-z-]{1,32}$/.test(action)) {
       return { ok: false, message: "Unknown operation." };
@@ -922,7 +1083,7 @@ export default async function CreditDesk({ desk, example }) {
   const syncs = view ? roles.map((role) => view[role]?.sync).filter(Boolean) : [];
   const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view?.network?.block ?? null);
   return (
-    <Shell name={name} online={Boolean(state)} synced={synced}>
+    <Shell name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>

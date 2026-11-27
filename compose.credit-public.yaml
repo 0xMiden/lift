@@ -1,0 +1,87 @@
+# The credit demo's desks on the internet, on top of compose.credit-roles.yaml. Opt in with
+# `make credit-public-up`. It is an overlay and not a profile, because it also takes the desks'
+# loopback ports away: in this mode only Caddy publishes anything, on 80 and 443.
+#
+# Every desk requires the passwords in CREDIT_DESK_ENV_FILE, which this file does not contain:
+#   CREDIT_DESK_PASSWORD=...        to sign in and take a desk's seat
+#   CREDIT_PRESENTER_PASSWORD=...   to take over a seat somebody else holds
+#
+# The backends, the node's RPC and every other service stay unpublished, as before. A desk
+# still reaches only its own backend. Caddy shares a network with the desks and with nothing
+# else, so it cannot reach a backend or the node.
+
+services:
+  credit-originator-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-creditor-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-investor-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-borrower-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-authority-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-holder-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-recovery-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-observer-web:
+    ports: !reset []
+    env_file:
+      - ${CREDIT_DESK_ENV_FILE:?set CREDIT_DESK_ENV_FILE to the file that holds the desk passwords}
+    networks: [credit-front]
+
+  credit-caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CREDIT_PUBLIC_DOMAIN: ${CREDIT_PUBLIC_DOMAIN:?set CREDIT_PUBLIC_DOMAIN, for example 203-0-113-7.sslip.io}
+      CREDIT_CADDY_OPTIONS: ${CREDIT_CADDY_OPTIONS:-}
+    networks: [credit-front]
+    ports:
+      - "${CREDIT_PUBLIC_BIND:-0.0.0.0}:${CREDIT_PUBLIC_HTTP_PORT:-80}:80"
+      - "${CREDIT_PUBLIC_BIND:-0.0.0.0}:${CREDIT_PUBLIC_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./frontends/Caddyfile.credit:/etc/caddy/Caddyfile:ro
+      - credit-caddy-data:/data
+      - credit-caddy-config:/config
+
+networks:
+  credit-front:
+
+volumes:
+  credit-caddy-data:
+  credit-caddy-config:

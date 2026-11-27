@@ -27,12 +27,13 @@ use miden_protocol::{
     note::Note,
     utils::serde::Serializable,
 };
+use miden_standards::note::EncryptedAssetsIssuerKey;
 
 use super::{
     super::{Net, Stablecoin},
     HOLDERS, Starting,
     messages::Role,
-    role::{Backend, ISSUER_KEY, NFT_FAUCET, Party, WALLET},
+    role::{BOND_KEY, Backend, ISSUER_KEY, NFT_FAUCET, Party, WALLET},
     transport::{ContactFile, DirectoryFile, PEER_FILE, load_or_create_identity},
 };
 use crate::{
@@ -102,9 +103,20 @@ pub async fn bootstrap(
 
     match role {
         Role::Originator => {
+            // Save the key first. A faucet whose key was lost could never be followed.
+            let key_path = state.join(BOND_KEY);
+            if !key_path.try_exists()? {
+                save(&key_path, &new_issuer_key().to_bytes()[..])?;
+            }
             let path = state.join(NFT_FAUCET);
             if !path.try_exists()? {
-                let faucet = create_nft_faucet(rand::random(), actor.id, net.fee_faucet)?;
+                let key = drex_atomic_ccb::cash::issuer_key_from_bytes(&fs::read(&key_path)?)?;
+                let faucet = create_nft_faucet(
+                    rand::random(),
+                    actor.id,
+                    EncryptedAssetsIssuerKey::new(key.public_key()),
+                    net.fee_faucet,
+                )?;
                 let faucet = net
                     .deploy_network_account("nft-faucet", &mut actor, faucet)
                     .await?;

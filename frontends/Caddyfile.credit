@@ -1,0 +1,67 @@
+# The HTTPS front door of the credit demo's desks: one hostname per desk under
+# CREDIT_PUBLIC_DOMAIN, each proxied to that desk's own container. Caddy obtains and renews the
+# certificates by itself (HTTP-01 on port 80) and redirects HTTP to HTTPS.
+#
+# CREDIT_CADDY_OPTIONS goes into the global options: `email you@example.org` registers an ACME
+# account, which also lets Caddy fall back to ZeroSSL when Let's Encrypt refuses, and
+# `local_certs` makes Caddy sign with its own CA, for a check without a public hostname.
+{
+	admin off
+	{$CREDIT_CADDY_OPTIONS}
+}
+
+(desk) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+		defer
+	}
+	# A desk's pages hold a role's state: nothing between the desk and the browser keeps them.
+	@page not path /_next/static/*
+	header @page {
+		Cache-Control "no-store"
+		defer
+	}
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy {args[0]}:3000
+}
+
+originator.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-originator-web
+}
+
+fund.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-creditor-web
+}
+
+investor.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-investor-web
+}
+
+borrower.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-borrower-web
+}
+
+authority.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-authority-web
+}
+
+holder.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-holder-web
+}
+
+recovery.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-recovery-web
+}
+
+network.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-observer-web
+}

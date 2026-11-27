@@ -1,67 +1,58 @@
 //! The stablecoin's issuer: it mints, blocks accounts, confiscates and re-mints through its
-//! network faucet, and reads private notes that hold its stablecoin with its decryption key.
+//! network faucet, and follows its stablecoin account by account.
 //!
-//! Reading the chain and decrypting are separate. The issuer lists the private notes of the
-//! blocks it has read, of which anyone sees the header and the attachments. It decrypts only
-//! what it is asked to: one note, the notes of one transaction, or everything from a block on.
-//! It learns nothing about a bond: its key opens only notes that hold its stablecoin.
+//! Reading the chain and decrypting are separate. Until it is asked to decrypt, the issuer only
+//! counts the private notes of the blocks it reads, of which anyone sees the header and the
+//! attachments. Once asked, it decrypts every block from the first one to the chain tip and
+//! every new block as it arrives, and keeps a ledger: what each account holds and what is on
+//! its way to it ([`Tracker`]). It learns nothing about a bond: its key opens only notes that
+//! hold its stablecoin.
 
 use anyhow::{Result, ensure};
 use drex_credit::{
     faucets::{is_blocked, restricted_amounts, token_supply},
     issuer::{blocklist_note, confiscate_note, supply_restriction_note},
+    tracker::{FUNGIBLE, Movement, NoteKind, Tracker},
 };
-use miden_protocol::{
-    account::AccountId,
-    asset::AssetAmount,
-    note::Nullifier,
-    transaction::{OutputNote, PrivateOutputNote},
-};
-use miden_standards::note::{
-    EncryptedAssetsAttachment,
-    config::{BlocklistConfig, SupplyRestrictionConfig},
-};
-use serde::{Deserialize, Serialize};
+use miden_protocol::{account::AccountId, asset::AssetAmount, transaction::OutputNote};
+use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 
 use super::{
     super::{Net, Stablecoin},
-    codec::wire,
+    codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
-    views::{AuthorityView, CustomerView, MintedView, NoteView},
+    views::{
+        AuthorityView, CustomerView, MintedView, MovementView, OtherAccountView, TotalsView,
+        TrackingView,
+    },
     wallet::Done,
 };
 
-/// Which of the notes it has seen the issuer decrypts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Scope {
-    Note(String),
-    Transaction(String),
-    /// Every note from this block on.
-    Since(u32),
-}
+/// How many blocks the issuer reads between two looks at its desk, so that catching up on a
+/// long chain does not hold up its steps.
+pub(super) const BLOCKS_PER_READ: u32 = 1000;
+/// How many movements the desk shows.
+const SHOWN_MOVEMENTS: usize = 40;
 
-#[derive(Deserialize, Serialize)]
-enum Reading {
-    /// Seen in a block and not decrypted.
-    Sealed,
-    /// The issuer's key does not open the note: it does not hold the stablecoin.
-    NotOurs,
-    Decrypted {
-        amount: u64,
-        #[serde(with = "wire")]
-        nullifier: Nullifier,
-        /// The block, account and transaction that revealed the nullifier.
-        spent: Option<(u32, Option<String>, Option<String>)>,
-    },
-}
-
-#[derive(Deserialize, Serialize)]
-struct Seen {
-    #[serde(with = "wire")]
-    note: PrivateOutputNote,
-    block: u32,
-    transaction: Option<String>,
-    reading: Reading,
+/// A note that moved a token, for a desk.
+pub(super) fn movement_view(movement: &Movement, faucet: AccountId) -> MovementView {
+    let consumed = movement.consumed;
+    MovementView {
+        note: movement.note.to_hex(),
+        kind: movement.kind.name(),
+        amount: movement.amount(),
+        minted: movement.sender == faucet,
+        from: movement.sender.to_hex(),
+        to: movement
+            .target
+            .filter(|_| movement.kind == NoteKind::P2id)
+            .map(|target| target.to_hex()),
+        private: movement.private,
+        block: movement.created,
+        consumed_block: consumed.map(|(block, _)| block),
+        consumed_by: consumed.map(|(_, account)| account.to_hex()),
+        burned: consumed.is_some_and(|(_, account)| account == faucet),
+    }
 }
 
 pub(super) struct Authority {
@@ -69,9 +60,12 @@ pub(super) struct Authority {
     /// The accounts the issuer knows the holders of.
     pub customers: Vec<(Role, AccountId)>,
     first: u32,
-    /// The first block the issuer has not read.
+    /// The first block the issuer has not looked at, while it does not decrypt.
     next: u32,
-    seen: Vec<Seen>,
+    /// The private notes in the blocks it looked at without decrypting.
+    seen: u64,
+    /// The issuer's ledger, once it was asked to decrypt.
+    ledger: Option<Tracker>,
     minted: Vec<MintedView>,
     pending_remint: u64,
 }
@@ -84,18 +78,20 @@ impl Authority {
             customers: Vec::new(),
             first,
             next: first,
-            seen: Vec::new(),
+            seen: 0,
+            ledger: None,
             minted: Vec::new(),
             pending_remint: 0,
         }
     }
 
-    /// What the issuer has to keep across a restart: how far it read, what it saw and
-    /// decrypted, and what it minted and confiscated.
+    /// What the issuer has to keep across a restart: how far it read, its ledger if it
+    /// decrypts, and what it minted and confiscated.
     pub fn save(&self) -> Result<serde_json::Value> {
         Ok(serde_json::json!({
             "next": self.next,
             "seen": self.seen,
+            "ledger": self.ledger.as_ref().map(to_hex),
             "minted": self.minted,
             "pendingRemint": self.pending_remint,
         }))
@@ -104,6 +100,15 @@ impl Authority {
     pub fn restore(&mut self, mut saved: serde_json::Value) -> Result<()> {
         self.next = serde_json::from_value(saved["next"].take())?;
         self.seen = serde_json::from_value(saved["seen"].take())?;
+        self.ledger = serde_json::from_value::<Option<String>>(saved["ledger"].take())?
+            .map(|ledger| from_hex(&ledger))
+            .transpose()?;
+        if let Some(ledger) = &self.ledger {
+            ensure!(
+                ledger.faucet() == self.stablecoin.faucet_id,
+                "the saved ledger is of another faucet"
+            );
+        }
         self.minted = serde_json::from_value(saved["minted"].take())?;
         self.pending_remint = serde_json::from_value(saved["pendingRemint"].take())?;
         Ok(())
@@ -246,133 +251,75 @@ impl Authority {
         Ok(minted)
     }
 
-    /// Decrypt the sealed notes in `scope` with the issuer's key. The issuer accepts a
-    /// plaintext only if it recomputes the note's ID.
-    pub fn decrypt(&mut self, scope: &Scope) -> Done {
-        let (mut opened, mut foreign) = (0, 0);
-        for seen in &mut self.seen {
-            let selected = match scope {
-                Scope::Note(id) => &seen.note.id().to_hex() == id,
-                Scope::Transaction(id) => seen.transaction.as_ref() == Some(id),
-                Scope::Since(block) => seen.block >= *block,
-            };
-            if !selected || !matches!(seen.reading, Reading::Sealed) {
-                continue;
-            }
-            let details = EncryptedAssetsAttachment::decrypt_and_verify_note(
-                seen.note.header(),
-                seen.note.attachments(),
-                &self.stablecoin.secret_key,
-            );
-            seen.reading = match details {
-                None => {
-                    foreign += 1;
-                    Reading::NotOurs
-                }
-                Some(details) => {
-                    opened += 1;
-                    Reading::Decrypted {
-                        amount: details
-                            .assets()
-                            .iter()
-                            .filter(|asset| asset.faucet_id() == self.stablecoin.faucet_id)
-                            .filter_map(|asset| asset.as_fungible())
-                            .map(|asset| asset.amount().as_u64())
-                            .sum(),
-                        nullifier: details.nullifier(seen.note.metadata()),
-                        spent: None,
-                    }
-                }
-            };
+    /// Start decrypting: every block from the first one the issuer read, and from then on
+    /// every new block. The ledger fills as [`Self::observe`] reads.
+    pub fn decrypt(&mut self) -> Done {
+        let mut ledger = Tracker::new(self.stablecoin.faucet_id, self.first);
+        for (_, account) in &self.customers {
+            ledger.know(*account);
         }
-        Done::Confirmed(format!(
-            "The issuer's key opened {opened} note(s). It does not open {foreign} other(s), \
-             which hold no stablecoin."
-        ))
+        self.ledger = Some(ledger);
+        Done::Confirmed(
+            "The authority decrypts every private stablecoin note from the first block it read \
+             to the chain tip, and from now on every new block. It accepts a decrypted note only \
+             if the details recompute the note's ID."
+                .into(),
+        )
     }
 
-    /// Whether any note in `scope` is still sealed.
-    pub fn sealed_in(notes: &[NoteView], scope: &Scope) -> bool {
-        notes.iter().any(|note| {
-            note.state == "sealed"
-                && match scope {
-                    Scope::Note(id) => &note.note == id,
-                    Scope::Transaction(id) => note.transaction.as_ref() == Some(id),
-                    Scope::Since(block) => note.block >= *block,
-                }
-        })
+    /// Stop decrypting and forget the ledger. The issuer keeps reading blocks and counts their
+    /// private notes without opening them.
+    pub fn stop_decrypting(&mut self) -> Done {
+        if let Some(ledger) = self.ledger.take() {
+            let (opened, unopened) = ledger.private_notes();
+            self.next = ledger.next_block();
+            self.seen = opened + unopened;
+        }
+        Done::Confirmed(
+            "The authority stopped decrypting and discarded what it had read. Balances are \
+             hidden from it again until it decrypts."
+                .into(),
+        )
     }
 
-    /// Read the new blocks and list their private notes without decrypting them, then ask
-    /// the node whether the nullifiers of the decrypted notes have appeared.
+    /// Read the new blocks: into the ledger if the issuer decrypts, and otherwise only to count
+    /// the private notes it could try its key on.
     pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<()> {
-        for number in self.next..=tip {
-            let block = net.block(number.into()).await?;
-            for (_, output) in block.body().output_notes() {
-                let OutputNote::Private(note) = output else {
-                    continue;
-                };
-                // a block lists the notes each of its transactions created
-                let transaction = block
-                    .body()
-                    .transactions()
-                    .iter()
-                    .flat_map(|group| group.as_slice())
-                    .find(|tx| {
-                        tx.output_notes()
-                            .iter()
-                            .any(|created| created.id() == note.id())
-                    })
-                    .map(|tx| tx.id().to_string());
-                self.seen.push(Seen {
-                    note: note.clone(),
-                    block: number,
-                    transaction,
-                    reading: Reading::Sealed,
-                });
+        match &mut self.ledger {
+            Some(ledger) => {
+                let through = tip.min(ledger.next_block().saturating_add(BLOCKS_PER_READ - 1));
+                for number in ledger.next_block()..=through {
+                    let block = net.block(number.into()).await?;
+                    ledger.read_block(number, block.body(), &self.stablecoin.secret_key)?;
+                }
             }
-        }
-        self.next = tip + 1;
-
-        for seen in &mut self.seen {
-            let Reading::Decrypted {
-                nullifier,
-                spent: spent @ None,
-                ..
-            } = &mut seen.reading
-            else {
-                continue;
-            };
-            let Some(block) = net.spent_at(*nullifier, seen.block.into()).await? else {
-                continue;
-            };
-            // the block names the account of the transaction that revealed the nullifier
-            let spender = net
-                .block(block)
-                .await?
-                .body()
-                .transactions()
-                .iter()
-                .flat_map(|group| group.as_slice())
-                .find(|tx| {
-                    tx.input_notes()
-                        .iter()
-                        .any(|input| input.nullifier() == *nullifier)
-                })
-                .map(|tx| (tx.account_id().to_hex(), tx.id().to_string()));
-            let (account, transaction) = spender.unzip();
-            *spent = Some((block.as_u32(), account, transaction));
+            None => {
+                let through = tip.min(self.next.saturating_add(BLOCKS_PER_READ - 1));
+                for number in self.next..=through {
+                    let block = net.block(number.into()).await?;
+                    let private = block
+                        .body()
+                        .output_notes()
+                        .filter(|(_, note)| matches!(note, OutputNote::Private(_)));
+                    self.seen += private.count() as u64;
+                    self.next = number + 1;
+                }
+            }
         }
         Ok(())
     }
 
     /// The issuer's view: the faucet's public storage, the public state of public accounts,
-    /// and the notes it has seen.
-    pub async fn view(&self, net: &Net) -> Result<AuthorityView> {
+    /// and its ledger.
+    pub async fn view(&self, net: &Net, tip: u32) -> Result<AuthorityView> {
         let faucet = self.stablecoin.faucet(net).await?;
+        let supply = token_supply(&faucet)?.as_u64();
+        let ledger = self.ledger.as_ref();
         let mut customers = Vec::new();
+        let mut confiscated_total = 0;
         for (role, account) in &self.customers {
             let (frozen, confiscated) = restricted_amounts(&faucet, *account)?;
+            confiscated_total += confiscated.as_u64();
             let public_balance = match account.is_public() {
                 true => Some(
                     net.public_account(*account)
@@ -390,55 +337,74 @@ impl Authority {
                 blocked: is_blocked(&faucet, *account)?,
                 frozen: frozen.as_u64(),
                 confiscated: confiscated.as_u64(),
+                balance: ledger.map(|ledger| ledger.balance(*account, FUNGIBLE)),
+                in_transit: ledger.map(|ledger| ledger.in_transit_to(*account, FUNGIBLE)),
             });
         }
-        let notes = self
-            .seen
-            .iter()
-            .map(|seen| {
-                let mut view = NoteView {
-                    note: seen.note.id().to_hex(),
-                    block: seen.block,
-                    sender: seen.note.metadata().sender().to_hex(),
-                    transaction: seen.transaction.clone(),
-                    state: "sealed",
-                    amount: None,
-                    nullifier: None,
-                    spent_block: None,
-                    spent_by: None,
-                    spent_transaction: None,
-                };
-                match &seen.reading {
-                    Reading::Sealed => {}
-                    Reading::NotOurs => view.state = "not-ours",
-                    Reading::Decrypted {
-                        amount,
-                        nullifier,
-                        spent,
-                    } => {
-                        view.state = "decrypted";
-                        view.amount = Some(*amount);
-                        view.nullifier = Some(nullifier.to_hex());
-                        if let Some((block, account, transaction)) = spent {
-                            view.spent_block = Some(*block);
-                            view.spent_by = account.clone();
-                            view.spent_transaction = transaction.clone();
-                        }
-                    }
-                }
-                view
-            })
-            .collect();
+
+        // accounts in the ledger that are no desk of the demo
+        let mut others = Vec::new();
+        let (mut totals, mut movements) = (None, Vec::new());
+        if let Some(ledger) = ledger {
+            let known = |account: AccountId| self.customers.iter().any(|(_, id)| *id == account);
+            let mut named = 0;
+            for (account, _, balance) in ledger.balances().filter(|(id, ..)| !known(*id)) {
+                let (frozen, confiscated) = restricted_amounts(&faucet, account)?;
+                confiscated_total += confiscated.as_u64();
+                others.push(OtherAccountView {
+                    account: account.to_hex(),
+                    balance,
+                    in_transit: ledger.in_transit_to(account, FUNGIBLE),
+                    blocked: is_blocked(&faucet, account)?,
+                    frozen: frozen.as_u64(),
+                    confiscated: confiscated.as_u64(),
+                });
+            }
+            for customer in &customers {
+                named += customer.in_transit.unwrap_or(0);
+            }
+            named += others.iter().map(|other| other.in_transit).sum::<u64>();
+            let (held, in_transit) = (ledger.held(FUNGIBLE), ledger.in_transit_amount(FUNGIBLE));
+            totals = Some(TotalsView {
+                held,
+                in_transit,
+                in_transit_unnamed: in_transit.saturating_sub(named),
+                confiscated: confiscated_total,
+                minted: ledger.minted(FUNGIBLE),
+                burned: ledger.burned(FUNGIBLE),
+                matches_supply: held + in_transit as i64 - confiscated_total as i64
+                    == supply as i64,
+            });
+            // notes nobody consumed first, then the consumed ones, newest first
+            let open = ledger.in_transit().into_iter().rev();
+            let closed: Vec<_> = ledger.consumed().collect();
+            movements = open
+                .chain(closed.into_iter().rev())
+                .take(SHOWN_MOVEMENTS)
+                .map(|movement| movement_view(movement, self.stablecoin.faucet_id))
+                .collect();
+        }
+        let read_next = ledger.map_or(self.next, Tracker::next_block);
+        let (opened, not_ours) = ledger.map_or((0, 0), Tracker::private_notes);
         Ok(AuthorityView {
             account: self.stablecoin.issuer.id.to_hex(),
             faucet: self.stablecoin.faucet_id.to_hex(),
-            supply: token_supply(&faucet)?.as_u64(),
+            supply,
             customers,
+            others,
             pending_remint: self.pending_remint,
             minted: self.minted.clone(),
-            notes,
-            read_from: self.first,
-            read_through: self.next.saturating_sub(1),
+            tracking: TrackingView {
+                decrypting: ledger.is_some(),
+                read_from: self.first,
+                read_through: read_next.saturating_sub(1),
+                caught_up: read_next > tip,
+                private_notes: ledger.map_or(self.seen, |_| opened + not_ours),
+                opened,
+                not_ours,
+            },
+            totals,
+            movements,
         })
     }
 }

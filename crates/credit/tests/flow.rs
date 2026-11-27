@@ -431,7 +431,14 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     let originator = add_wallet(&mut builder)?.id();
     let creditor = add_wallet(&mut builder)?.id();
     let borrower = add_wallet(&mut builder)?.id();
-    let nft_faucet = create_nft_faucet(builder.rng_mut().random(), originator, fee_faucet())?;
+    // the faucet encrypts the details of private notes holding the bond to the originator's key
+    let originator_key = SecretKey::with_rng(&mut rand::rng());
+    let nft_faucet = create_nft_faucet(
+        builder.rng_mut().random(),
+        originator,
+        EncryptedAssetsIssuerKey::new(originator_key.public_key()),
+        fee_faucet(),
+    )?;
     let nft_funding = builder.add_p2id_note(
         originator,
         nft_faucet.id(),
@@ -494,7 +501,9 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
         creditor,
         &issue_note,
         vec![expected_loan.clone()],
-        &[stablecoin.faucet_id],
+        // taking the bond runs the bond faucet's policy, as paying the principal runs the
+        // stablecoin's
+        &[stablecoin.faucet_id, nft_faucet_id],
     )
     .await?;
     assert_eq!(
