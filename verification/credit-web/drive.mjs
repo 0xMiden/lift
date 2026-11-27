@@ -322,8 +322,11 @@ if (stages.includes("confiscation")) {
   check("token supply after re-mint", current.roles.authority.supply, supply);
   current = await act("unblock", on);
   check("holder's balance on-chain is unchanged", customer(current, "holder").publicBalance, holder);
-  current = await act("pay", { actor: "holder", amount: left + 1 }, "rejected");
-  check("rejection", current.lastResult.message.includes("neither frozen nor confiscated"), true);
+  // the holder still holds everything and can spend what was not confiscated
+  check("holder's desk: held, available, frozen, confiscated",
+    [current.roles.holder.balance, current.roles.holder.availableBalance, current.roles.holder.frozenAmount, current.roles.holder.confiscatedAmount],
+    [holder, String(left), "0", String(taken)]);
+  await refused("pay", { actor: "holder", amount: left + 1 }, `between 1 and ${left}`);
   current = await act("pay", { actor: "holder", amount: left });
   check("holder's balance on-chain is the confiscated amount", customer(current, "holder").publicBalance, taken);
   if (!current.roles.authority.tracking.decrypting) await act("decrypt");

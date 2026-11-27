@@ -1387,7 +1387,7 @@ fn presets() -> Value {
                 "authority: remint",
                 "recovery: claim (by itself, unless it claims by hand)",
                 "authority: unblock target=holder",
-                "holder: pay amount=201 (rejected: exceeds the unrestricted balance)",
+                "holder: pay amount=201 (refused: 200 of its 500 are available)",
                 "holder: pay amount=200",
                 "authority: decrypt (the holder keeps the 300 it cannot spend)",
             ],

@@ -446,8 +446,11 @@ for (const stage of stages) {
     await reconcile("the re-mint");
     authority = (await act("authority", "unblock", on)).view;
     check("holder's balance on-chain is unchanged", customer(authority, "holder").publicBalance, holder);
-    rejected = await act("holder", "pay", { amount: left + 1 }, "rejected");
-    check("rejection", rejected.lastResult.message.includes("neither frozen nor confiscated"), true);
+    // the holder still holds everything and can spend what was not confiscated
+    const restricted = await until("holder", "the confiscation in the faucet's record of its account", (v) => v.confiscatedAmount === String(taken));
+    check("holder's desk: held, available, frozen, confiscated",
+      [restricted.balance, restricted.availableBalance, restricted.frozenAmount, restricted.confiscatedAmount], [holder, String(left), "0", String(taken)]);
+    await refused("holder", "pay", { amount: left + 1 }, `between 1 and ${left}`);
     await act("holder", "pay", { amount: left });
     // the payee is an account outside the demo, which never claims
     authority = await until("authority", "the holder's balance on-chain and its payment in the ledger", (v) => customer(v, "holder").publicBalance === taken && v.totals.inTransitUnnamed === left);
