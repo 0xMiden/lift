@@ -132,9 +132,11 @@ const loanTabs = {
 };
 const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
-// What a wallet can spend: what it holds, less what the issuer froze or confiscated. The
-// faucet's record of those is public. Without it, what the wallet holds.
-const walletBalance = (view) => (view.availableBalance == null ? view.balance : BigInt(view.availableBalance));
+function walletBalance(view) {
+  // Older backends only report what the wallet holds.
+  if (view.availableBalance === undefined) return view.balance;
+  return view.availableBalance === null ? null : BigInt(view.availableBalance);
+}
 function short(id) {
   return id && id.length > 20 ? id.slice(0, 10) + "…" + id.slice(-6) : id;
 }
@@ -403,12 +405,12 @@ function Hero({ Icon, label, amount, foot, restrictions }) {
 // Next to what a wallet holds: what of it is available, and what the issuer froze or
 // confiscated, if anything.
 function walletRestrictions(view) {
-  if (view.availableBalance == null) return null;
+  if (view.availableBalance === undefined) return null;
   const frozen = BigInt(view.frozenAmount ?? 0);
   const confiscated = BigInt(view.confiscatedAmount ?? 0);
   return (
     <span className="balance-restrictions">
-      <span>Available {units(BigInt(view.availableBalance))}</span>
+      <span>Available {units(walletBalance(view))}</span>
       {frozen > 0n && <span>Frozen {units(frozen)}</span>}
       {confiscated > 0n && <span>Confiscated {units(confiscated)}</span>}
     </span>
@@ -642,8 +644,15 @@ function Authority({ view, submit }) {
   const remint = action(view, "remint");
   const decrypt = action(view, "decrypt");
   const stop = action(view, "stop-decrypting");
-  const tracking = view.tracking;
-  const totals = view.totals;
+  const { tracking, totals: ledger } = view;
+  const supply = units(view.supplyAmount == null ? view.supply : BigInt(view.supplyAmount));
+  const totals = ledger && {
+    ...ledger,
+    held: BigInt(ledger.heldAmount ?? ledger.held),
+    inTransit: BigInt(ledger.inTransitAmount ?? ledger.inTransit),
+    inTransitUnnamed: BigInt(ledger.inTransitUnnamedAmount ?? ledger.inTransitUnnamed),
+    confiscated: BigInt(ledger.confiscatedAmount ?? ledger.confiscated),
+  };
   const busy = (candidate) => (candidate.reason?.startsWith("A step is running") ? candidate.reason : null);
   // Amounts come as decimal strings where a number could lose digits.
   const rows = [
@@ -651,20 +660,23 @@ function Authority({ view, submit }) {
     ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo", actions: [] })),
   ].map((row) => {
     // what the account holds: by the ledger once the chain is decrypted, or on-chain if public
-    const held = row.heldAmount ?? row.balance ?? row.publicBalance;
+    const heldAmount = row.heldAmount ?? row.balance ?? row.publicBalance;
+    const held = heldAmount == null ? null : BigInt(heldAmount);
+    const inTransit = row.inTransitAmount == null ? row.inTransit : BigInt(row.inTransitAmount);
     const frozen = BigInt(row.frozenAmount ?? row.frozen);
     const confiscated = BigInt(row.confiscatedAmount ?? row.confiscated);
-    const available = held == null ? null : BigInt(held) - frozen - confiscated;
-    return { ...row, frozen, confiscated, available: available != null && available < 0n ? 0n : available };
+    const available = held == null ? null : held - frozen - confiscated;
+    return { ...row, held, inTransit, frozen, confiscated, available: available != null && available < 0n ? 0n : available };
   });
   const balance = (row) => {
-    if (row.balance != null) return units(row.balance);
-    return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Not decrypted";
+    if (row.held == null) return "Not decrypted";
+    const formatted = units(row.held);
+    return row.balance == null ? `${formatted} (public account)` : formatted;
   };
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Banknote} label="Stablecoins in circulation" amount={units(view.supply)} foot="Token supply in the faucet's public storage" />
+        <Hero Icon={Banknote} label="Stablecoins in circulation" amount={supply} foot="Token supply in the faucet's public storage" />
         <Account title="Authority details">
           <Fact label="Issuer account">
             <AccountLink value={view.account} />
@@ -732,7 +744,7 @@ function Authority({ view, submit }) {
                     <AccountLink value={row.account} label={<code className="identifier">{short(row.account)}</code>} />
                   </td>
                   <td className="number">{balance(row)}</td>
-                  <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
+                  <td className="number">{units(row.inTransit)}</td>
                   <td className="number">{units(row.frozen)}</td>
                   <td className="number">{units(row.confiscated)}</td>
                   <td className="number">{units(row.available)}</td>
@@ -767,7 +779,7 @@ function Authority({ view, submit }) {
             </tbody>
             {totals && (
               <tfoot>
-                {totals.inTransitUnnamed > 0 && (
+                {totals.inTransitUnnamed > 0n && (
                   <tr>
                     <td>In notes that name no account the authority knows</td>
                     <td className="number" />
@@ -805,7 +817,7 @@ function Authority({ view, submit }) {
               {totals.matchesSupply ? "Adds up" : tracking.caughtUp ? "Does not add up" : "Still catching up"}
             </span>{" "}
             Balances {units(totals.held)} + in transit {units(totals.inTransit)} − confiscated {units(totals.confiscated)} ={" "}
-            {units(totals.held + totals.inTransit - totals.confiscated)}. The faucet's public supply is {units(view.supply)}.
+            {units(totals.held + totals.inTransit - totals.confiscated)}. The faucet's public supply is {supply}.
           </p>
         )}
       </section>
