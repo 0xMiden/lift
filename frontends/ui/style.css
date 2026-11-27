@@ -636,4 +636,7 @@ ol.guide {
     margin-left: 0;
     justify-content: flex-start;
   }
+  .account-row > .row-actions {
+    flex-basis: 100%;
+  }
 }

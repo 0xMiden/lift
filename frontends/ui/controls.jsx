@@ -49,19 +49,28 @@ export function AutoRefresh({ seconds }) {
 }
 
 // One step of the credit demo: a button, the parameters it sends and what the API answered.
-export function Step({ submit, name, label, fields, reason, secondary, children }) {
+export function Step({ submit, name, label, fields, reason, secondary, children, buttons = [{ name, label }] }) {
   const [result, action, pending] = useActionState(submit, null);
   return (
     <form action={action} className="operation step">
-      <input type="hidden" name="$action" value={name} />
+      {name && <input type="hidden" name="$action" value={name} />}
       {Object.entries(fields ?? {}).map(([key, value]) => (
         <input type="hidden" key={key} name={key} value={value} />
       ))}
       {children}
-      <button className={secondary ? "refresh" : "primary"} disabled={pending || Boolean(reason)} title={reason ?? ""}>
-        {pending ? "Starting…" : label}
-        {!secondary && <ArrowRight size={16} />}
-      </button>
+      {buttons.map((button) => (
+        <button
+          key={button.name}
+          name={name ? undefined : "$action"}
+          value={button.name}
+          className={secondary ? "refresh" : "primary"}
+          disabled={pending || Boolean(reason) || button.disabled}
+          title={reason ?? ""}
+        >
+          {pending && name ? "Starting…" : button.label}
+          {!secondary && <ArrowRight size={16} />}
+        </button>
+      ))}
       {reason && <span className="hint">{reason}</span>}
       {!pending && result && !result.ok && (
         <span role="status" className="error">

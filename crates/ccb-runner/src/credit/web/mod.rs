@@ -118,6 +118,8 @@ pub enum Action {
     Mint,
     Block,
     Unblock,
+    Freeze,
+    Unfreeze,
     Confiscate,
     Remint,
     Decrypt,
@@ -135,7 +137,7 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::ProposeLoan,
         Self::IssueBond,
         Self::AcceptTerms,
@@ -150,6 +152,8 @@ impl Action {
         Self::Mint,
         Self::Block,
         Self::Unblock,
+        Self::Freeze,
+        Self::Unfreeze,
         Self::Confiscate,
         Self::Remint,
         Self::Decrypt,
@@ -172,6 +176,8 @@ impl Action {
             Self::Mint => "mint",
             Self::Block => "block",
             Self::Unblock => "unblock",
+            Self::Freeze => "freeze",
+            Self::Unfreeze => "unfreeze",
             Self::Confiscate => "confiscate",
             Self::Remint => "remint",
             Self::Decrypt => "decrypt",
@@ -189,6 +195,8 @@ impl Action {
             Self::Mint
             | Self::Block
             | Self::Unblock
+            | Self::Freeze
+            | Self::Unfreeze
             | Self::Confiscate
             | Self::Remint
             | Self::Decrypt => &[Role::Authority],
@@ -227,6 +235,8 @@ impl Action {
             Self::Mint => "Mint",
             Self::Block => "Block",
             Self::Unblock => "Unblock",
+            Self::Freeze => "Freeze",
+            Self::Unfreeze => "Unfreeze",
             Self::Confiscate => "Confiscate",
             Self::Remint => "Re-mint to the recovery account",
             Self::Decrypt => "Decrypt",
@@ -275,6 +285,8 @@ impl Action {
             Self::Mint => "Has the faucet mint stablecoins into a public note for an account.",
             Self::Block => "Puts an account on the faucet's blocklist.",
             Self::Unblock => "Takes an account off the blocklist.",
+            Self::Freeze => "Temporarily freezes part of an account's stablecoin balance.",
+            Self::Unfreeze => "Releases an amount from the account's frozen balance.",
             Self::Confiscate => {
                 "Marks part of an account's balance as confiscated. It leaves the token supply."
             }
@@ -451,7 +463,7 @@ impl Action {
                 request.amount = amount(params.amount, "amount", MAX_AMOUNT)?;
                 request.target = Some(role(&params.target, &HOLDERS, "target")?);
             }
-            (Self::Block | Self::Unblock | Self::Confiscate, _) => {
+            (Self::Block | Self::Unblock | Self::Freeze | Self::Unfreeze | Self::Confiscate, _) => {
                 let target = role(&params.target, &HOLDERS, "target")?;
                 let customer = snapshot
                     .authority
@@ -461,12 +473,20 @@ impl Action {
                 match self {
                     Self::Block => needs(!customer.blocked, "The account is already blocked.")?,
                     Self::Unblock => needs(customer.blocked, "The account is not blocked.")?,
-                    _ => {
-                        // the test's order: a blocked account's balance cannot change
+                    Self::Unfreeze => {
                         needs(
-                            customer.blocked,
-                            "Block the account first, so that its balance cannot change.",
+                            customer.frozen > 0,
+                            "This account has no frozen stablecoins.",
                         )?;
+                        request.amount = amount(params.amount, "amount", customer.frozen)?;
+                    }
+                    _ => {
+                        if self == Self::Confiscate {
+                            needs(
+                                customer.blocked,
+                                "Block the account first, so that its balance cannot change.",
+                            )?;
+                        }
                         let most = customer.public_balance.map_or(MAX_AMOUNT, |balance| {
                             balance.saturating_sub(customer.frozen + customer.confiscated)
                         });
@@ -782,6 +802,14 @@ impl Desk {
                 let done = self
                     .authority
                     .set_blocked(&mut self.net, account, blocked)
+                    .await?;
+                (done, vec![])
+            }
+            Action::Freeze | Action::Unfreeze => {
+                let account = target(self)?;
+                let done = self
+                    .authority
+                    .set_frozen(&mut self.net, account, amount, action == Action::Freeze)
                     .await?;
                 (done, vec![])
             }
@@ -1239,18 +1267,24 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
             .iter()
             .map(|customer| {
                 let mut value = json!(customer);
-                value["actions"] = [Action::Block, Action::Unblock, Action::Confiscate]
-                    .into_iter()
-                    .filter(|action| {
-                        let params = Params {
-                            target: Some(customer.role.name().into()),
-                            amount: Some(1),
-                            ..Params::default()
-                        };
-                        ready && allowed(*action, &params).is_ok()
-                    })
-                    .map(Action::name)
-                    .collect();
+                value["actions"] = [
+                    Action::Block,
+                    Action::Unblock,
+                    Action::Freeze,
+                    Action::Unfreeze,
+                    Action::Confiscate,
+                ]
+                .into_iter()
+                .filter(|action| {
+                    let params = Params {
+                        target: Some(customer.role.name().into()),
+                        amount: Some(1),
+                        ..Params::default()
+                    };
+                    ready && allowed(*action, &params).is_ok()
+                })
+                .map(Action::name)
+                .collect();
                 value
             })
             .collect();

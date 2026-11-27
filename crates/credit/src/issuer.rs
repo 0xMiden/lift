@@ -32,6 +32,22 @@ pub fn blocklist_note(
         .into())
 }
 
+/// The issuer's note that freezes, unfreezes or confiscates an amount on the stablecoin faucet.
+pub fn supply_restriction_note(
+    issuer_id: AccountId,
+    stablecoin_faucet_id: AccountId,
+    config: SupplyRestrictionConfig,
+    serial_number: Word,
+) -> Result<Note> {
+    Ok(SupplyRestrictionConfigNote::builder()
+        .sender(issuer_id)
+        .target(stablecoin_faucet_id)
+        .config(config)
+        .serial_number(serial_number)
+        .build()?
+        .into())
+}
+
 /// The issuer's note that confiscates `amount` of `account`'s stablecoins.
 pub fn confiscate_note(
     issuer_id: AccountId,
@@ -40,13 +56,12 @@ pub fn confiscate_note(
     amount: AssetAmount,
     serial_number: Word,
 ) -> Result<Note> {
-    Ok(SupplyRestrictionConfigNote::builder()
-        .sender(issuer_id)
-        .target(stablecoin_faucet_id)
-        .config(SupplyRestrictionConfig::Confiscate { account, amount })
-        .serial_number(serial_number)
-        .build()?
-        .into())
+    supply_restriction_note(
+        issuer_id,
+        stablecoin_faucet_id,
+        SupplyRestrictionConfig::Confiscate { account, amount },
+        serial_number,
+    )
 }
 
 /// The issuer's MINT note that makes the faucet mint `amount` stablecoins into a public P2ID
