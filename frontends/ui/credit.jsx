@@ -1127,8 +1127,9 @@ export default async function CreditDesk({ desk, example }) {
   }
   async function exit() {
     "use server";
-    await leave(desk);
-    revalidatePath("/", "layout");
+    const result = await leave(desk);
+    if (result.ok) revalidatePath("/", "layout");
+    return result;
   }
   // A seat is held until its holder leaves or a presenter takes it. Nothing here times it out.
   const access = await standing(desk);

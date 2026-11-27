@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use drex_credit::faucets::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
 };
@@ -193,11 +193,16 @@ impl Wallet {
     }
 
     pub fn restore(&mut self, mut saved: serde_json::Value) -> Result<()> {
-        self.auto_claim = saved["autoClaim"].as_bool().unwrap_or(true);
-        self.inbox = serde_json::from_value::<Vec<String>>(saved["inbox"].take())?
+        let automatic = saved.get("autoClaim").and_then(serde_json::Value::as_bool);
+        let auto_claim = automatic.unwrap_or(true);
+        let inbox = saved
+            .get_mut("inbox")
+            .context("the saved wallet has no inbox")?;
+        self.inbox = serde_json::from_value::<Vec<String>>(inbox.take())?
             .iter()
             .map(|note| from_hex(note))
             .collect::<Result<_>>()?;
+        self.auto_claim = auto_claim;
         Ok(())
     }
 

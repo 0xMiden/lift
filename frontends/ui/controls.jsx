@@ -111,9 +111,13 @@ export function SignIn({ submit, label }) {
 
 // Give the desk's seat up.
 export function Leave({ submit }) {
+  const [result, action, pending] = useActionState(submit, null);
   return (
-    <form action={submit}>
-      <button className="refresh">Leave desk</button>
+    <form action={action}>
+      <button className="refresh" disabled={pending}>Leave desk</button>
+      {!pending && result && !result.ok && (
+        <span role="alert" className="error">{result.message}</span>
+      )}
     </form>
   );
 }
