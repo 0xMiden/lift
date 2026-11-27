@@ -43,6 +43,7 @@ const deskAbout = {
       ? "A public account, which the stablecoin issuer can block and seize from."
       : "The public account the stablecoin issuer can block and seize from, and the recovery account that receives re-issued funds.",
   recovery: () => "The public account that receives what the stablecoin issuer re-issues after a confiscation.",
+  // only the demo that plays every party in one system has this desk
   network: () =>
     "What an outsider can see: how much is going on and the public supply of the stablecoin. Nothing about who, what or how much.",
 };

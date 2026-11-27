@@ -1,4 +1,5 @@
 import { Lock } from "lucide-react";
+import { AccountLink, TransactionLink } from "./midenscan";
 import { PastStep, Playback } from "./playback";
 
 // The transactions behind each step, for the advanced view: one card per record a backend
@@ -8,6 +9,9 @@ import { PastStep, Playback } from "./playback";
 //
 // A record holds only what the desk's backend has. Where it says so (`known` on a note,
 // `details` on an account), the card says "unknown to this desk" and shows nothing made up.
+//
+// A transaction's ID and its account link to Midenscan (./midenscan), as the rest of the
+// advanced view does. A note does not: the explorer has no page to link a private note to.
 //
 // The cards are complete as they stand. Their animation is CSS only (ui/views.css) and plays
 // inside an element with the class `tx-play`, which ./playback sets.
@@ -119,7 +123,8 @@ function AccountBox({ account, after, index, rejected }) {
         {account.public ? "Public" : "Private"} account {after ? "after" : "before"}
         {!after && account.new ? " (new)" : ""}
       </span>
-      <code title={account.id}>{short(account.id)}</code>
+      {/* the transaction's own account, which is this desk's or a faucet: never another party's */}
+      <AccountLink value={account.id} label={<code title={account.id}>{short(account.id)}</code>} />
       {state ? (
         <>
           <span>
@@ -186,7 +191,7 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
         <span className="tx-kind">
           {rejected ? "Rejected" : record.kind === "network" ? "Executed by the network" : "Transaction"}
         </span>
-        {record.id && <code title={record.id}>{short(record.id)}</code>}
+        {record.id && <TransactionLink value={record.id} label={<code title={record.id}>{short(record.id)}</code>} />}
         {rejected ? (
           <>
             <span className="tx-reason">{record.rejection}</span>

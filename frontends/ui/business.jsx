@@ -42,7 +42,8 @@ function Heading({ children }) {
     </div>
   );
 }
-function Hero({ Icon, label, amount, foot }) {
+function Hero({ Icon, label, amount, foot, restrictions }) {
+  const value = <div className="amount">{amount}</div>;
   return (
     <div className="hero">
       <span className="engraving" aria-hidden="true" />
@@ -51,10 +52,32 @@ function Hero({ Icon, label, amount, foot }) {
           <Icon size={18} />
           {label}
         </div>
-        <div className="amount">{amount}</div>
+        {restrictions ? (
+          <div className="balance-with-restrictions">
+            {value}
+            {restrictions}
+          </div>
+        ) : (
+          value
+        )}
         <div className="hero-foot">{foot}</div>
       </div>
     </div>
+  );
+}
+// What an account can spend: what it holds, less what the issuer froze or confiscated.
+const available = (view) => (view.availableBalance == null ? view.balance : BigInt(view.availableBalance));
+// Next to what an account holds: what of it is available, and what is frozen or confiscated.
+function restrictions(view) {
+  if (view.availableBalance == null) return null;
+  const frozen = BigInt(view.frozenAmount ?? 0);
+  const confiscated = BigInt(view.confiscatedAmount ?? 0);
+  return (
+    <span className="balance-restrictions">
+      <span>Available {units(BigInt(view.availableBalance))}</span>
+      {frozen > 0n && <span>Frozen {units(frozen)}</span>}
+      {confiscated > 0n && <span>Confiscated {units(confiscated)}</span>}
+    </span>
   );
 }
 function Account({ title, children }) {
@@ -223,6 +246,7 @@ function Loans({ view, role, submit, empty, tabs }) {
 function Payments({ view, role, submit, targets, title }) {
   const claim = action(view, "claim");
   const pay = action(view, "pay");
+  const spendable = available(view);
   const automatic = view.autoClaim === true;
   const toggle = action(view, automatic ? "manual-claim" : "auto-claim");
   const waiting = view.unclaimed.reduce((sum, payment) => sum + payment.amount, 0);
@@ -259,7 +283,7 @@ function Payments({ view, role, submit, targets, title }) {
         <Step submit={submit} name="pay" label="Send a confidential payment" fields={{ actor: role }} reason={reason(pay)}>
           <label>
             Amount
-            <input type="number" name="amount" min="1" defaultValue={view.balance || ""} required />
+            <input type="number" name="amount" min="1" defaultValue={spendable ? String(spendable) : ""} required />
           </label>
           <label>
             To
@@ -359,7 +383,13 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Icon} label="Stablecoin balance" amount={units(view.balance)} foot="Known to this account and to nobody else, except the stablecoin issuer" />
+        <Hero
+          Icon={Icon}
+          label="Stablecoin balance"
+          amount={units(view.balance)}
+          foot="Known to this account and to nobody else, except the stablecoin issuer"
+          restrictions={restrictions(view)}
+        />
         <Account title="Account details">
           <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
           {role !== "borrower" && (
@@ -394,7 +424,7 @@ function PublicAccount({ view, role, submit, label = "Stablecoin balance", title
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Wallet} label={label} amount={units(view.balance)} foot="A public account: anyone can read its balance" />
+        <Hero Icon={Wallet} label={label} amount={units(view.balance)} foot="A public account: anyone can read its balance" restrictions={restrictions(view)} />
         <Account title="Account details">
           <Fact label="Kind of account">Public</Fact>
           <Fact label="Incoming payments waiting">{quantity.format(view.unclaimed.length)}</Fact>
@@ -417,10 +447,17 @@ function Authority({ view, submit }) {
   const tracking = view.tracking;
   const totals = view.totals;
   const busy = (candidate) => (candidate?.reasonCode === "busy" ? reason(candidate) : null);
+  // Amounts come as decimal strings where a number could lose digits.
   const rows = [
     ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
     ...view.others.map((other, index) => ({ ...other, name: `Outside account ${index + 1}`, actions: [] })),
-  ];
+  ].map((row) => {
+    const held = row.heldAmount ?? row.balance ?? row.publicBalance;
+    const frozen = BigInt(row.frozenAmount ?? row.frozen);
+    const confiscated = BigInt(row.confiscatedAmount ?? row.confiscated);
+    const free = held == null ? null : BigInt(held) - frozen - confiscated;
+    return { ...row, frozen, confiscated, available: free != null && free < 0n ? 0n : free };
+  });
   const balance = (row) => {
     if (row.balance != null) return units(row.balance);
     return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Hidden";
@@ -477,6 +514,7 @@ function Authority({ view, submit }) {
                 <th className="number" title="Sent to the account and not yet accepted by it">In transit to it</th>
                 <th className="number" title="Part of the balance the issuer has frozen for now. It cannot be spent until it is released">Frozen</th>
                 <th className="number" title="Part of the balance the issuer seized. It stays in the account and cannot be spent">Confiscated</th>
+                <th className="number" title="What the account can spend: its balance, less what is frozen or confiscated">Available</th>
                 <th />
               </tr>
             </thead>
@@ -488,8 +526,9 @@ function Authority({ view, submit }) {
                   </td>
                   <td className="number">{balance(row)}</td>
                   <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozenAmount == null ? row.frozen : BigInt(row.frozenAmount))}</td>
+                  <td className="number">{units(row.frozen)}</td>
                   <td className="number">{units(row.confiscated)}</td>
+                  <td className="number">{units(row.available)}</td>
                   <td>
                     <div className="row-actions">
                       {row.actions.includes("block") && (
@@ -528,6 +567,7 @@ function Authority({ view, submit }) {
                     <td className="number">{units(totals.inTransitUnnamed)}</td>
                     <td className="number" />
                     <td className="number" />
+                    <td className="number" />
                     <td />
                   </tr>
                 )}
@@ -537,14 +577,20 @@ function Authority({ view, submit }) {
                   </td>
                   <td className="number">{units(totals.held)}</td>
                   <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0))}</td>
+                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0n))}</td>
                   <td className="number">{units(totals.confiscated)}</td>
+                  <td className="number" />
                   <td />
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
+        <p className="reconciliation">
+          No more than an account holds can be confiscated. For a confidential account the issuer knows that only from
+          the supervisory view, so that view has to be open and up to date first. Freezing more than a confidential
+          account holds is allowed: what the account receives later is then frozen too.
+        </p>
         {totals && (
           <p className="reconciliation">
             <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
@@ -637,32 +683,6 @@ function Outsider({ children }) {
   );
 }
 
-// The network with a backend of its own, which reads it with no credentials at all.
-function Observer({ view }) {
-  return (
-    <>
-      <section className="overview" aria-label="Overview">
-        <Hero Icon={Activity} label="Operations on the network" amount={quantity.format(view.transactions)} foot="Counted by a desk that has no credentials and receives no message" />
-        <Account title="Public figures">
-          <Fact label="Stablecoin supply">{units(view.supply)}</Fact>
-        </Account>
-      </section>
-      {view.error && (
-        <div className="notice failed" role="alert">
-          <CircleAlert size={17} />
-          {business.outOfDate}
-        </div>
-      )}
-      <Outsider>
-        <Count amount={view.transactions}>operations, of contents hidden unless public</Count>
-        <Count amount={view.privateNotes}>confidential items created: payments, offers, bonds changing hands</Count>
-        <Count amount={view.publicNotes}>public instructions, such as an issuance</Count>
-        <Count amount={view.consumedNotes}>items received or settled</Count>
-      </Outsider>
-    </>
-  );
-}
-
 // The network desk of the demo that plays every party in one system.
 function Network({ view, state, submit }) {
   const reset = state.system.actions[0];
@@ -726,14 +746,14 @@ export default function BusinessDesk({ desk, state, view, submit, query, split, 
         <>
           <PublicAccount view={view.holder} role="holder" submit={submit} label="Company B's stablecoin balance" title="Company B's payments">
             <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
+            <Fact label="Recovery, available">{units(available(view.recovery))}</Fact>
           </PublicAccount>
           <Payments view={view.recovery} role="recovery" submit={submit} targets={[]} title="Recovery account's payments" />
         </>
       )}
       {view && split && (desk === "holder" || desk === "recovery") && <PublicAccount view={view[desk]} role={desk} submit={submit} />}
-      {view && desk === "network" && split && <Observer view={view.network} />}
       {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
-      {view && desk === "network" && !split && <Network view={view.network} state={state} submit={submit} />}
+      {view && desk === "network" && <Network view={view.network} state={state} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>
           <section aria-label="Setting up">
