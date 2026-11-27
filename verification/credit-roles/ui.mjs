@@ -501,7 +501,8 @@ try {
     await send("Page.navigate", { url: account.href });
     // the explorer's page of this very account, not a page that says it knows none
     for (let i = 0; ; i++) {
-      const page = await text();
+      // the explorer's page may still be loading and have no body yet
+      const page = await js(`document.body?.innerText ?? ""`);
       const found = /Account ID/.test(page) && page.toLowerCase().includes(account.text.toLowerCase()) && !/not found|no account|404/i.test(page);
       if (found) { console.log("ok   Midenscan shows the holder's account"); break; }
       if (i >= 90) throw new Error("timed out: Midenscan shows the holder's account\n" + page.slice(0, 800));
