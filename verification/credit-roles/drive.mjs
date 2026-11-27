@@ -249,43 +249,52 @@ for (const stage of stages) {
   }
 
   if (stage === "tracking") {
-    console.log("== tracking: issuer_tracks_private_stablecoin_transfers ==");
-    const [creditor, borrower] = [await balance("creditor"), await balance("borrower")];
+    console.log("== tracking: issuer_tracks_private_stablecoin_transfers, between the two funds ==");
+    // A fund and the borrower do not pay each other by name, in either direction: the
+    // originator stands between them. The protocol's test pays a principal and a repayment
+    // between two private accounts, which here are the two funds.
+    for (const [payer, payee] of [["creditor", "borrower"], ["investor", "borrower"], ["borrower", "creditor"], ["borrower", "investor"]]) {
+      await refused(payer, "pay", { target: payee, amount: 1 }, "do not pay each other directly");
+    }
+    const [creditor, investor] = [await balance("creditor"), await balance("investor")];
     const amount = Math.min(creditor, 1000);
+    const back = amount + 50;
     // the two claim by hand here, so that the script sees each payment in transit first
-    await claiming("borrower", false);
+    await claiming("investor", false);
     await claiming("creditor", false);
-    await refused("borrower", "manual-claim", {}, "already claims only when asked");
-    await act("creditor", "pay", { target: "borrower", amount });
+    await refused("investor", "manual-claim", {}, "already claims only when asked");
+    await act("creditor", "pay", { target: "investor", amount });
     // anyone sees that private notes exist; the authority has opened none
     let authority = await until("authority", "the block of the payment, not decrypted", (v) => !v.tracking.decrypting && v.tracking.privateNotes > 0);
-    check("no balance is known before decrypting", [customer(authority, "creditor").balance, customer(authority, "borrower").inTransit, authority.movements.length], [null, null, 0]);
+    check("no balance is known before decrypting", [customer(authority, "creditor").balance, customer(authority, "investor").inTransit, authority.movements.length], [null, null, 0]);
     await act("authority", "decrypt");
     await refused("authority", "decrypt", {}, "already decrypts");
-    authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "borrower").inTransit === amount);
-    check("authority's ledger: the amount left the creditor and is in transit to the borrower",
-      [customer(authority, "creditor").balance, customer(authority, "borrower").balance, customer(authority, "borrower").inTransit],
-      [creditor - amount, borrower, amount]);
+    authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "investor").inTransit === amount);
+    check("authority's ledger: the amount left the first fund and is in transit to the second",
+      [customer(authority, "creditor").balance, customer(authority, "investor").balance, customer(authority, "investor").inTransit],
+      [creditor - amount, investor, amount]);
     await reconcile("the unclaimed payment", amount);
     await sleep(8000);
-    check("an account that claims by hand leaves the note alone", [(await view("borrower")).unclaimed.length, await balance("borrower")], [1, borrower]);
-    await claim("borrower", borrower + amount);
-    check("borrower's balance", await balance("borrower"), borrower + amount);
+    check("an account that claims by hand leaves the note alone", [(await view("investor")).unclaimed.length, await balance("investor")], [1, investor]);
+    await claim("investor", investor + amount);
+    check("the second fund's balance", await balance("investor"), investor + amount);
     authority = await reconcile("the claimed payment");
-    check("authority's ledger: the borrower holds it", [customer(authority, "borrower").balance, customer(authority, "borrower").inTransit], [borrower + amount, 0]);
+    check("authority's ledger: the second fund holds it", [customer(authority, "investor").balance, customer(authority, "investor").inTransit], [investor + amount, 0]);
 
-    await act("borrower", "pay", { target: "creditor", amount: borrower + amount });
+    await act("investor", "pay", { target: "creditor", amount: back });
     // without being asked again, the authority reads the new block
-    authority = await until("authority", "the repayment in transit to the creditor, by itself", (v) => customer(v, "creditor").inTransit === borrower + amount);
-    check("authority's ledger: the borrower paid everything", customer(authority, "borrower").balance, 0);
-    await claim("creditor", creditor + borrower);
-    check("balances", [await balance("creditor"), await balance("borrower")], [creditor + borrower, 0]);
-    authority = await reconcile("the repayment");
+    authority = await until("authority", "the payment back in transit to the first fund, by itself", (v) => customer(v, "creditor").inTransit === back);
+    check("authority's ledger: the second fund paid it back with 50 more", customer(authority, "investor").balance, investor - 50);
+    await claim("creditor", creditor + 50);
+    check("balances", [await balance("creditor"), await balance("investor")], [creditor + 50, investor - 50]);
+    authority = await reconcile("the payment back");
     const last = authority.movements[0];
     check("authority's log: the last movement", [last.amount, last.from, last.consumedBy, last.private],
-      [borrower + amount, customer(authority, "borrower").account, customer(authority, "creditor").account, true]);
-    // the fund claims by itself again; the borrower stays by hand for the loan that follows
+      [back, customer(authority, "investor").account, customer(authority, "creditor").account, true]);
+    // the funds claim by themselves again
     await claiming("creditor", true);
+    await claiming("investor", true);
+    await fundsBlind("the funds paid each other");
   }
 
   if (stage === "bond-open") {

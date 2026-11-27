@@ -4,7 +4,8 @@ set -eu
 # Run with the same Compose command, project and files as credit-roles-up.
 # Checks that every role of the credit demo holds only its own keys, that a backend answers
 # only its own token, that a desk reaches only its own backend, and that what a fund keeps and
-# shows of its loans does not hold the borrower's account.
+# shows of its loans does not hold the borrower's account, and that a fund and the borrower hold
+# no contact of each other.
 
 parties="originator creditor investor borrower authority holder recovery"
 
@@ -37,6 +38,22 @@ for owner in originator creditor investor borrower authority holder recovery; do
         awk -v dir="$state" '$5 == dir || index($5, dir "/") == 1 { exit 1 }' /proc/self/mountinfo
     fi
 done
+
+# A role's contacts are the roles it has to do with. A fund holds no contact and no account of
+# the borrower, and the borrower none of a fund: the originator stands between them.
+if [ "$role" != observer ]; then
+    listed=$(grep -o '"role": *"[a-z]*"' "$root/$role/peers.json" | sed 's/.*"\([a-z]*\)"$/\1/' | sort | tr '\n' ' ')
+    expected='authority borrower creditor holder investor originator recovery '
+    if [ "$role" = creditor ] || [ "$role" = investor ]; then
+        expected='authority creditor holder investor originator recovery '
+    elif [ "$role" = borrower ]; then
+        expected='authority borrower holder originator recovery '
+    fi
+    if [ "$listed" != "$expected" ]; then
+        echo "the $role's contacts are: $listed" >&2
+        exit 1
+    fi
+fi
 
 # Only the issuer holds the key that opens private stablecoin notes.
 if [ "$role" = authority ]; then
@@ -94,8 +111,7 @@ done
 # A fund is not told who borrows: the originator sends it a loan without the borrower's account,
 # and only once the borrower accepted. So neither what a fund's API shows nor what it saved of
 # its loans holds that account. The borrower's own saved loans are the control: they do, as
-# soon as it has one. (Every role's list of contacts names every enrolled account, the
-# borrower's too: that is how a role pays another by name. It says nothing about any loan.)
+# soon as it has one. A fund's list of contacts does not name the borrower either.
 state_of() {
     "$@" exec -T "credit-$role" drex-credit-role call --state "/var/lib/lift/credit-roles/$role" GET /state
 }
@@ -131,7 +147,11 @@ for role in creditor investor; do
         exit 1
     fi
     "$@" exec -T "credit-$role" sh -ec "$check_loans" sh "$role" "$borrower"
-    printf '%s keeps and shows no account of the borrower in its loans\n' "$role"
+    if "$@" exec -T "credit-$role" grep -q -i "$borrower" "/var/lib/lift/credit-roles/$role/peers.json"; then
+        echo "the $role's contacts hold the borrower's account" >&2
+        exit 1
+    fi
+    printf '%s keeps and shows no account of the borrower in its loans or its contacts\n' "$role"
 done
 "$@" exec -T credit-borrower sh -ec "$check_loans" sh borrower "$borrower"
 

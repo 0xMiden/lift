@@ -30,9 +30,13 @@ echo "== restart: the borrower's, the originator's and the issuer's backends, in
 "$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-authority
 drive bond-close
 
-echo "== forgery: a backend rejects a message its sender may not send =="
-"$@" exec -T credit-borrower drex-credit-role check-forgery borrower --state /var/lib/lift/credit-roles/borrower
-"$@" exec -T credit-investor drex-credit-role check-forgery investor --state /var/lib/lift/credit-roles/investor
+echo "== forgery: a backend rejects a message its sender may not send, and a fund and the borrower have no channel =="
+# The account holder holds every contact: it forges a loan for the fund, and payments between
+# the fund and the borrower in both directions. A fund and the borrower hold no contact of each
+# other and refuse to seal a payment for each other.
+for role in holder investor creditor borrower; do
+    "$@" exec -T "credit-$role" drex-credit-role check-forgery "$role" --state "/var/lib/lift/credit-roles/$role"
+done
 
 drive sale confiscation
 echo "passed: all stages"

@@ -243,8 +243,16 @@ try {
   await open("originator", "/borrower");
   expect("a desk's app serves no other desk", /404|could not be found/i.test(await text()));
 
+  // Whom a desk can pay by name: a fund not the borrower, and the borrower no fund.
+  const payees = () => js(`[...document.querySelectorAll('select[name="target"] option')].map((option) => option.innerText.trim())`);
+  await open("fund");
+  expect("the first fund can pay the second by name and not the borrower", JSON.stringify(await payees()) === JSON.stringify([names.investor, "An outside account"]));
+  await open("investor");
+  expect("the second fund can pay the first by name and not the borrower", JSON.stringify(await payees()) === JSON.stringify([names.fund, "An outside account"]));
+
   // The borrower claims by hand for the first loan, so that the walk sees its loan note wait.
   await open("borrower");
+  expect("the borrower can pay no fund by name", JSON.stringify(await payees()) === JSON.stringify(["An outside account"]));
   const borrowerAccount = await js(`document.querySelector(".account .identifier").innerText.trim()`);
   expect("the borrower desk shows its account", /^0x[0-9a-f]{30}$/.test(borrowerAccount));
   await until("an account claims by itself by default", /Automatic claiming: on/, 30);

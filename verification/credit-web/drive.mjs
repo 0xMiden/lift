@@ -195,30 +195,37 @@ check("the issuer knows no loan", current.roles.authority.loans, null);
 }
 
 if (stages.includes("tracking")) {
-  console.log("== tracking: issuer_tracks_private_stablecoin_transfers ==");
+  console.log("== tracking: issuer_tracks_private_stablecoin_transfers, between the two funds ==");
+  // A fund and the borrower do not pay each other by name: the originator stands between them.
+  for (const [actor, target] of [["creditor", "borrower"], ["investor", "borrower"], ["borrower", "creditor"], ["borrower", "investor"]]) {
+    await refused("pay", { actor, target, amount: 1 }, "do not pay each other directly");
+  }
   const amount = Math.min(balance(current, "creditor"), 1000);
-  const [creditor, borrower] = [balance(current, "creditor"), balance(current, "borrower")];
-  current = await act("pay", { actor: "creditor", target: "borrower", amount });
+  const back = amount + 50;
+  const [creditor, investor] = [balance(current, "creditor"), balance(current, "investor")];
+  current = await act("pay", { actor: "creditor", target: "investor", amount });
   if (!current.roles.authority.tracking.decrypting) {
     check("no balance is known before decrypting", [customer(current, "creditor").balance, current.roles.authority.totals, current.roles.authority.tracking.privateNotes > 0], [null, null, true]);
     await act("decrypt");
     await refused("decrypt", {}, "already decrypts");
   }
   current = await reconcile("the unclaimed payment", amount);
-  check("authority's ledger: the amount left the creditor and is in transit to the borrower",
-    [customer(current, "creditor").balance, customer(current, "borrower").balance, customer(current, "borrower").inTransit],
-    [creditor - amount, borrower, amount]);
-  await act("claim", { actor: "borrower" });
+  check("authority's ledger: the amount left the first fund and is in transit to the second",
+    [customer(current, "creditor").balance, customer(current, "investor").balance, customer(current, "investor").inTransit],
+    [creditor - amount, investor, amount]);
+  await act("claim", { actor: "investor" });
   current = await reconcile("the claimed payment");
-  check("borrower's balance", balance(current, "borrower"), borrower + amount);
+  check("the second fund's balance", balance(current, "investor"), investor + amount);
 
-  await act("pay", { actor: "borrower", target: "creditor", amount: borrower + amount });
-  current = await reconcile("the unclaimed repayment", borrower + amount);
-  check("authority's ledger: the repayment is in transit to the creditor", customer(current, "creditor").inTransit, borrower + amount);
+  await act("pay", { actor: "investor", target: "creditor", amount: back });
+  current = await reconcile("the unclaimed payment back", back);
+  check("authority's ledger: the payment back is in transit to the first fund", customer(current, "creditor").inTransit, back);
   await act("claim", { actor: "creditor" });
-  current = await reconcile("the repayment");
-  check("creditor's balance", balance(current, "creditor"), creditor + borrower);
-  check("borrower's balance", balance(current, "borrower"), 0);
+  current = await reconcile("the payment back");
+  check("the first fund's balance", balance(current, "creditor"), creditor + 50);
+  check("the second fund's balance", balance(current, "investor"), investor - 50);
+  check("the messages about payments never ran between a fund and the borrower",
+    current.messages.filter((m) => m.kind === "payment" && [m.from, m.to].includes("borrower") && ["creditor", "investor"].some((fund) => [m.from, m.to].includes(fund))), []);
 }
 
 if (stages.includes("bond")) {
