@@ -12,7 +12,8 @@ use drex_credit::faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRI
 
 use super::{
     super::record::{Log, TxRecord},
-    Action, Request,
+    Action, FUNDS, Request,
+    messages::Role,
 };
 
 /// How many transactions a role's state shows.
@@ -235,6 +236,23 @@ pub(super) fn newest(log: &Log) -> Vec<TxRecord> {
     log.all().into_iter().rev().take(SHOWN).collect()
 }
 
+/// The records as a role's state shows them. A fund is not told who borrows, and the repayment
+/// note it consumes was created by the borrower's account. So a fund's records name the sender
+/// of a note only where it is the fund itself, whatever the fund's wallet holds.
+pub(super) fn shown_to(role: Role, account: &str, mut records: Vec<TxRecord>) -> Vec<TxRecord> {
+    if FUNDS.contains(&role) {
+        let notes = records
+            .iter_mut()
+            .flat_map(|record| record.inputs.iter_mut().chain(record.outputs.iter_mut()));
+        for note in notes {
+            if note.sender.as_deref() != Some(account) {
+                note.sender = None;
+            }
+        }
+    }
+    records
+}
+
 /// Add the transactions to a role's state, if the role has one.
 pub(super) fn attach(state: &mut Value, transactions: Vec<TxRecord>) {
     if state.is_object() {
@@ -303,6 +321,37 @@ mod tests {
         assert!(for_role(&records, "0xinvestor", &BTreeSet::new()).is_empty());
         // and a step id of zero is no step
         assert!(for_role(&records, "0xinvestor", &BTreeSet::from([0])).is_empty());
+    }
+
+    #[test]
+    fn a_fund_is_shown_no_sender_but_itself() {
+        // the fund's own payment, and its transaction that consumed a note of another account
+        let mut own = sample(1, "own", "0xfund");
+        own.inputs[0].sender = Some("0xborrower".into());
+        let records = vec![own];
+        for fund in FUNDS {
+            let shown = shown_to(fund, "0xfund", records.clone());
+            assert_eq!(shown[0].inputs[0].sender, None);
+            assert_eq!(shown[0].outputs[0].sender.as_deref(), Some("0xfund"));
+            assert!(
+                !serde_json::to_string(&shown)
+                    .unwrap()
+                    .contains("0xborrower")
+            );
+            // nothing else of the record changes
+            let mut expected = records.clone();
+            expected[0].inputs[0].sender = None;
+            assert_eq!(shown, expected);
+        }
+        // every other role is shown its records as they are
+        for role in [
+            Role::Borrower,
+            Role::Originator,
+            Role::Authority,
+            Role::Holder,
+        ] {
+            assert_eq!(shown_to(role, "0xfund", records.clone()), records);
+        }
     }
 
     #[test]

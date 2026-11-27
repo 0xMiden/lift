@@ -752,7 +752,9 @@ async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     let mut state = role_json(&inner.snapshot, role, busy);
-    advanced::attach(&mut state, advanced::newest(&inner.records));
+    let account = state["account"].as_str().unwrap_or_default().to_owned();
+    let records = advanced::shown_to(role, &account, advanced::newest(&inner.records));
+    advanced::attach(&mut state, records);
     Json(json!({
         "service": "credit-role",
         "role": role,

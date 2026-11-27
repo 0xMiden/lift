@@ -1686,6 +1686,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
                 .collect();
             if let Some(account) = account {
                 let shown = advanced::for_role(&records, account, &steps);
+                let shown = advanced::shown_to(role, account, shown);
                 advanced::attach(&mut roles[role.name()], shown);
             }
         }
