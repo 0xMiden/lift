@@ -128,6 +128,9 @@ CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
 credit-roles-up: $(ROLE_TOKEN)
 	@$(CREDIT_ROLES) --parallel 1 build credit-originator credit-originator-web
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
+	@# A running backend holds its wallet's store, which its bootstrap opens too. On an update
+	@# the backends stop here and start again below with the new image.
+	@$(CREDIT_ROLES) stop $(CREDIT_BACKENDS)
 	@$(CREDIT_ROLES) up --detach --no-deps --no-build $(CREDIT_BOOTSTRAP)
 	@$(CREDIT_ROLES) run --rm --no-deps -T credit-provision
 	@set -e; for service in $(CREDIT_BOOTSTRAP); do \

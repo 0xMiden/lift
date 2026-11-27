@@ -214,11 +214,11 @@ An FIDC with an unspent reserve can reclaim it from the agreed block onward by a
 
 ## Credit issuance test flow on the network
 
-`drex-credit-e2e` runs the three scenarios of the protocol's credit issuance test ([protocol PR 4277](https://github.com/0xMiden/protocol/pull/4277)) against a running network instead of the in-process chain. It is separate from the atomic CCB flow above and shares only the chain and the USDCx distributor with it. Every scenario creates its own wallets and faucets, prints the transaction and block of each step and exits non-zero on the first mismatch.
+`drex-credit-e2e` runs the scenarios of the protocol's credit issuance test ([protocol PR 4277](https://github.com/0xMiden/protocol/pull/4277), and the bond tracking of [protocol PR 4284](https://github.com/0xMiden/protocol/pull/4284)) against a running network instead of the in-process chain. It is separate from the atomic CCB flow above and shares only the chain and the USDCx distributor with it. Every scenario creates its own wallets and faucets, prints the transaction and block of each step and exits non-zero on the first mismatch.
 
 ```sh
-make credit-e2e                               # all three, inside the roles Compose project
-make credit-e2e CREDIT_SCENARIO=confiscation  # bond, confiscation, tracking or all
+make credit-e2e                               # all four, inside the roles Compose project
+make credit-e2e CREDIT_SCENARIO=confiscation  # bond, confiscation, tracking, bond-tracking or all
 ```
 
 Against a network that is already up, run the binary on the host with the distributor's account file and a fresh state directory.
@@ -234,15 +234,29 @@ cargo +1.99.1 run --release --locked -p drex-ccb-runner --bin drex-credit-e2e --
 | `bond` | `credit_issuance_and_repayment` | The originator's MINT note makes its network NFT faucet mint the bond into a private SWAP note. The creditor fills it and the principal goes to the borrower in a private P2ID note. The borrower repays in a private SWAP note whose payback is a public BURN note, which the faucet consumes. |
 | `confiscation` | `stablecoin_confiscation_and_remint` | The issuer blocks a holder, confiscates 300 of its 500 stablecoins, re-mints them to a recovery account and unblocks the holder. The holder can then send 200 and no more, and the issuer decrypts that note. |
 | `tracking` | `issuer_tracks_private_stablecoin_transfers` | With its decryption key and the public RPC only, the issuer reads the principal and the repayment from the blocks and sees each note's nullifier spent. |
+| `bond-tracking` | `issuer_tracks_private_bond_transfers` | The bond faucet encrypts private notes that carry a bond to the originator's key. The faucet mints the bond into the issue note, which carries no attachment and which the originator derives from the terms. The creditor transfers the bond to a second fund in a private P2ID note. The originator decrypts that note from its block, computes its nullifier and sees it spent by the second fund, which collects the repayment and returns the bond in the BURN note. |
 
 The parties run in one process with a separate SDK store and key store each. The originator, creditor, borrower and issuer wallets are private, so the runner checks each one's own copy against the commitment in the block. Both faucets are network accounts that their owner deploys at runtime: the owner funds the new account with USDCx in a public P2ID note and the account's first transaction consumes it. From then on only the network transaction builder executes against them. [Runner](crates/ccb-runner/src/credit/mod.rs) · [Terms and derived notes](crates/credit/src/terms.rs)
 
-Two things differ from the protocol test, each because of the real network.
+Three things differ from the protocol test, each because of the real network.
 
 - **The stablecoin faucet is a network account.** The issuer acts by sending MINT, blocklist and supply restriction notes from its wallet. Those notes are bound to the faucet, and a wallet creating one asks the faucet for the note's fee through the fee manager that only the network account component installs. The network supplies no encryption seed, so the faucet mints into public P2ID notes. Token, policies and manager components are the test's. [Faucets](crates/credit/src/faucets.rs)
 - **The bond scenario uses that stablecoin**, where the test uses an asset without a faucet. The loan note and the repayment note therefore carry the issuer's attachment, which is part of a note's ID. The borrower and the creditor derive each note from the terms, recognize it on-chain by its contents and accept it only if the derived details and the on-chain attachment reproduce the on-chain ID.
 
+- **The bond faucet's send policy is a stand-in for [protocol PR 4283](https://github.com/0xMiden/protocol/pull/4283)**, which is open. The network transaction builder executes a network faucet without an encryption seed, so with the standard encrypted assets policy of the pinned protocol revision the faucet could not mint the bond into a private note. PR 4283 makes that policy return no attachment for the notes the faucet creates itself. Until the pin includes it, [`bond_send_policy.masm`](crates/credit/asm/bond_send_policy.masm) does the same check (is the transaction's own account the faucet?) and then runs the pinned policy unchanged. The faucet's mint policy lets only the originator mint, as the PR requires, because minted notes carry no attachment. With PR 4283 in the pin the faucet uses `SendPolicy::with_encrypted_assets` and the file goes.
+
 The stablecoin's send policy is the test's `stablecoin_send_policy`, compiled from the same source. [Send policy](crates/credit/asm/stablecoin_send_policy.masm) · [In-process tests](crates/credit/tests/flow.rs)
+
+### How an authority follows accounts
+
+Each token has an authority with a decryption key: the issuer for the stablecoin and the originator for the bonds. The faucet's public storage holds the public key, and the faucet's send policy attaches the details of every private note that carries the token, encrypted to it. The authority reads blocks in order and keeps a ledger per account. [Tracker](crates/credit/src/tracker.rs)
+
+| What a block shows | What the ledger does |
+| --- | --- |
+| A note that carries the token is created. A public note shows its contents. A private one is decrypted, and accepted only if the decrypted details recompute the note's ID. | Debits the account that created it. A note the faucet created is a mint and debits nobody. The amount is in transit: to the account a P2ID note pays, or to nobody in particular for a note that whoever holds its details can take, such as a SWAP note. |
+| A transaction reveals the note's nullifier. The block names the transaction's account. | Credits that account. If it is the faucet, the amount is burned. |
+
+A P2ID note's details hold a commitment to the target, not the target, so the ledger names the target only if it is an account the authority was told of or one that has had a transaction. The faucet's own private notes carry no attachment, so the originator registers the issue note it derived from the terms. A confiscated amount stays in the holder's balance and leaves the supply, so at rest balances plus what is in transit, less what the faucet records as confiscated, is the token supply. The scenarios assert this and that the ledger's balance of every wallet is the wallet's own. A note created and consumed inside one batch never reaches a block and would be missed. The flows here consume only notes that are in a block. [In-process tests](crates/credit/tests/tracking.rs)
 
 ## Credit issuance web demo
 
@@ -258,11 +272,11 @@ Open each desk in its own window. A desk shows only what its role knows and can 
 | Desk | Local URL | What the role sees and does |
 | --- | --- | --- |
 | Index | [Desks](http://localhost:3110/) | Links to the desks. |
-| Originator | [Loan origination](http://localhost:3110/originator) | Enters the terms of a loan (principal, interest, borrower, fund), which sends them to the borrower and that fund, and issues the bond of a loan the borrower accepted. Sees how its faucet's public storage records each bond. |
+| Originator | [Loan origination](http://localhost:3110/originator) | Enters the terms of a loan (principal, interest, borrower, fund), which sends them to the borrower and that fund, and issues the bond of a loan the borrower accepted. For each loan it shows who holds the bond now, or which note it is in, or that it is burned. It reads that from the chain with its own key: nobody reports a sale to it. |
 | Fund (creditor) | [Fund portfolio](http://localhost:3110/fund) | Its balance, the loans proposed to it and the bonds it holds. Funds a loan, accepts the repayment, offers a bond to the second investor. |
 | Second investor | [Investor portfolio](http://localhost:3110/investor) | The same as the fund. It learns of a loan only when it is named as creditor or offered the bond, and collects the repayment of a bond it bought. |
 | Borrower | [My credit](http://localhost:3110/borrower) | Its balance and the terms proposed to it. Accepts terms, takes the loan, repays. |
-| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply, each account's blocked, frozen and confiscated state, and the private notes of the blocks it read. Mints, blocks or unblocks accounts, freezes or unfreezes a chosen amount, confiscates and re-mints. Decrypts one note, one transaction's notes or everything from a chosen block. It has no loan, no terms and no bond. |
+| Stablecoin authority | [Stablecoin treasury](http://localhost:3110/authority) | Token supply and a table of accounts: balance, what is in transit to the account, blocked, frozen, confiscated. Nothing is decrypted until "Decrypt everything" is pressed. From then on it decrypts every block up to the chain tip and every new one, the table updates by itself, and a log lists the latest movements. Mints, blocks or unblocks accounts, freezes or unfreezes a chosen amount, confiscates and re-mints. It has no loan, no terms and no bond. |
 | Account holder | [Holder and recovery accounts](http://localhost:3110/holder) | The public account the authority seizes from, which tries to send, and the recovery account, which claims what was re-minted. |
 | Network | [Network and timeline](http://localhost:3110/network) | Public state, every executed step with its transaction and block, which desk sent which kind of message to which, the test's three scenarios as a guide, and the reset. |
 
@@ -300,12 +314,13 @@ The authority receives no message. In this version an acceptance is a plain valu
 | `block`, `unblock` | authority | `target` |
 | `freeze`, `unfreeze`, `confiscate` | authority | `target`, `amount` |
 | `remint` | authority | `amount` (default: everything confiscated and not re-minted) |
-| `decrypt` | authority | one of `note`, `transaction`, `from` (a block), or none for everything sealed |
+| `decrypt` | authority | none: every block from the first to the chain tip, and from then on every new block |
+| `stop-decrypting` | authority | none: discards the ledger, so that `decrypt` can be shown again |
 | `reset` | | |
 
 The **secondary sale** is not in the protocol's test. The seller puts the bond into a private SWAP note that asks for the price, with a private P2ID payback, and the buyer fills it. The repayment note fixes the BURN note's recipient and not its sender, so whoever holds the bond fills it. [Sale notes](crates/credit/src/sale.rs)
 
-[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's three scenarios and a secondary sale and checks balances, supply, restricted amounts, the burned bond and what the authority decrypted. The API has no host port, so run it inside the web app's container.
+[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's scenarios and a secondary sale and checks balances, supply, restricted amounts and the burned bond. After each step it compares the authority's ledger with every wallet's own balance and the supply, and the bond holder the originator reads from the chain with what the funds hold. The API has no host port, so run it inside the web app's container.
 
 ```sh
 docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
@@ -319,7 +334,7 @@ node verification/credit-web/ui.mjs http://localhost:3110 <directory for screens
 
 ## Credit issuance with one backend per role
 
-`make credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `make credit-web-up`.
+`make credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. The originator alone holds the key that opens private notes carrying a bond (`bond.key`) and the wallet that controls the bond faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `make credit-web-up`.
 
 ```sh
 make credit-roles-up       # network, enrolment, eight backends and eight desks
@@ -364,11 +379,13 @@ The authority accepts no message. A role seals a message into its outbox before 
 
 ### State and restarts
 
-A backend saves what its role knows to `role-state.json` in its volume after every step and every message: its loans with their terms and the notes it found, the notes it was told about and has not claimed, the envelopes it applied, and for the authority its read cursor, the notes it saw and which it decrypted, its mints and what it confiscated and has not re-minted. The wallet's SDK store, the outbox and the inbox are in the same volume. A restart resumes from there.
+A backend saves what its role knows to `role-state.json` in its volume after every step and every message: its loans with their terms and the notes it found, the notes it was told about and has not claimed, the envelopes it applied, and for the authority its read cursor, its ledger if it decrypts, its mints and what it confiscated and has not re-minted. The originator saves its ledger of the bonds. The wallet's SDK store, the outbox and the inbox are in the same volume. A restart resumes from there.
 
 A step that is running when its backend stops is not resumed, and its transaction is not journalled for replay. The wallet's store keeps the transaction and the next sync settles it. From the chain the role then recovers that a MINT note was already sent, that a fund holds a bond it paid for, that a loan note was consumed and which notes in its inbox were claimed. It does not recover a repayment or a sale note sent just before the stop, a repayment accepted just before the stop, or the amount of a confiscation whose re-mint is pending. The list of finished steps and the transaction log shown at a desk are in memory and start empty.
 
 Different roles act at the same time. One step runs at a time per role.
+
+`make credit-roles-up` on a running deployment stops the backends, rebuilds the images and starts the backends and desks again on the same volumes, so it also updates a deployment. Roles enrolled before the bond faucet had its send policy have a bond faucet without it and a saved state without the ledgers. They cannot be updated in place: run `make credit-roles-reset` first, which enrols fresh roles with new faucets on the same chain.
 
 ### Desks on the internet
 
@@ -404,9 +421,9 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
+`make credit-roles-check` runs [`check-isolation.sh`](verification/credit-roles/check-isolation.sh). Inside each backend it checks the user, that the role's own wallet, keys and token are there and that no other role's state can be entered or is mounted, that only the authority holds `issuer.key` and only the originator `bond.key`, that the observer holds nothing but its token, and that the API answers 401 without a token and with another role's token, 200 with its own, and 400 to a message that is no envelope. Inside each desk it checks that only the token volume is mounted, read-only, and that no other backend and not the node can be reached. The provisioner mounts no role's state, and what it exchanged with the roles holds no key.
 
-`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with decryption by note and by transaction, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan with decryption from a block on, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan and a seizure through the eight desks in headless Chrome. Behind the front door it signs in at each desk. [`seat.mjs`](verification/credit-roles/seat.mjs) checks the sign-in and the seat with two visitors in separate browser contexts: a wrong password refused the same way whether the desk is free or taken, a second visitor kept from the page and, by replaying the holder's own request with the other visitor's cookies, from the desk's actions, release on leaving and on timeout, presenter takeover, and two viewers at the network desk.
+`make credit-roles-verify` runs [`drive.sh`](verification/credit-roles/drive.sh), which calls each role's API with that role's own token from a container on the backends' network: the four account holders claim at the same time, then tracking with the authority's desk before and after it decrypts, a loan up to its funding, a restart of the borrower's, the originator's and the authority's backends, the rest of the loan, two roles sending terms they may not send (once under their own role and once claiming to be the originator), a secondary sale, and the seizure. At rest after each step it compares the authority's ledger with every wallet's own balance and with the supply, and the bond holder the originator reads from the chain with what the funds hold. It also stops the decryption and starts it again, which must give the same ledger from the first block. [`ui.mjs`](verification/credit-roles/ui.mjs) clicks a full loan, a secondary sale and a seizure through the eight desks in headless Chrome and reads the authority's accounts table and the originator's bond holder. Behind the front door it signs in at each desk. [`seat.mjs`](verification/credit-roles/seat.mjs) checks the sign-in and the seat with two visitors in separate browser contexts: a wrong password refused the same way whether the desk is free or taken, a second visitor kept from the page and, by replaying the holder's own request with the other visitor's cookies, from the desk's actions, release on leaving and on timeout, presenter takeover, and two viewers at the network desk.
 
 ```sh
 node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
