@@ -57,7 +57,7 @@ use super::{
     originator::Originator,
     role_json,
     transport::Messenger,
-    views::{PartyView, Phase, Snapshot, SyncView},
+    views::{Phase, Snapshot, SyncView},
     wallet::{Done, Wallet},
 };
 
@@ -373,28 +373,28 @@ impl Backend {
                 Party::Fund(fund) => {
                     wallet(&mut fund.wallet).await?;
                     fund.observe(net, tip).await?;
-                    snapshot.parties.insert(role, fund.view().await?);
+                    let faucet = net.public_account(fund.wallet.stablecoin).await?;
+                    snapshot.parties.insert(role, fund.view(&faucet).await?);
                 }
                 Party::Borrower(borrower) => {
                     wallet(&mut borrower.wallet).await?;
                     borrower.observe(net, tip).await?;
-                    snapshot.parties.insert(role, borrower.view().await?);
+                    let faucet = net.public_account(borrower.wallet.stablecoin).await?;
+                    snapshot.parties.insert(role, borrower.view(&faucet).await?);
                 }
                 Party::Holder(holder) => {
                     wallet(holder).await?;
-                    let view = PartyView {
-                        account: holder.id().to_hex(),
-                        balance: Some(holder.balance().await?),
-                        loans: vec![],
-                        unclaimed: holder.unclaimed(),
-                    };
-                    snapshot.parties.insert(role, view);
+                    let faucet = net.public_account(holder.stablecoin).await?;
+                    snapshot
+                        .parties
+                        .insert(role, holder.view(&faucet, vec![]).await?);
                 }
                 // The issuer reads the new blocks and decrypts nothing until it is asked to.
                 Party::Authority(authority) => {
                     authority.stablecoin.issuer.client.sync_state().await?;
                     authority.observe(net, tip).await?;
-                    snapshot.authority = authority.view(net, tip).await?;
+                    let faucet = authority.stablecoin.faucet(net).await?;
+                    snapshot.authority = authority.view(net, tip, &faucet).await?;
                 }
             }
             Ok(tip)

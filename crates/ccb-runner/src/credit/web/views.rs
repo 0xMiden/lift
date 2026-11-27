@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use miden_protocol::asset::AssetAmount;
 use serde::{Deserialize, Serialize};
 
 use super::{messages::Role, wallet::Unclaimed};
@@ -89,6 +90,9 @@ pub(super) struct PartyView {
     pub account: String,
     /// The stablecoin balance in the party's own copy of its account.
     pub balance: Option<u64>,
+    /// The frozen and confiscated amounts read from the stablecoin faucet.
+    #[serde(skip)]
+    pub restrictions: Option<(AssetAmount, AssetAmount)>,
     pub loans: Vec<LoanView>,
     pub unclaimed: Vec<Unclaimed>,
 }

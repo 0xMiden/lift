@@ -327,9 +327,8 @@ impl Originator {
             .collect::<Result<_>>()?;
         Ok(PartyView {
             account: self.actor.id.to_hex(),
-            balance: None,
             loans,
-            unclaimed: vec![],
+            ..PartyView::default()
         })
     }
 }

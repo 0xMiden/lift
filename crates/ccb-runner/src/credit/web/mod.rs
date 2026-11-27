@@ -889,31 +889,33 @@ impl Desk {
             self.originator.view()
         };
         party(&mut snapshot, Role::Originator, tip, view.await);
+
+        let stablecoin = self.authority.stablecoin.faucet(&self.net).await;
+        let faucet = || {
+            stablecoin
+                .as_ref()
+                .map_err(|error| anyhow::anyhow!("Could not read the stablecoin faucet: {error:#}"))
+        };
         for fund in [&mut self.creditor, &mut self.investor] {
             let role = fund.wallet.role;
             let view = async {
                 fund.wallet.actor.client.sync_state().await?;
                 fund.observe(&self.net, tip).await?;
-                fund.view().await
+                fund.view(faucet()?).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
-            self.borrower.view().await
+            self.borrower.view(faucet()?).await
         };
         party(&mut snapshot, Role::Borrower, tip, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
-                Ok(PartyView {
-                    account: wallet.id().to_hex(),
-                    balance: Some(wallet.balance().await?),
-                    loans: vec![],
-                    unclaimed: wallet.unclaimed(),
-                })
+                wallet.view(faucet()?, vec![]).await
             };
             party(&mut snapshot, role, tip, view.await);
         }
@@ -922,7 +924,7 @@ impl Desk {
         let view: Result<AuthorityView> = async {
             self.authority.stablecoin.issuer.client.sync_state().await?;
             self.authority.observe(&self.net, tip).await?;
-            self.authority.view(&self.net, tip).await
+            self.authority.view(&self.net, tip, faucet()?).await
         }
         .await;
         let sync = snapshot.sync.entry(Role::Authority).or_default();
@@ -1286,12 +1288,24 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
 
     if role == Role::Authority {
         let authority = &snapshot.authority;
+        // Keep the treasury's balance calculation exact for amounts above JavaScript's safe integer range.
+        let account_amounts =
+            |mut value: Value, held: Option<i128>, frozen: u64, confiscated: u64| {
+                value["heldAmount"] = json!(held.map(|amount| amount.to_string()));
+                value["frozenAmount"] = json!(frozen.to_string());
+                value["confiscatedAmount"] = json!(confiscated.to_string());
+                value
+            };
         let customers: Vec<Value> = authority
             .customers
             .iter()
             .map(|customer| {
-                let mut value = json!(customer);
-                value["frozenAmount"] = json!(customer.frozen.to_string());
+                let held = customer
+                    .balance
+                    .map(i128::from)
+                    .or_else(|| customer.public_balance.map(i128::from));
+                let mut value =
+                    account_amounts(json!(customer), held, customer.frozen, customer.confiscated);
                 value["actions"] = [
                     Action::Block,
                     Action::Unblock,
@@ -1313,10 +1327,23 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                 value
             })
             .collect();
+        let others: Vec<Value> = authority
+            .others
+            .iter()
+            .map(|account| {
+                account_amounts(
+                    json!(account),
+                    Some(i128::from(account.balance)),
+                    account.frozen,
+                    account.confiscated,
+                )
+            })
+            .collect();
         let mut view = json!(authority);
         view["role"] = json!(role);
         view["sync"] = json!(snapshot.sync.get(&role));
         view["customers"] = json!(customers);
+        view["others"] = json!(others);
         // The issuer's key opens notes that hold its stablecoin. It has no terms, no bond and
         // no note of the NFT faucet, and no role sends it a message.
         view["loans"] = Value::Null;
@@ -1360,6 +1387,14 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
         },
     };
     let mut value = json!(party);
+    if let (Some(held), Some((frozen, confiscated))) = (party.balance, party.restrictions) {
+        let frozen = frozen.as_u64();
+        let confiscated = confiscated.as_u64();
+        let available = held.saturating_sub(frozen).saturating_sub(confiscated);
+        value["availableBalance"] = json!(available.to_string());
+        value["frozenAmount"] = json!(frozen.to_string());
+        value["confiscatedAmount"] = json!(confiscated.to_string());
+    }
     value["role"] = json!(role);
     value["sync"] = json!(snapshot.sync.get(&role));
     value["actions"] = json!(actions(&defaults));
@@ -1435,6 +1470,8 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use miden_protocol::asset::AssetAmount;
+
     use super::{
         views::{AuthorityView, CustomerView, LoanView, PartyView, SaleView},
         *,
@@ -1720,17 +1757,48 @@ mod tests {
     }
 
     #[test]
-    fn authority_customer_json_keeps_exact_frozen_decimal() {
+    fn authority_customer_json_keeps_exact_balance_amounts() {
+        const HELD: i64 = 18_014_398_509_482_013;
         const FROZEN: u64 = 9_007_199_254_740_993;
+        const CONFISCATED: u64 = 9_007_199_254_740_995;
 
         let mut snapshot = ready();
-        snapshot.authority.customers[0].frozen = FROZEN;
+        let holder = &mut snapshot.authority.customers[0];
+        holder.balance = Some(HELD);
+        holder.frozen = FROZEN;
+        holder.confiscated = CONFISCATED;
 
         let view = role_json(&snapshot, Role::Authority, false);
         let customer = &view["customers"][0];
 
+        assert_eq!(customer["heldAmount"].as_str(), Some("18014398509482013"));
         assert_eq!(customer["frozen"].as_u64(), Some(FROZEN));
         assert_eq!(customer["frozenAmount"].as_str(), Some("9007199254740993"));
+        assert_eq!(
+            customer["confiscatedAmount"].as_str(),
+            Some("9007199254740995")
+        );
+    }
+
+    #[test]
+    fn party_json_keeps_the_balance_and_restrictions_exact() {
+        const HELD: u64 = 27_021_597_764_222_985;
+        const FROZEN: u64 = 9_007_199_254_740_993;
+        const CONFISCATED: u64 = 9_007_199_254_740_995;
+
+        let mut snapshot = ready();
+        let holder = snapshot.parties.get_mut(&Role::Holder).unwrap();
+        holder.balance = Some(HELD);
+        holder.restrictions = Some((
+            AssetAmount::new(FROZEN).unwrap(),
+            AssetAmount::new(CONFISCATED).unwrap(),
+        ));
+
+        let view = role_json(&snapshot, Role::Holder, false);
+        assert_eq!(view["balance"].as_u64(), Some(HELD));
+        assert_eq!(view["availableBalance"].as_str(), Some("9007199254740997"));
+        assert_eq!(view["frozenAmount"].as_str(), Some("9007199254740993"));
+        assert_eq!(view["confiscatedAmount"].as_str(), Some("9007199254740995"));
     }
 
     #[test]

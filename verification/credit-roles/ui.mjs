@@ -2,7 +2,7 @@
 // DevTools protocol: click the real buttons at each role's own desk, wait for the other desks
 // to update by themselves and read them. Each desk is its own app on its own port. It proposes
 // a loan to the second investor, so that fund needs 120 stablecoins, and one to the first fund,
-// which sells the bond to the second investor. It reads the authority's accounts table and the
+// which sells the bond to the second investor. It reads the authority's account list and the
 // bond holder at the originator's desk. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost <directory for screenshots>
@@ -121,11 +121,25 @@ const until = async (what, pattern, seconds = 240, row) => {
   }
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
 };
-// The authority's accounts table as the page shows it: desk name to its numbers.
-const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledger tbody tr")].map((row) => {
-  const cells = [...row.querySelectorAll("td")].map((cell) => cell.innerText.trim());
-  const number = (text) => (/^[0-9,]+/.test(text) ? Number(text.match(/^[0-9,]+/)[0].replaceAll(",", "")) : null);
-  return [cells[0].split("\\n")[0].replace(/\\s*Blocked$/, ""), { balance: number(cells[1]), text: cells[1], inTransit: number(cells[2]), frozen: number(cells[3]), confiscated: number(cells[4]) }];
+// The amounts shown for each account on the authority's desk.
+const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".account-row")].map((row) => {
+  const name = row.querySelector("h3").innerText.trim().replace(/\\s*Blocked$/, "");
+  const facts = [...row.querySelectorAll(".facts > span")].map((fact) => fact.innerText.trim());
+  const value = (label) => {
+    const prefix = label + " ";
+    return facts.find((fact) => fact.startsWith(prefix))?.slice(prefix.length);
+  };
+  const number = (value) => {
+    const match = value?.match(/^[0-9,]+/);
+    return match ? Number(match[0].replaceAll(",", "")) : null;
+  };
+  const text = value("Balance") ?? facts.find((fact) => fact === "Not decrypted");
+  return [name, {
+    balance: number(text),
+    text,
+    frozen: number(value("Frozen")),
+    confiscated: number(value("Confiscated")),
+  }];
 }))`);
 const untilLedger = async (what, test) => {
   let rows;
@@ -201,8 +215,8 @@ try {
   await shot("authority-before");
   await press("Decrypt everything");
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
-  await untilLedger("authority's table: 120 are in transit to the borrower", (rows) => rows["Borrower"].inTransit === 120 && rows["Second investor"].balance != null);
-  await until("authority's table adds up to the supply", /Adds up/);
+  await untilLedger("the authority shows the decrypted balances", (rows) => rows["Borrower"].balance != null && rows["Second investor"].balance != null);
+  await until("authority's ledger matches the supply", /Matches supply/);
   await until("authority's log names the payment", /Second investor sent 120 to Borrower, not yet claimed/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority");
@@ -218,8 +232,8 @@ try {
   await press("Take the loan");
   await until("borrower holds the principal", /Holds the principal\. The repayment is due/);
   await open("authority");
-  await untilLedger("authority's table follows without being asked: the borrower holds the principal and the interest",
-    (rows) => rows["Borrower"].balance === borrowerBefore + 132 && rows["Borrower"].inTransit === 0);
+  await untilLedger("the authority sees the borrower holds the principal and the interest",
+    (rows) => rows["Borrower"].balance === borrowerBefore + 132);
   await open("borrower");
   await press("Repay");
   await until("borrower repaid", /Repaid principal plus interest/);
@@ -270,27 +284,34 @@ try {
   await open("recovery");
   const recovered = await amount();
   await open("holder");
-  const held = await amount();
+  const available = await amount();
   await open("authority");
   await press("Mint", { amount: "100", target: "holder" });
   await open("holder");
   await until("holder desk shows the minted note", /not yet claimed/);
   await press("Claim received notes");
-  await untilAmount("holder's balance grew by 100", held + 100);
+  await untilAmount("holder's balance grew by 100", available + 100);
   await open("authority");
   const supply = await amount();
-  const frozen = (wanted) => (rows) => rows["Account holder"].frozen === wanted;
+  const seized = (await untilLedger("the authority lists the holder", (rows) => rows["Account holder"]))["Account holder"].confiscated;
+  const frozen = (wanted) => (rows) => {
+    const holder = rows["Account holder"];
+    return holder.frozen === wanted && holder.balance === available + 100 - wanted;
+  };
   await press("Freeze", { amount: "35" }, "Account holder");
-  await untilLedger("the holder has 35 frozen stablecoins", frozen(35));
+  await untilLedger("freezing 35 reduces the holder's available balance by 35", frozen(35));
   expect("freezing preserves supply", await amount() === supply);
+  await open("holder");
+  await untilAmount("holder's desk deducts the frozen 35", available + 65);
+  expect("the holder's card shows the frozen amount", (await text()).split("\n").includes("Frozen 35"));
+  await open("authority");
   await press("Unfreeze", { amount: "36" }, "Account holder");
   await until("the desk rejects releasing more than 35", /between 1 and 35/, 240, "Account holder");
   await press("Unfreeze", { amount: "15" }, "Account holder");
-  await untilLedger("the holder has 20 still frozen", frozen(20));
+  await untilLedger("releasing 15 restores them to the holder's available balance", frozen(20));
   await press("Unfreeze", { amount: "20" }, "Account holder");
-  await untilLedger("the rest is released", frozen(0));
+  await untilLedger("releasing the rest restores the holder's available balance", frozen(0));
   expect("unfreezing preserves supply", await amount() === supply);
-  const seized = (await untilLedger("authority's table lists the holder", (rows) => rows["Account holder"]))["Account holder"].confiscated;
   await press("Block", {}, "Account holder");
   await until("the holder is blocked", /Account holder\s*Blocked/);
   await open("holder");
@@ -299,10 +320,15 @@ try {
   await open("authority");
   await press("Confiscate", { amount: "60" }, "Account holder");
   await until("the confiscation is confirmed", /Confiscate: confirmed/);
-  await untilLedger("authority's table: 60 of the holder's balance are confiscated, and the balance is unchanged",
-    (rows) => rows["Account holder"].confiscated === seized + 60 && rows["Account holder"].balance === held + 100);
-  await until("authority's table adds up to the supply after the confiscation", /Adds up/);
+  await untilLedger("confiscating 60 reduces the holder's available balance by 60",
+    (rows) => rows["Account holder"].confiscated === seized + 60 && rows["Account holder"].balance === available + 40);
+  await until("authority's ledger matches the supply after the confiscation", /Matches supply/);
   await shot("authority-confiscated");
+  await open("holder");
+  await untilAmount("holder's desk deducts the confiscated 60", available + 40);
+  const confiscated = new Intl.NumberFormat("en-US").format(seized + 60);
+  expect("the holder's card shows the confiscated amount", (await text()).split("\n").includes(`Confiscated ${confiscated}`));
+  await open("authority");
   await press("Re-mint 60 to the recovery account");
   await until("the re-mint is confirmed", /Re-mint to the recovery account: confirmed/);
   await open("recovery");
@@ -318,10 +344,10 @@ try {
   await until("the unblocked holder sends 40", /Send stablecoins: confirmed/);
   await shot("holder");
   await open("authority");
-  await untilLedger("authority's table: the holder paid 40 and the recovery account holds the 60",
-    (rows) => rows["Account holder"].balance === held + 60 && rows["Recovery account"].balance === recovered + 60);
+  await untilLedger("the holder's available balance reflects the payment and the recovery account holds the 60",
+    (rows) => rows["Account holder"].balance === available && rows["Recovery account"].balance === recovered + 60);
   await until("authority's log names the holder's payment", /Account holder sent 40 to an account the authority cannot name, not yet claimed/);
-  await until("authority's table adds up to the supply after the seizure", /Adds up/);
+  await until("authority's ledger matches the supply after the seizure", /Matches supply/);
   await shot("authority-seizure");
 
   await open("network");

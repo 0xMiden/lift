@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::terms::CreditTerms;
-use miden_protocol::{Word, note::Note};
+use miden_protocol::{Word, account::Account, note::Note};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -177,7 +177,7 @@ impl Borrower {
         Ok(())
     }
 
-    pub async fn view(&self) -> Result<PartyView> {
+    pub async fn view(&self, faucet: &Account) -> Result<PartyView> {
         let loans = self
             .loans
             .iter()
@@ -199,11 +199,6 @@ impl Borrower {
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(PartyView {
-            account: self.wallet.id().to_hex(),
-            balance: Some(self.wallet.balance().await?),
-            loans,
-            unclaimed: self.wallet.unclaimed(),
-        })
+        self.wallet.view(faucet, loans).await
     }
 }

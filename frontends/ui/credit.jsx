@@ -13,6 +13,7 @@ import {
   Lock,
   LogIn,
   Mail,
+  ShieldAlert,
   Wallet,
 } from "lucide-react";
 import { participantApi } from "./api";
@@ -114,6 +115,7 @@ const loanActions = {
 };
 const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
+const walletBalance = (view) => (view.availableBalance == null ? view.balance : BigInt(view.availableBalance));
 function short(id) {
   return id && id.length > 20 ? id.slice(0, 10) + "…" + id.slice(-6) : id;
 }
@@ -273,6 +275,7 @@ function Loans({ view, role, submit, empty }) {
 function WalletPanel({ view, role, submit, targets, title }) {
   const claim = action(view, "claim");
   const pay = action(view, "pay");
+  const balance = walletBalance(view);
   return (
     <section aria-label={title}>
       <Heading>{title}</Heading>
@@ -287,7 +290,7 @@ function WalletPanel({ view, role, submit, targets, title }) {
         <Step submit={submit} name="pay" label="Send in a private note" fields={{ actor: role }} reason={pay.reason}>
           <label>
             Amount
-            <input type="number" name="amount" min="1" defaultValue={view.balance || ""} required />
+            <input type="number" name="amount" min="1" defaultValue={balance ? String(balance) : ""} required />
           </label>
           <label>
             To
@@ -306,7 +309,8 @@ function WalletPanel({ view, role, submit, targets, title }) {
   );
 }
 
-function Hero({ Icon, label, amount, foot }) {
+function Hero({ Icon, label, amount, foot, restrictions }) {
+  const value = <div className="amount">{amount}</div>;
   return (
     <div className="hero">
       <span className="engraving" aria-hidden="true" />
@@ -315,12 +319,30 @@ function Hero({ Icon, label, amount, foot }) {
           <Icon size={18} />
           {label}
         </div>
-        <div className="amount">{amount}</div>
+        {restrictions ? (
+          <div className="balance-with-restrictions">
+            {value}
+            {restrictions}
+          </div>
+        ) : value}
         <div className="hero-foot">{foot}</div>
       </div>
     </div>
   );
 }
+
+function walletRestrictions(view) {
+  const frozen = BigInt(view.frozenAmount ?? 0);
+  const confiscated = BigInt(view.confiscatedAmount ?? 0);
+  if (frozen === 0n && confiscated === 0n) return null;
+  return (
+    <span className="balance-restrictions">
+      {frozen > 0n && <span>Frozen {units(frozen)}</span>}
+      {confiscated > 0n && <span>Confiscated {units(confiscated)}</span>}
+    </span>
+  );
+}
+
 function Account({ title, children }) {
   return (
     <div className="account">
@@ -425,7 +447,13 @@ function Party({ view, role, submit, targets, Icon }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Icon} label="Stablecoin balance" amount={units(view.balance)} foot="From this account's own private state" />
+        <Hero
+          Icon={Icon}
+          label="Stablecoin balance"
+          amount={units(walletBalance(view))}
+          foot="From this account's own private state"
+          restrictions={walletRestrictions(view)}
+        />
         <Account title="Account details">
           <Fact label="Account ID">
             <Identifier value={view.account} />
@@ -452,7 +480,13 @@ function PublicAccount({ view, role, submit }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Wallet} label="Stablecoin balance" amount={units(view.balance)} foot="A public account: its balance is readable on-chain" />
+        <Hero
+          Icon={Wallet}
+          label="Stablecoin balance"
+          amount={units(walletBalance(view))}
+          foot="A public account: its balance is readable on-chain"
+          restrictions={walletRestrictions(view)}
+        />
         <Account title="Account details">
           <Fact label="Account ID">
             <Identifier value={view.account} />
@@ -541,10 +575,18 @@ function Observer({ view }) {
 }
 
 function Holder({ holder, recovery, submit }) {
+  const recoveryBalance = units(walletBalance(recovery));
+  const recoveryRestrictions = walletRestrictions(recovery);
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Wallet} label="Holder's stablecoin balance" amount={units(holder.balance)} foot="A public account: its balance is readable on-chain" />
+        <Hero
+          Icon={Wallet}
+          label="Holder's stablecoin balance"
+          amount={units(walletBalance(holder))}
+          foot="A public account: its balance is readable on-chain"
+          restrictions={walletRestrictions(holder)}
+        />
         <Account title="Accounts">
           <Fact label="Holder account">
             <Identifier value={holder.account} />
@@ -552,7 +594,14 @@ function Holder({ holder, recovery, submit }) {
           <Fact label="Recovery account">
             <Identifier value={recovery.account} />
           </Fact>
-          <Fact label="Recovery balance">{units(recovery.balance)}</Fact>
+          <Fact label="Recovery balance">
+            {recoveryRestrictions ? (
+              <span className="balance-with-restrictions">
+                <span>{recoveryBalance}</span>
+                {recoveryRestrictions}
+              </span>
+            ) : recoveryBalance}
+          </Fact>
         </Account>
       </section>
       <WalletPanel view={holder} role="holder" submit={submit} targets={[]} title="Holder's wallet" />
@@ -590,12 +639,20 @@ function Authority({ view, submit }) {
   const busy = (candidate) => (candidate.reason?.startsWith("A step is running") ? candidate.reason : null);
   const rows = [
     ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
-    ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo", actions: [] })),
-  ];
+    ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo" })),
+  ].map((row) => {
+    const held = row.heldAmount ?? row.balance ?? row.publicBalance;
+    const frozen = BigInt(row.frozenAmount ?? row.frozen);
+    const confiscated = BigInt(row.confiscatedAmount ?? row.confiscated);
+    const available = held == null ? null : BigInt(held) - frozen - confiscated;
+    return { ...row, frozen, confiscated, available: available != null && available < 0n ? 0n : available };
+  });
   const balance = (row) => {
-    if (row.balance != null) return units(row.balance);
-    return row.publicBalance != null ? `${units(row.publicBalance)} (public account)` : "Not decrypted";
+    if (row.available == null) return "Not decrypted";
+    const formatted = `Balance ${units(row.available)}`;
+    return row.balance == null ? `${formatted} (public account)` : formatted;
   };
+  const total = (field) => units(rows.reduce((sum, row) => sum + (row[field] ?? 0n), 0n));
   return (
     <>
       <section className="overview" aria-label="Overview">
@@ -645,92 +702,70 @@ function Authority({ view, submit }) {
             </>
           )}
         </div>
-        <div className="activity ledger" style={{ marginTop: 12 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="number" title="What the account holds, worked out from the decrypted notes">Balance</th>
-                <th className="number" title="Sent to the account in a note it has not claimed yet">In transit to it</th>
-                <th className="number" title="Part of the balance the authority has frozen for now. It cannot be spent until it is released">Frozen</th>
-                <th className="number" title="Part of the balance the authority seized. It stays in the account and cannot be spent">Confiscated</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr className="activity-row" key={row.account}>
-                  <td>
-                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
-                    <br />
-                    <Identifier value={short(row.account)} />
-                  </td>
-                  <td className="number">{balance(row)}</td>
-                  <td className="number">{row.inTransit == null ? "—" : units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozenAmount == null ? row.frozen : BigInt(row.frozenAmount))}</td>
-                  <td className="number">{units(row.confiscated)}</td>
-                  <td>
-                    <div className="row-actions">
-                      {row.actions.includes("block") && (
-                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
-                      )}
-                      {row.actions.includes("unblock") && (
-                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
-                      )}
-                      <Step
-                        submit={submit}
-                        fields={{ target: row.role }}
-                        buttons={[
-                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
-                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
-                        ]}
-                        secondary
-                      >
-                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
-                      </Step>
-                      {row.actions.includes("confiscate") && (
-                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
-                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
-                        </Step>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {totals && (
-              <tfoot>
-                {totals.inTransitUnnamed > 0 && (
-                  <tr>
-                    <td>In notes that name no account the authority knows</td>
-                    <td className="number" />
-                    <td className="number">{units(totals.inTransitUnnamed)}</td>
-                    <td className="number" />
-                    <td className="number" />
-                    <td />
-                  </tr>
-                )}
-                <tr>
-                  <td>
-                    <b>Total</b>
-                  </td>
-                  <td className="number">{units(totals.held)}</td>
-                  <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0))}</td>
-                  <td className="number">{units(totals.confiscated)}</td>
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
+        <div className="activity" style={{ marginTop: 12 }}>
+          {rows.map((row) => (
+            <div className="activity-row account-row" key={row.account}>
+              <span className="tile">{row.blocked ? <ShieldAlert size={18} /> : <Wallet size={18} />}</span>
+              <div>
+                <h3>
+                  {row.name} {row.blocked && <span className="pill warn">Blocked</span>}
+                </h3>
+                <Identifier value={row.account} />
+                <div className="facts">
+                  <span>{balance(row)}</span>
+                  <span>Frozen {units(row.frozen)}</span>
+                  <span>Confiscated {units(row.confiscated)}</span>
+                </div>
+              </div>
+              {row.role && (
+                <div className="row-actions">
+                  {row.actions.includes("block") && (
+                    <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
+                  )}
+                  {row.actions.includes("unblock") && (
+                    <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
+                  )}
+                  <Step
+                    submit={submit}
+                    fields={{ target: row.role }}
+                    buttons={[
+                      { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
+                      { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
+                    ]}
+                    secondary
+                  >
+                    <label>
+                      Amount
+                      <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
+                    </label>
+                  </Step>
+                  {row.actions.includes("confiscate") && (
+                    <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
+                      <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
+                    </Step>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {totals && (
+            <div className="activity-row">
+              <div>
+                <h3>Total</h3>
+                <div className="facts">
+                  <span>Balance {total("available")}</span>
+                  <span>Frozen {total("frozen")}</span>
+                  <span>Confiscated {total("confiscated")}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
         {totals && (
           <p className="reconciliation">
             <span className={"pill " + (totals.matchesSupply ? "ready" : "warn")}>
-              {totals.matchesSupply ? "Adds up" : tracking.caughtUp ? "Does not add up" : "Still catching up"}
-            </span>{" "}
-            Balances {units(totals.held)} + in transit {units(totals.inTransit)} − confiscated {units(totals.confiscated)} ={" "}
-            {units(totals.held + totals.inTransit - totals.confiscated)}. The faucet's public supply is {units(view.supply)}.
+              {totals.matchesSupply ? "Matches supply" : tracking.caughtUp ? "Supply mismatch" : "Still catching up"}
+            </span>
           </p>
         )}
       </section>

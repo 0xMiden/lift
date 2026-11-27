@@ -110,7 +110,7 @@ try {
   console.log(await click("Decrypt everything"));
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
   await until("authority's log names the loan payment", /Second investor (sent 120 to Borrower, not yet claimed|paid 120 to Borrower)/);
-  await until("authority's table adds up to the supply", /Adds up/);
+  await until("authority's ledger matches the supply", /Matches supply/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority-decrypted");
 
