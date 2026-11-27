@@ -26,6 +26,9 @@ x-public-desk: &public-desk
   environment:
     MIDENSCAN_URL: https://network.${CREDIT_PUBLIC_DOMAIN:?set CREDIT_PUBLIC_DOMAIN}:${CREDIT_PUBLIC_HTTPS_PORT:-443}
     CREDIT_SEAT_FILE: /run/credit-seat/seats.json
+    # a visitor's choice between the business and the advanced view is a cookie, which can
+    # cover the other desks' hostnames under this domain
+    CREDIT_PUBLIC_DOMAIN: ${CREDIT_PUBLIC_DOMAIN}
 
 services:
   credit-originator-web:

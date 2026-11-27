@@ -93,4 +93,6 @@ services:
     environment:
       PARTICIPANT_API_URL: http://credit-api:57331
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     ports: ["127.0.0.1:3110:3000"]
