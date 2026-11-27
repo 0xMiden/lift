@@ -1243,7 +1243,8 @@ export default async function CreditDesk({ desk, example }) {
 // A desk's page under its heading, in the advanced view.
 function Advanced({ desk, state, view, roles, syncs, submit, example }) {
   const all = desk === "network";
-  const mine = (step) => all || roles.includes(step.role) || step.role === "system";
+  // a desk shows the transactions of its own roles' steps, and not the demo's provisioning
+  const mine = (step) => all || roles.includes(step.role);
   // the network desk of the single process shows what the chain holds of every step
   const records = view ? (all ? (view.network?.transactions ?? []) : roles.flatMap((role) => view[role]?.transactions ?? [])) : [];
   return (
