@@ -53,6 +53,8 @@ export function Step({ submit, name, label, fields, reason, secondary, children,
   const [result, action, pending] = useActionState(submit, null);
   return (
     <form action={action} className="operation step">
+      {/* Keep implicit submission from choosing a restriction action. */}
+      {!name && <button type="submit" hidden disabled />}
       {name && <input type="hidden" name="$action" value={name} />}
       {Object.entries(fields ?? {}).map(([key, value]) => (
         <input type="hidden" key={key} name={key} value={value} />
