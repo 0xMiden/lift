@@ -85,6 +85,7 @@ services:
       CREDIT_DESK: originator
       PARTICIPANT_API_URL: http://credit-originator:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-originator]
     ports: ["127.0.0.1:3121:3000"]
     volumes:
@@ -113,6 +114,7 @@ services:
       CREDIT_DESK: fund
       PARTICIPANT_API_URL: http://credit-creditor:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-creditor]
     ports: ["127.0.0.1:3122:3000"]
     volumes:
@@ -141,6 +143,7 @@ services:
       CREDIT_DESK: investor
       PARTICIPANT_API_URL: http://credit-investor:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-investor]
     ports: ["127.0.0.1:3123:3000"]
     volumes:
@@ -169,6 +172,7 @@ services:
       CREDIT_DESK: borrower
       PARTICIPANT_API_URL: http://credit-borrower:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-borrower]
     ports: ["127.0.0.1:3124:3000"]
     volumes:
@@ -197,6 +201,7 @@ services:
       CREDIT_DESK: authority
       PARTICIPANT_API_URL: http://credit-authority:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-authority]
     ports: ["127.0.0.1:3125:3000"]
     volumes:
@@ -225,6 +230,7 @@ services:
       CREDIT_DESK: holder
       PARTICIPANT_API_URL: http://credit-holder:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-holder]
     ports: ["127.0.0.1:3126:3000"]
     volumes:
@@ -253,6 +259,7 @@ services:
       CREDIT_DESK: recovery
       PARTICIPANT_API_URL: http://credit-recovery:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
     networks: [credit-desk-recovery]
     ports: ["127.0.0.1:3128:3000"]
     volumes:

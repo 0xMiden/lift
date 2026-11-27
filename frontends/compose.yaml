@@ -54,31 +54,43 @@ services:
   scd-web:
     <<: *web
     build: {context: ./frontends, args: {APP: scd}}
-    environment: {PARTICIPANT_API_URL: "http://scd:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://scd:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3101:3000"]
   fidc-web:
     <<: *web
     build: {context: ./frontends, args: {APP: fidc}}
-    environment: {PARTICIPANT_API_URL: "http://fidc:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://fidc:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3102:3000"]
   debtor-web:
     <<: *web
     build: {context: ./frontends, args: {APP: debtor}}
-    environment: {PARTICIPANT_API_URL: "http://borrower:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://borrower:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3103:3000"]
   ccb-web:
     <<: *web
     build: {context: ./frontends, args: {APP: ccb-issuer}}
-    environment: {PARTICIPANT_API_URL: "http://ccb-issuer:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://ccb-issuer:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3104:3000"]
   brl-web:
     <<: *web
     build: {context: ./frontends, args: {APP: brl-issuer}}
-    environment: {PARTICIPANT_API_URL: "http://brl-issuer:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://brl-issuer:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3105:3000"]
   # One app with a page per role of the credit demo. It reaches `credit-api` server-side.
   credit-web:
     <<: *web
     build: {context: ./frontends, args: {APP: credit}}
-    environment: {PARTICIPANT_API_URL: "http://credit-api:57331"}
+    environment:
+      PARTICIPANT_API_URL: http://credit-api:57331
+      MIDENSCAN_URL:
     ports: ["127.0.0.1:3110:3000"]
