@@ -25,6 +25,9 @@ use miden_standards::note::{BurnNote, EncryptedAssetsIssuerKey, MintNote};
 /// The name of the component holding [`stablecoin_send_policy`].
 const SEND_POLICY_COMPONENT: &str = "drex::credit::stablecoin_send_policy";
 
+/// The name of the component holding [`bond_send_policy`].
+const BOND_SEND_POLICY_COMPONENT: &str = "drex::credit::bond_send_policy";
+
 /// The message with which the send and receive policies reject a blocked account.
 pub const ERR_ACCOUNT_IS_BLOCKED: &str = "account is blocked";
 
@@ -56,9 +59,15 @@ fn zero_fee_policy(
 
 /// A new public non-fungible network faucet controlled by `owner`, which is the only account
 /// allowed to mint. Anyone can burn.
+///
+/// The faucet applies [`bond_send_policy`] with `originator_key`, so the originator can follow
+/// the bond while it changes hands in private notes (protocol PR 4284). The faucet's own notes
+/// carry no attachment, which is why only the owner may mint: the originator derives the issue
+/// note from the terms.
 pub fn create_nft_faucet(
     init_seed: [u8; 32],
     owner: AccountId,
+    originator_key: EncryptedAssetsIssuerKey,
     fee_faucet_id: AccountId,
 ) -> Result<Account> {
     let faucet = NonFungibleFaucet::builder()
@@ -69,6 +78,7 @@ pub fn create_nft_faucet(
     let token_policy_manager = TokenPolicyManager::builder()
         .active_mint_policy(MintPolicy::owner_only())
         .active_burn_policy(BurnPolicy::allow_all())
+        .active_send_policy(bond_send_policy(originator_key)?)
         .build();
 
     Ok(create_network_non_fungible_faucet(
@@ -80,6 +90,38 @@ pub fn create_nft_faucet(
             [MintNote::script_root(), BurnNote::script_root()],
             fee_faucet_id,
         ),
+    )?)
+}
+
+/// The send policy of the bond faucet, which attaches the details of every private note holding
+/// a bond that an account other than the faucet creates, encrypted to `originator_key`.
+///
+/// This is a stand-in for protocol PR 4283, which is still open: it makes the standard
+/// encrypted assets policy return no attachment for the notes the faucet creates itself, so
+/// that a network faucet can mint into a private note. The revision this repository pins does
+/// not have it, so the policy here does that check and then runs the pinned policy (see
+/// `asm/bond_send_policy.masm`). With PR 4283 in the pin, this becomes
+/// `SendPolicy::with_encrypted_assets(originator_key)`.
+pub fn bond_send_policy(originator_key: EncryptedAssetsIssuerKey) -> Result<SendPolicy> {
+    let code = CodeBuilder::default().compile_component_code(
+        BOND_SEND_POLICY_COMPONENT,
+        include_str!("../asm/bond_send_policy.masm"),
+    )?;
+    let component = AccountComponent::new(
+        code,
+        vec![],
+        AccountComponentMetadata::new(BOND_SEND_POLICY_COMPONENT),
+    )?;
+    let root = component
+        .get_procedure_root_by_path(
+            format!("{BOND_SEND_POLICY_COMPONENT}::check_send_policy").as_str(),
+        )
+        .context("the send policy procedure should exist")?;
+
+    // the key's component holds the storage the encrypted assets policy reads
+    Ok(SendPolicy::custom(
+        root,
+        [component, originator_key.into()],
     )?)
 }
 

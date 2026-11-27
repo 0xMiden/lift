@@ -1,0 +1,38 @@
+# The send policy of the bond (NFT) faucet in the credit issuance flow.
+#
+# STAND-IN FOR PROTOCOL PR 4283 (https://github.com/0xMiden/protocol/pull/4283), which is still
+# open. That PR changes `encrypted_assets::check_send_policy` itself: it returns no attachment for
+# a note the issuing faucet creates. This repository pins a protocol revision without that change,
+# so this policy puts the same check in front of the pinned procedure. Once the pin includes
+# PR 4283, the faucet can use `SendPolicy::with_encrypted_assets` and this file can go.
+#
+# Why the check is needed: the encrypted assets policy encrypts a private note's details with a
+# seed from the transaction's arguments and needs the note's recipient in the advice. A network
+# faucet's transactions are executed by the network transaction builder, which supplies neither,
+# so without the check the faucet could not mint the bond into the private issue note.
+#
+# The notes the faucet mints get no attachment, so the faucet's mint policy must let only the
+# originator mint. The originator derives the issue note from the loan's terms instead.
+
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::native_account
+use miden::standards::faucets::policies::transfer::encrypted_assets
+
+#! Inputs:  [note_idx, pad(15)]
+#! Outputs: [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
+@account_procedure
+pub proc check_send_policy
+    # the issuing faucet is the active account while the callback runs
+    exec.native_account::get_id exec.active_account::get_id exec.account_id::eq
+    # => [is_issuer, note_idx, pad(15)]
+
+    if.true
+        # a note the issuing faucet creates itself gets no attachment
+        push.0 swap drop
+        # => [num_attachments = 0, EMPTY_WORD, pad(11)]
+    else
+        exec.encrypted_assets::check_send_policy
+        # => [num_attachments, ATTACHMENT_LIST_COMMITMENT, pad(11)]
+    end
+end
