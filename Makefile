@@ -172,8 +172,10 @@ credit-roles-down: $(ROLE_TOKEN)
 # Discard every role's wallet, keys and state, and nothing else: the chain and the other
 # services of the project stay. `credit-roles-up` then enrols a fresh set of roles.
 CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES),$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
+# The volumes of the retired network desk's observer, so that an update leaves none behind.
+CREDIT_RETIRED_VOLUMES = $(addprefix $(ROLE_PROJECT)_credit-observer-,state token enrollment seat)
 credit-roles-reset: credit-roles-down
-	@docker volume rm --force $(CREDIT_VOLUMES)
+	@docker volume rm --force $(CREDIT_VOLUMES) $(CREDIT_RETIRED_VOLUMES)
 
 # The desks on the internet behind Caddy, with a sign-in and one seat per desk. Needs
 # CREDIT_PUBLIC_DOMAIN and CREDIT_DESK_ENV_FILE (see compose.credit-public.yaml). The roles

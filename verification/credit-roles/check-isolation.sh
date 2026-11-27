@@ -41,18 +41,16 @@ done
 
 # A role's contacts are the roles it has to do with. A fund holds no contact and no account of
 # the borrower, and the borrower none of a fund: the originator stands between them.
-if [ "$role" != observer ]; then
-    listed=$(grep -o '"role": *"[a-z]*"' "$root/$role/peers.json" | sed 's/.*"\([a-z]*\)"$/\1/' | sort | tr '\n' ' ')
-    expected='authority borrower creditor holder investor originator recovery '
-    if [ "$role" = creditor ] || [ "$role" = investor ]; then
-        expected='authority creditor holder investor originator recovery '
-    elif [ "$role" = borrower ]; then
-        expected='authority borrower holder originator recovery '
-    fi
-    if [ "$listed" != "$expected" ]; then
-        echo "the $role's contacts are: $listed" >&2
-        exit 1
-    fi
+listed=$(grep -o '"role": *"[a-z]*"' "$root/$role/peers.json" | sed 's/.*"\([a-z]*\)"$/\1/' | sort | tr '\n' ' ')
+expected='authority borrower creditor holder investor originator recovery '
+if [ "$role" = creditor ] || [ "$role" = investor ]; then
+    expected='authority creditor holder investor originator recovery '
+elif [ "$role" = borrower ]; then
+    expected='authority borrower holder originator recovery '
+fi
+if [ "$listed" != "$expected" ]; then
+    echo "the $role's contacts are: $listed" >&2
+    exit 1
 fi
 
 # Only the issuer holds the key that opens private stablecoin notes.
