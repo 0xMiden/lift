@@ -4,6 +4,11 @@
 // balance and the faucet's supply, and the bond holder the originator reads from the chain with
 // what the funds hold.
 //
+// An account claims the notes addressed to it by itself unless that is switched off. This script
+// checks each step of the scenarios one by one, so it first switches every account to claiming
+// by hand, and at the end switches one back and lets it claim a mint by itself. It also reads
+// what each fund is shown and fails if the borrower's account is anywhere in it.
+//
 //   CREDIT_API=http://credit-api:57331 node drive.mjs [tracking] [bond] [sale] [confiscation]
 //
 // The API has no host port. Run this where the API is reachable, for example inside the
@@ -30,22 +35,42 @@ function report(current) {
   }
   logged = current.log.length;
 }
-/// Start an action, wait for it and return the state. `expected` is its outcome.
+/// Start an action, wait for it and return the state. `expected` is its outcome. One step runs
+/// at a time, and an account may be claiming by itself just now: the action is then asked for
+/// again, and its result is the one this script started.
 async function act(name, params = {}, expected = "confirmed") {
-  const response = await fetch(`${api}/actions/${name}?${new URLSearchParams(params)}`, { method: "POST" });
-  const body = await response.text();
-  if (response.status !== 202) throw new Error(`${name} was not started: ${response.status} ${body}`);
-  const current = await settled();
-  const result = current.lastResult;
+  let seen;
+  for (let attempt = 0; ; attempt++) {
+    seen = (await settled()).results.length;
+    const response = await fetch(`${api}/actions/${name}?${new URLSearchParams(params)}`, { method: "POST" });
+    const body = await response.text();
+    if (response.status === 202) break;
+    if (response.status !== 400 || !body.includes("Another step") || attempt >= 120) {
+      throw new Error(`${name} was not started: ${response.status} ${body}`);
+    }
+    await sleep(1500);
+  }
+  let current, result;
+  do {
+    current = await settled();
+    result = current.results.slice(seen).find((candidate) => candidate.action === name && !candidate.label.includes("(automatic)"));
+    if (!result) await sleep(1000);
+  } while (!result);
   console.log(`${result.outcome.toUpperCase()}  ${name} ${JSON.stringify(params)}\n    ${result.message}`);
   report(current);
-  if (result.action !== name || result.outcome !== expected) throw new Error(`${name}: expected ${expected}`);
+  if (result.outcome !== expected) throw new Error(`${name}: expected ${expected}`);
+  current.lastResult = result;
   return current;
 }
 /// An action the API must refuse to start.
 async function refused(name, params, reason) {
-  const response = await fetch(`${api}/actions/${name}?${new URLSearchParams(params)}`, { method: "POST" });
-  const body = await response.text();
+  let response, body;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    response = await fetch(`${api}/actions/${name}?${new URLSearchParams(params)}`, { method: "POST" });
+    body = await response.text();
+    if (response.status !== 400 || !body.includes("Another step")) break;
+    await sleep(1500);
+  }
   if (response.status !== 400 || !body.includes(reason)) {
     throw new Error(`${name} should be refused with "${reason}": ${response.status} ${body}`);
   }
@@ -58,6 +83,20 @@ function check(what, actual, expected) {
   console.log(`  check  ${what}: ${JSON.stringify(actual)}`);
 }
 const balance = (current, role) => current.roles[role].balance;
+/// What a fund is shown of a loan holds neither the borrower's account nor whether the borrower
+/// accepted. The borrower's own part of the state is the control: it holds its account.
+function fundsBlind(current, when) {
+  const borrower = current.roles.borrower.account.replace(/^0x/, "");
+  for (const fund of ["creditor", "investor"]) {
+    const shown = JSON.stringify(current.roles[fund]);
+    if (shown.includes(borrower)) throw new Error(`the ${fund} is shown the borrower's account (${when})`);
+    if (current.roles[fund].loans.some((loan) => "borrower" in loan || "accepted" in loan)) {
+      throw new Error(`the ${fund} is shown a borrower or an acceptance (${when})`);
+    }
+  }
+  if (!JSON.stringify(current.roles.borrower.loans).includes(borrower)) throw new Error("the control failed: the borrower's loans lack its account");
+  console.log(`  check  no fund is shown the borrower's account (${when})`);
+}
 const customer = (current, role) => current.roles.authority.customers.find((c) => c.role === role);
 const holders = ["creditor", "investor", "borrower", "holder", "recovery"];
 /// The authority's ledger at rest: it has read up to the chain tip, its balance of every account
@@ -104,14 +143,19 @@ async function originate(current, principal, percent) {
   current = await act("propose-loan", { principal, interestPercent: percent, borrower: "borrower", creditor: "creditor" });
   const loan = current.roles.originator.loans.find((loan) => !before.has(loan.id));
   check("terms", [loan.principal, loan.interest, loan.repayment], [principal, loan.interest, principal + loan.interest]);
-  check("borrower and creditor received the terms", [
-    current.roles.borrower.loans.some((l) => l.id === loan.id),
-    current.roles.creditor.loans.some((l) => l.id === loan.id),
-    current.roles.investor.loans.some((l) => l.id === loan.id),
-  ], [true, true, false]);
+  const told = (state) => ["borrower", "creditor", "investor"].map((role) => state.roles[role].loans.some((l) => l.id === loan.id));
+  check("the borrower received the terms, and no fund knows of the unaccepted proposal", told(current), [true, false, false]);
+  check("the messages so far: the terms went to the borrower alone",
+    current.messages.filter((m) => m.subject === loan.id).map((m) => [m.from, m.to, m.kind]), [["originator", "borrower", "terms"]]);
   await refused("issue-bond", { loan: loan.id }, "has not accepted");
+  await refused("fund-loan", { actor: "creditor", loan: loan.id }, "knows no loan");
+  current = await act("accept-terms", { loan: loan.id });
+  check("after the acceptance the originator told the chosen fund, and not the other", told(current), [true, true, false]);
+  check("the messages about the loan",
+    current.messages.filter((m) => m.subject === loan.id).map((m) => [m.from, m.to, m.kind]),
+    [["originator", "borrower", "terms"], ["borrower", "originator", "acceptance"], ["originator", "creditor", "funding"]]);
+  fundsBlind(current, "asked to finance the loan");
   await refused("fund-loan", { actor: "creditor", loan: loan.id }, "has not seen the issue note");
-  await act("accept-terms", { loan: loan.id });
   current = await act("issue-bond", { loan: loan.id });
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "issued");
   await bondIs(loan.id, "issue-note");
@@ -137,6 +181,17 @@ check("the issuer knows no loan", current.roles.authority.loans, null);
   check(`roles left behind block ${before} after the chain moved on, with no action`, behind, []);
   check("the issuer read the new blocks", now.roles.authority.tracking.readThrough > before, true);
   current = now;
+}
+
+{
+  // The scenarios below look at every note in transit before it is claimed.
+  const accounts = ["creditor", "investor", "borrower", "holder", "recovery"];
+  check("every account claims by itself by default, or was switched before", accounts.map((role) => typeof current.roles[role].autoClaim), accounts.map(() => "boolean"));
+  for (const role of accounts) {
+    if (current.roles[role].autoClaim) current = await act("manual-claim", { actor: role });
+  }
+  check("every account now claims by hand", accounts.map((role) => current.roles[role].autoClaim), accounts.map(() => false));
+  await refused("manual-claim", { actor: "holder" }, "already claims only when asked");
 }
 
 if (stages.includes("tracking")) {
@@ -176,6 +231,13 @@ if (stages.includes("bond")) {
   check("creditor holds the bond", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, true);
   check("creditor paid the principal", balance(current, "creditor"), creditor - 1000);
   await bondIs(loan.id, "held", "creditor");
+  fundsBlind(current, "the loan funded");
+  if (current.roles.authority.tracking.decrypting) {
+    // the fund paid a recipient whose target is behind a commitment: the issuer cannot name it
+    current = await reconcile("the funded loan", 1000);
+    check("authority's ledger: the principal is in transit and names no account",
+      [customer(current, "borrower").inTransit, current.roles.authority.totals.inTransitUnnamed], [0, 1000]);
+  }
   current = await hold(current, "borrower", loan.interest);
   const borrower = balance(current, "borrower");
   current = await act("take-loan", id);
@@ -185,6 +247,8 @@ if (stages.includes("bond")) {
   current = await act("accept-repayment", { actor: "creditor", ...id });
   const mine = current.roles.creditor.loans.find((l) => l.id === loan.id);
   check("creditor no longer holds the bond, which is burned", [mine.holdsBond, mine.burned], [false, true]);
+  check("the loan's stage at the fund and the borrower", [mine.stage, current.roles.borrower.loans.find((l) => l.id === loan.id).stage], ["repaid", "repaid"]);
+  fundsBlind(current, "the repayment collected");
   check("creditor holds principal plus interest", balance(current, "creditor"), creditor + loan.interest);
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
 
@@ -211,7 +275,8 @@ if (stages.includes("sale")) {
   current = await act("offer-sale", { actor: "creditor", price: 505, ...id });
   // nobody tells the originator of a sale: it decrypts the note the creditor put the bond into
   await bondIs(loan.id, "offered", "creditor");
-  check("the investor received the terms from the creditor", current.roles.investor.loans.find((l) => l.id === loan.id).sale.price, 505);
+  check("the investor received the amounts and the price from the creditor", current.roles.investor.loans.find((l) => l.id === loan.id).sale.price, 505);
+  fundsBlind(current, "the bond offered to the second fund");
   current = await act("buy-bond", { actor: "investor", ...id });
   check("investor holds the bond", current.roles.investor.loans.find((l) => l.id === loan.id).holdsBond, true);
   await bondIs(loan.id, "held", "investor");
@@ -224,6 +289,7 @@ if (stages.includes("sale")) {
   current = await act("repay", id);
   current = await act("accept-repayment", { actor: "investor", ...id });
   check("investor collected the repayment", balance(current, "investor"), investor - 505 + loan.repayment);
+  fundsBlind(current, "the second fund collected the repayment");
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
   await bondIs(loan.id, "burned", "investor");
   if (current.roles.authority.tracking.decrypting) await reconcile("the sold and repaid loan");
@@ -258,5 +324,21 @@ if (stages.includes("confiscation")) {
   current = await reconcile("the seizure", left);
   check("authority's ledger: the holder keeps what it cannot spend, and its payment names no known account",
     [customer(current, "holder").balance, customer(current, "holder").confiscated, current.roles.authority.totals.inTransitUnnamed], [taken, taken, left]);
+}
+{
+  console.log("== automatic claiming: an account takes what is addressed to it without being asked ==");
+  const before = balance(current, "investor");
+  current = await act("auto-claim", { actor: "investor" });
+  check("the investor claims by itself", current.roles.investor.autoClaim, true);
+  await act("mint", { target: "investor", amount: 7 });
+  let claimed;
+  for (let i = 0; i < 120 && !claimed; i++) {
+    await sleep(2000);
+    current = await settled();
+    claimed = current.results.findLast((result) => result.action === "claim" && result.role === "investor" && result.label === "Claim received notes (automatic)");
+  }
+  check("the investor's account claimed the mint by itself", [claimed?.outcome, balance(current, "investor")], ["confirmed", before + 7]);
+  for (const role of ["creditor", "borrower", "holder", "recovery"]) current = await act("auto-claim", { actor: role });
+  check("every account claims by itself again", ["creditor", "investor", "borrower", "holder", "recovery"].map((role) => current.roles[role].autoClaim), [true, true, true, true, true]);
 }
 console.log(`passed: ${stages.join(", ")}`);

@@ -1,6 +1,7 @@
 // Walk the desks of the credit demo in headless Chrome over its DevTools protocol: click the
 // real buttons, wait for the pages to update by themselves and read them. It proposes a loan to
-// the second investor, so that fund needs 120 stablecoins. Needs Node 22 or later.
+// the second fund, so that fund needs 120 stablecoins. The borrower's account takes the loan by
+// itself. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { spawn } from "node:child_process";
@@ -49,6 +50,16 @@ const click = (label, values = {}) => js(`(() => {
   button.click();
   return "clicked";
 })()`);
+// Click once the button is there and enabled. One step runs at a time for all desks, and an
+// account may be claiming by itself just now, which disables every button for a few seconds.
+const press = async (label, values) => {
+  for (let i = 0; i < 240; i++) {
+    const done = await click(label, values);
+    if (done === "clicked") return "clicked " + label;
+    await sleep(1000);
+  }
+  throw new Error("no enabled button: " + label + "\n" + (await text()).slice(0, 1200));
+};
 // Wait on the open page, which reloads itself, until its text matches.
 const until = async (what, pattern, seconds = 240) => {
   for (let i = 0; i < seconds; i++) {
@@ -60,19 +71,21 @@ const until = async (what, pattern, seconds = 240) => {
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
 try {
   await open("/");
-  expect("index lists the desks", /Originator[\s\S]*Fund \(creditor\)[\s\S]*Second investor[\s\S]*Borrower[\s\S]*Stablecoin authority[\s\S]*Network/.test(await text()));
+  expect("index lists the desks by their parties", /SCD \(originator\)[\s\S]*FIDC 1 \(first fund\)[\s\S]*FIDC 2 \(second fund\)[\s\S]*Company A \(borrower\)[\s\S]*Stablecoin issuer \(token authority\)[\s\S]*Network \(observer\)/.test(await text()));
   await shot("index");
 
   await open("/originator");
   const before = ((await text()).match(/Loan and bond/g) ?? []).length;
-  console.log(await click("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
+  console.log(await press("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
   await until("originator desk shows the proposed loan without a reload", /Proposed\. Waiting for the borrower to accept/);
   expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
   expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
   await shot("originator");
 
   await open("/fund");
-  expect("the first fund does not see a loan proposed to the investor", !/\b120\b/.test(await text()));
+  expect("the first fund does not see a loan proposed to the second", !/\b120\b/.test(await text()));
+  await open("/investor");
+  expect("the fund the loan is meant for does not see it before the borrower accepted", !/\b120\b/.test(await text()));
   await open("/authority");
   expect("the authority desk shows no loan", /Loans and bonds known\s*None/.test(await text()) && !/Loan and bond/.test(await text()));
   await shot("authority");
@@ -80,43 +93,48 @@ try {
   // the investor's desk is open while the borrower acts in another tab of the same demo
   await open("/borrower");
   await until("borrower desk shows the proposal", /Proposed by the originator\. Not accepted yet/);
-  console.log(await click("Accept the terms"));
+  console.log(await press("Accept the terms"));
   await until("borrower desk shows the acceptance", /Accepted\. Watching the chain for the loan note/);
   await shot("borrower");
 
   await open("/originator");
-  await until("originator desk learnt of the acceptance", /Accepted by the borrower\. The bond is not issued/);
-  console.log(await click("Issue the bond"));
+  await until("originator desk learnt of the acceptance", /Accepted by the borrower, and the fund was told\. The bond is not issued/);
+  console.log(await press("Issue the bond"));
   await until("originator desk shows the running step", /Running: Issue the bond/, 20);
   await open("/investor");
   expect("another desk sees only that a step runs", /Another desk's step is running/.test(await text()) && !/Issue the bond/.test(await text()));
   await until("investor desk shows the issue note by itself, without a reload", /The issue note is on-chain\. Filling it pays the principal/);
-  expect("investor can fund", /Fund the loan/.test(await text()));
+  expect("the fund can fund", /Fund the loan/.test(await text()));
+  expect("the fund is shown neither the borrower nor whether it accepted", !/Borrower account|Accepted by borrower/.test(await js(`document.documentElement.innerHTML`)));
   await shot("investor");
-  console.log(await click("Fund the loan"));
+  console.log(await press("Fund the loan"));
   await until("investor holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
 
   // nobody told the originator: it reads from the chain which account took the bond
   await open("/originator");
-  await until("originator desk shows who holds the bond", /Bond holder\s*Second investor/);
+  await until("originator desk shows who holds the bond", /Bond holder\s*FIDC 2 \(second fund\)/);
 
   await open("/authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
   if (/Decrypting every block|Catching up/.test(await text())) {
-    console.log(await click("Stop decrypting"));
+    console.log(await press("Stop decrypting"));
   }
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
   expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
-  console.log(await click("Decrypt everything"));
+  console.log(await press("Decrypt everything"));
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
-  await until("authority's log names the loan payment", /Second investor (sent 120 to Borrower, not yet claimed|paid 120 to Borrower)/);
-  await until("authority's ledger matches the supply", /Matches supply/);
+  // the borrower's account takes the loan note by itself, and only then can the issuer name it
+  await until("authority's log names the loan payment once the borrower took it", /FIDC 2 \(second fund\) paid 120 to Company A \(borrower\)/);
+  await until("authority's table adds up to the supply", /Adds up/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority-decrypted");
 
   await open("/network");
-  expect("timeline lists the steps", /faucet-mints-bond-into-issue-note[\s\S]*originator-sends-mint-note/.test(await text()));
-  expect("messages list who told whom", /Originator → Borrower: terms/.test(await text()) && /Borrower → Originator: acceptance/.test(await text()));
+  expect("timeline lists the steps, with the parties' names", /The network faucet: mints bond into issue note[\s\S]*SCD \(originator\): sends mint note/.test(await text()));
+  expect("the borrower took the loan without a click", /Company A \(borrower\): consumes loan note/.test(await text()));
+  expect("messages list who told whom: the terms go to the borrower, and the fund is told after the acceptance",
+    /SCD \(originator\) → Company A \(borrower\): terms/.test(await text()) && /Company A \(borrower\) → SCD \(originator\): acceptance/.test(await text()) &&
+    /SCD \(originator\) → FIDC 2 \(second fund\): funding/.test(await text()) && !/→ FIDC [12] \((first|second) fund\): terms/.test(await text()));
   const receipt = await js(`Array.from(document.querySelectorAll('[aria-label="Timeline"] a'), (link) =>
     ({ href: link.href, target: link.target, text: link.textContent.trim() })).find(({ text }) => /^0x[0-9a-f]{64}$/.test(text)) ?? null`);
   const explorer = (process.env.MIDENSCAN_URL || "http://explorer.localhost:3127").replace(/\/+$/, "");
