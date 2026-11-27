@@ -138,7 +138,7 @@ const loanTabs = {
 };
 // The parties each account can pay by name, for the business view's payment form. They are the
 // `targets` the advanced page gives each desk below.
-const payees = { creditor: ["borrower", "investor"], investor: ["borrower", "creditor"], borrower: ["creditor", "investor"] };
+const payees = { creditor: ["investor"], investor: ["creditor"], borrower: [] };
 const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
 function walletBalance(view) {

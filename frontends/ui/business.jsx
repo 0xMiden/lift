@@ -373,7 +373,8 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
           <Eye size={17} />
           A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
           pays the principal to a recipient the originator and the borrower agreed on, without learning who that is. It
-          recognizes the repayment by its amount and the bond it asks for, whoever sends it.
+          recognizes the repayment by its amount and the bond it asks for, whoever sends it. A fund and the borrower
+          exchange no message and do not pay each other by name: the originator stands between them.
         </div>
       )}
       <Loans
