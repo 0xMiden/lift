@@ -19,6 +19,7 @@
 //! The state is in memory. After a restart the service provisions a fresh scenario on the same
 //! chain, as it does on `reset`.
 
+mod advanced;
 mod authority;
 mod borrower;
 mod codec;
@@ -73,6 +74,7 @@ pub use self::{
     enroll::{bootstrap, provision},
     role::{call, check_forgery, serve},
 };
+use super::record;
 use super::{Event, Net, Stablecoin};
 use crate::files::private_dir;
 
@@ -1088,6 +1090,12 @@ struct Running {
     role: &'static str,
     label: &'static str,
     started_at: u64,
+    /// Numbers the steps of this process. The step's outcome, transaction records and events
+    /// carry it.
+    id: u64,
+    /// The values the step's message will name, from its request.
+    #[serde(skip)]
+    facts: Value,
 }
 
 /// How an action ended.
@@ -1102,6 +1110,10 @@ struct Outcome {
     message: String,
     started_at: u64,
     finished_at: u64,
+    /// The step's `id`, a `code` for the action and how it ended, the `facts` its message
+    /// names, and its `shape`: how many transactions it took and who executed them.
+    #[serde(flatten)]
+    info: advanced::StepInfo,
 }
 
 #[derive(Default)]
@@ -1112,6 +1124,10 @@ struct Inner {
     results: Vec<Outcome>,
     delivered: Vec<Delivered>,
     events: Arc<Mutex<Vec<Event>>>,
+    /// The transaction records of the scenario's chain access, which every role shares.
+    records: record::Log,
+    /// How many steps this process has started.
+    steps: u64,
 }
 
 pub struct Service {
@@ -1150,11 +1166,16 @@ impl Service {
 
     fn finish(&self, outcome: &'static str, message: String, desk: Option<(Snapshot, &Desk)>) {
         let mut inner = self.lock();
+        let delivered = inner.delivered.len();
         if let Some((snapshot, desk)) = desk {
             inner.snapshot = snapshot;
             inner.delivered = desk.delivered.clone();
         }
         if let Some(running) = inner.running.take() {
+            let messages = inner.delivered.len().saturating_sub(delivered);
+            let (id, action, facts) = (running.id, running.action, running.facts);
+            let info =
+                advanced::StepInfo::finish(id, action, outcome, facts, &inner.records, messages);
             inner.results.push(Outcome {
                 action: running.action,
                 role: running.role,
@@ -1163,6 +1184,7 @@ impl Service {
                 message,
                 started_at: running.started_at,
                 finished_at: now(),
+                info,
             });
         }
     }
@@ -1170,8 +1192,12 @@ impl Service {
     async fn work(self: Arc<Self>, config: Config, mut requests: UnboundedReceiver<Request>) {
         loop {
             let events = Arc::<Mutex<Vec<Event>>>::default();
+            let mut records = record::Records::default();
             {
                 let mut inner = self.lock();
+                inner.steps += 1;
+                records.step = inner.steps;
+                inner.records = records.log();
                 inner.scenario += 1;
                 inner.snapshot = Snapshot::default();
                 inner.results.clear();
@@ -1182,9 +1208,11 @@ impl Service {
                     role: "system",
                     label: "Provision the demo accounts",
                     started_at: now(),
+                    id: inner.steps,
+                    facts: json!({}),
                 });
             }
-            let mut desk = match provision_desk(&config, events).await {
+            let mut desk = match provision_desk(&config, events, records).await {
                 Ok((desk, snapshot)) => {
                     self.finish(
                         "confirmed",
@@ -1250,17 +1278,23 @@ impl Service {
             role: request.actor.name(),
             label: auto_label(request.action),
             started_at: now(),
+            id: inner.steps + 1,
+            facts: advanced::automatic(request),
         });
+        inner.steps += 1;
         true
     }
 
     /// Execute one step and record how it ended. Returns whether it was confirmed.
     async fn perform(&self, desk: &mut Desk, request: &Request) -> bool {
         desk.net.scope = request.action.name().to_owned();
+        desk.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
         let done = desk.run(request).await;
         // A failed action can still have confirmed transactions, so read the state again
         // whatever happened.
         let snapshot = desk.refresh().await;
+        // what the worker does between steps belongs to no step
+        desk.net.records.step = 0;
         let (outcome, message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -1284,6 +1318,7 @@ impl Service {
 async fn provision_desk(
     config: &Config,
     events: Arc<Mutex<Vec<Event>>>,
+    records: record::Records,
 ) -> Result<(Desk, Snapshot)> {
     private_dir(&config.state)?;
     // Scenarios of earlier runs cannot be resumed. Their accounts stay on the chain.
@@ -1297,8 +1332,10 @@ async fn provision_desk(
     private_dir(&dir)?;
     let mut net = Net::connect(&config.rpc, &dir, &config.funding_account).await?;
     net.events = events;
+    net.records = records;
     net.scope = "provision".into();
     let mut desk = Desk::provision(net, config.starting).await?;
+    desk.net.records.step = 0;
     let snapshot = desk.refresh().await;
     Ok((desk, snapshot))
 }
@@ -1344,15 +1381,19 @@ async fn act(
         Action::Reset => "system",
         _ => request.actor.name(),
     };
+    let facts = advanced::facts(&request);
     service
         .commands
         .send(request)
         .context("the worker stopped")?;
+    inner.steps += 1;
     inner.running = Some(Running {
         action: action.name(),
         role,
         label: action.label(),
         started_at: now(),
+        id: inner.steps,
+        facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
@@ -1627,8 +1668,27 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
                 ]),
             },
         });
+        // Every role shares one chain access here, so each gets only the records it would have
+        // in a process of its own, and the network desk what the chain holds.
+        let records = inner.records.all();
+        advanced::attach(&mut roles["network"], advanced::public(&records));
         for role in Role::ALL {
             roles[role.name()] = role_json(snapshot, role, busy);
+            let account = match role {
+                Role::Authority => Some(&authority.account),
+                _ => snapshot.party(role).map(|party| &party.account),
+            };
+            let steps = inner.results.iter().map(|step| (step.role, step.info.id));
+            let running = inner.running.iter().map(|step| (step.role, step.id));
+            let steps = steps
+                .chain(running)
+                .filter(|(actor, _)| *actor == role.name())
+                .map(|(_, id)| id)
+                .collect();
+            if let Some(account) = account {
+                let shown = advanced::for_role(&records, account, &steps);
+                advanced::attach(&mut roles[role.name()], shown);
+            }
         }
         roles
     } else {

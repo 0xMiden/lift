@@ -49,6 +49,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use super::{super::record, advanced};
 use super::{
     super::{Event, Net, Stablecoin, p2id},
     Action, HOLDERS, Outcome, Params, Request, Running, SYNC_INTERVAL,
@@ -537,6 +538,10 @@ struct Inner {
     running: Option<Running>,
     results: Vec<Outcome>,
     events: Arc<Mutex<Vec<Event>>>,
+    /// The transaction records of this role's chain access.
+    records: record::Log,
+    /// How many steps this process has started.
+    steps: u64,
 }
 
 struct Service {
@@ -612,21 +617,31 @@ impl Service {
             role: self.role.name(),
             label: super::auto_label(request.action),
             started_at: now(),
+            id: inner.steps + 1,
+            facts: advanced::automatic(request),
         });
+        inner.steps += 1;
         true
     }
 
     /// Take one step and record how it ended. Returns whether it was confirmed.
     async fn perform(&self, backend: &mut Backend, request: &Request) -> bool {
         backend.net.scope = request.action.name().to_owned();
+        backend.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
+        let mut messages = 0;
         let done = match backend.run(request).await {
-            Ok((done, outbox)) => backend.send(&outbox).map(|()| done),
+            Ok((done, outbox)) => {
+                messages = outbox.len();
+                backend.send(&outbox).map(|()| done)
+            }
             Err(error) => Err(error),
         };
         let saved = backend.save();
         // A failed step can still have a confirmed transaction, so read the state again
         // whatever happened.
         let snapshot = backend.refresh().await;
+        // what the worker does between steps belongs to no step
+        backend.net.records.step = 0;
         let (outcome, mut message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -641,6 +656,9 @@ impl Service {
         let mut inner = self.lock();
         inner.snapshot = snapshot;
         if let Some(running) = inner.running.take() {
+            let (id, action, facts) = (running.id, running.action, running.facts);
+            let info =
+                advanced::StepInfo::finish(id, action, outcome, facts, &inner.records, messages);
             inner.results.push(Outcome {
                 action: running.action,
                 role: running.role,
@@ -649,6 +667,7 @@ impl Service {
                 message,
                 started_at: running.started_at,
                 finished_at: now(),
+                info,
             });
         }
         outcome == "confirmed"
@@ -676,12 +695,14 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
                 }
             };
             let events = backend.net.events.clone();
+            let records = backend.net.records.log();
             let snapshot = backend.refresh().await;
             let service = Arc::new(Service {
                 role,
                 inner: Mutex::new(Inner {
                     snapshot,
                     events,
+                    records,
                     ..Inner::default()
                 }),
                 commands,
@@ -729,6 +750,8 @@ async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
+    let mut state = role_json(&inner.snapshot, role, busy);
+    advanced::attach(&mut state, advanced::newest(&inner.records));
     Json(json!({
         "service": "credit-role",
         "role": role,
@@ -738,7 +761,7 @@ async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
         "running": inner.running,
         "lastResult": inner.results.last(),
         "results": inner.results,
-        "roles": {role.name(): role_json(&inner.snapshot, role, busy)},
+        "roles": {role.name(): state},
         // this role's own messages that a recipient has not acknowledged yet
         "undelivered": service.messenger.pending(),
         "log": log,
@@ -780,16 +803,20 @@ async fn act(
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });
+    let facts = advanced::facts(&request);
     service
         .commands
         .send(Command::Act(request))
         .ok()
         .context("the worker stopped")?;
+    inner.steps += 1;
     inner.running = Some(Running {
         action: action.name(),
         role: role.name(),
         label: action.label(),
         started_at: now(),
+        id: inner.steps,
+        facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
