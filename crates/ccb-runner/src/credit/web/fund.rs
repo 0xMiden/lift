@@ -501,6 +501,28 @@ impl Fund {
                 } else {
                     "open"
                 };
+                // the same order as the status
+                let status_code = if loan.burned {
+                    "burned"
+                } else if loan.redeemed_block.is_some() {
+                    "repaid"
+                } else if sold {
+                    "sold"
+                } else if loan.selling.is_some() {
+                    "sale-offered"
+                } else if loan.holds && loan.repayment_block.is_some() {
+                    "repayment-available"
+                } else if loan.holds {
+                    "funded"
+                } else if loan.buying.as_ref().is_some_and(|sale| sale.on_chain) {
+                    "sale-available"
+                } else if loan.buying.is_some() {
+                    "sale-proposed"
+                } else if loan.issue_seen {
+                    "issued"
+                } else {
+                    "proposed"
+                };
                 Ok(LoanView {
                     stage,
                     named_creditor: loan.terms.creditor_id == me,
@@ -519,6 +541,7 @@ impl Fund {
                         filled: sale.filled,
                     }),
                     status: status.into(),
+                    status_code,
                     ..bond_terms_view(&loan.terms)?
                 })
             })

@@ -341,6 +341,19 @@ impl Originator {
                     "burned" => "repaid",
                     _ => "issued",
                 };
+                // the same order as the status
+                let status_code = match (loan.accepted, loan.mint_block, loan.bond_status) {
+                    (false, ..) => "proposed",
+                    (true, None, _) => "accepted",
+                    (true, Some(_), "not issued") => "mint-sent",
+                    (_, _, "burned") => "burned",
+                    _ => match bond.state {
+                        "held" => "funded",
+                        "in-transit" | "offered" => "changing-hands",
+                        "returning" => "repaid",
+                        _ => "issued",
+                    },
+                };
                 Ok(LoanView {
                     accepted: Some(loan.accepted),
                     stage,
@@ -348,6 +361,7 @@ impl Originator {
                     bond_status: Some(loan.bond_status),
                     bond: Some(bond),
                     status: status.into(),
+                    status_code,
                     ..terms_view(&loan.terms)?
                 })
             })

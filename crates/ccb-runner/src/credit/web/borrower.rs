@@ -206,6 +206,14 @@ impl Borrower {
                     (_, _, true, false) => "Holds the principal. The repayment is due.",
                     (_, _, true, true) => "Repaid principal plus interest.",
                 };
+                // the same order as the status
+                let status_code = match (loan.accepted, &loan.loan_note, loan.drawn, loan.repaid) {
+                    (false, ..) => "proposed",
+                    (true, None, ..) => "accepted",
+                    (true, Some(_), false, _) => "funded",
+                    (_, _, true, false) => "drawn",
+                    (_, _, true, true) => "repaid",
+                };
                 Ok(LoanView {
                     accepted: Some(loan.accepted),
                     stage: if loan.repaid { "repaid" } else { "open" },
@@ -213,6 +221,7 @@ impl Borrower {
                     drawn: loan.drawn,
                     repaid: loan.repaid,
                     status: status.into(),
+                    status_code,
                     ..terms_view(&loan.terms)?
                 })
             })

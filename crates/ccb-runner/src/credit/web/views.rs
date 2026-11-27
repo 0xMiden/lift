@@ -56,6 +56,9 @@ pub(super) struct LoanView {
     pub borrower: Option<String>,
     pub creditor: String,
     pub status: String,
+    /// A code for the state `status` describes, for a program to read. Each role has its own
+    /// set, chosen where it chooses the status. It is finer than `stage`.
+    pub status_code: &'static str,
     /// Whether the borrower accepted the terms, for the two parties that know: the originator
     /// and the borrower. A fund learns of a loan only once it is accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
