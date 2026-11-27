@@ -541,7 +541,8 @@ function Party({ view, role, submit, targets, Icon }) {
           <Eye size={17} />
           A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
           pays the principal into a private note for a recipient the originator and the borrower agreed on. It
-          recognizes the repayment by what the note holds, whoever sends it.
+          recognizes the repayment by what the note holds, whoever sends it. A fund and the borrower exchange no message
+          and do not pay each other by name: the originator stands between them.
         </div>
       )}
       <Loans
@@ -1189,13 +1190,13 @@ export default async function CreditDesk({ desk, example }) {
       {state && <Status state={state} roles={roles} all={desk === "network"} />}
       {view && desk === "originator" && <Originator view={view.originator} submit={submit} example={example} />}
       {view && desk === "fund" && (
-        <Party view={view.creditor} role="creditor" submit={submit} targets={["borrower", "investor"]} Icon={Layers} />
+        <Party view={view.creditor} role="creditor" submit={submit} targets={["investor"]} Icon={Layers} />
       )}
       {view && desk === "investor" && (
-        <Party view={view.investor} role="investor" submit={submit} targets={["borrower", "creditor"]} Icon={Layers} />
+        <Party view={view.investor} role="investor" submit={submit} targets={["creditor"]} Icon={Layers} />
       )}
       {view && desk === "borrower" && (
-        <Party view={view.borrower} role="borrower" submit={submit} targets={["creditor", "investor"]} Icon={Wallet} />
+        <Party view={view.borrower} role="borrower" submit={submit} targets={[]} Icon={Wallet} />
       )}
       {state?.undelivered > 0 && (
         <div className="notice" role="status">
