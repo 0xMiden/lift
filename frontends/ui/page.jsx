@@ -14,6 +14,7 @@ import {
 import { participantApi } from "./api";
 import { Brand } from "./brand";
 import { Operation, Refresh } from "./controls";
+import { AccountLink, TransactionLink } from "./midenscan";
 
 const roles = {
   scd: {
@@ -108,8 +109,12 @@ function Fact({ label, children }) {
     </div>
   );
 }
-function Identifier({ value }) {
-  return <code className="identifier">{value}</code>;
+function Receipt({ value }) {
+  // Reserve receipts contain a note ID. The other receipts identify a confirmed transaction.
+  const match = value.match(/^(settlement|fidc-claim|borrower-claim|refund) (0x[0-9a-f]{64}) block (\d+)$/i);
+  if (!match) return value;
+  const [, operation, transaction, block] = match;
+  return <>{operation} <TransactionLink value={transaction} label={transaction} /> block {block}</>;
 }
 
 function Agreement({ loan, role, submit }) {
@@ -163,31 +168,31 @@ function Agreement({ loan, role, submit }) {
         </summary>
         <dl className="details">
           <Fact label="CCB identifier">
-            <Identifier value={id} />
+            <code className="identifier">{id}</code>
           </Fact>
           <Fact label="CCB issuer">
-            <Identifier value={loan.issuer} />
+            <AccountLink value={loan.issuer} />
           </Fact>
           {loan.fund && (
             <Fact label="FIDC account">
-              <Identifier value={loan.fund} />
+              <AccountLink value={loan.fund} />
             </Fact>
           )}
           {loan.debtor && (
             <Fact label="Debtor account">
-              <Identifier value={loan.debtor} />
+              <AccountLink value={loan.debtor} />
             </Fact>
           )}
           {loan.originator && (
             <Fact label="SCD account">
-              <Identifier value={loan.originator} />
+              <AccountLink value={loan.originator} />
             </Fact>
           )}
           {loan.installment && <Fact label="Single installment">{money(loan.installment)}</Fact>}
           {loan.acceptBefore != null && (
             <Fact label="Accept before block">{quantity.format(loan.acceptBefore)}</Fact>
           )}
-          {loan.receipt && <Fact label="Latest receipt">{loan.receipt}</Fact>}
+          {loan.receipt && <Fact label="Latest receipt"><Receipt value={loan.receipt} /></Fact>}
         </dl>
       </details>
       <Operation submit={submit} id={id} command={command} label={canAct ? label : null} />
@@ -223,7 +228,7 @@ function Tracking({ tracking }) {
                 </span>
                 <div>
                   <h3>{money(holder.balance)}</h3>
-                  <Identifier value={holder.account} />
+                  <AccountLink value={holder.account} />
                 </div>
               </div>
             ))}
@@ -255,13 +260,14 @@ function Tracking({ tracking }) {
                     {money(note.amount)} {note.minted ? "issued" : "sent"}
                   </h3>
                   <code className="identifier">
-                    {short(note.sender)} → {note.spentBy ? short(note.spentBy) : "not yet claimed"}
+                    <AccountLink value={note.sender} label={short(note.sender)} /> →{" "}
+                    {note.spentBy ? <AccountLink value={note.spentBy} label={short(note.spentBy)} /> : "not yet claimed"}
                   </code>
                 </div>
                 <span className="block">
-                  {note.spentBy
-                    ? `Claimed in block ${quantity.format(note.spentBlock)}`
-                    : `Open since block ${quantity.format(note.block)}`}
+                  {note.spentBy ? (
+                    <TransactionLink value={note.transaction} label={`Claimed in block ${quantity.format(note.spentBlock)}`} />
+                  ) : `Open since block ${quantity.format(note.block)}`}
                 </span>
               </div>
             ))}
@@ -355,7 +361,7 @@ export default async function Desk({ role }) {
               {issuer ? "Issuer details" : "Account details"}
             </h2>
             <dl>
-              <Fact label="Account ID">{data ? <Identifier value={data.account} /> : "—"}</Fact>
+              <Fact label="Account ID">{data ? <AccountLink value={data.account} /> : "—"}</Fact>
               <Fact label="Confirmed block">{data ? quantity.format(data.block) : "—"}</Fact>
               {data?.maxSupply && <Fact label="Supply limit">{money(data.maxSupply)}</Fact>}
               {data?.tracking && (
@@ -396,7 +402,7 @@ export default async function Desk({ role }) {
                   </span>
                   <div>
                     <h3>Issuer transaction</h3>
-                    <Identifier value={tx.id} />
+                    <TransactionLink value={tx.id} />
                   </div>
                   <span className="block">Block {quantity.format(tx.block)}</span>
                 </div>

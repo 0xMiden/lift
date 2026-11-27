@@ -29,10 +29,16 @@ services:
       - --data-directory=/data/ntx-builder
     environment:
       MIDEN_NODE_NTX_BUILDER_RPC_AUTH_HEADER_VALUE: ${LIFT_OPERATOR_TOKEN:?}
-  # Midenscan has no release for the `next` block format yet; these are the newest published images.
+  # Gateway's released indexer cannot decode the node's `next` blocks.
   explorer-indexer:
-    image: docker.io/gatewayfm/midenscan-indexer:v0.18.1@sha256:83bbe18631af2528e7a50d6ebbf590b21f4df1487a7111778ee46eeaf9e958ca
+    build: { context: ./explorer }
+    image: ${COMPOSE_PROJECT_NAME}-midenscan-indexer
+    pull_policy: never
   explorer-migration:
     image: docker.io/gatewayfm/midenscan-db-migration:v0.8.7@sha256:5092e8c7b0e9c682163917da5fb97f7696eb4338057f6033b34d301acb3f2091
   explorer-backend:
     image: docker.io/gatewayfm/midenscan-backend:v0.8.7@sha256:5e47a109f3a76bbc85aa7a7ad1401858dc634df1dafa5e56552f426d995612bb
+  explorer-frontend:
+    image: docker.io/gatewayfm/midenscan-frontend:v0.8.10@sha256:150d48c8a37e3ee55b06ec8d1eeaff910fb42c3e0ad42656190d6531424b449a
+    environment:
+      SERVER_GRAPHQL_URL: http://explorer-backend:8199/graphql

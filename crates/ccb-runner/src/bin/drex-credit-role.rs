@@ -1,9 +1,8 @@
 //! One role of the credit demo as a backend of its own, holding only that role's keys.
 //!
 //! `bootstrap` prepares a role in its volume, `provision` funds the enrolled wallets and hands
-//! out the directory of contacts, `serve` runs a role's API, and `observe` serves what anyone
-//! reads from the chain. `check-forgery` shows that a peer rejects a message this role may not
-//! send.
+//! out the directory of contacts, and `serve` runs a role's API.
+//! `check-forgery` shows that a peer rejects a message this role may not send.
 use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::Result;
@@ -71,18 +70,6 @@ enum Command {
         #[arg(long, default_value = "0.0.0.0:57331")]
         listen: SocketAddr,
     },
-    /// Serve what anyone reads from the chain, without any key. Reads the RPC address from
-    /// LIFT_RPC_URL.
-    Observe {
-        /// The chain and the public stablecoin faucet, from the provisioner.
-        #[arg(long)]
-        public: PathBuf,
-        /// Directory for the API token of the observer's own desk.
-        #[arg(long)]
-        state: PathBuf,
-        #[arg(long, default_value = "0.0.0.0:57331")]
-        listen: SocketAddr,
-    },
     /// Call this role's own API with its own token, from inside its container.
     Call {
         #[arg(long)]
@@ -134,11 +121,6 @@ async fn main() -> Result<()> {
             state,
             listen,
         } => web::serve(&role, &rpc, &state, listen).await,
-        Command::Observe {
-            public,
-            state,
-            listen,
-        } => web::observe(&public, &state, listen).await,
         Command::Call {
             state,
             method,

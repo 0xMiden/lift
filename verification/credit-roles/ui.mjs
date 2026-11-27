@@ -14,7 +14,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 const [base, out] = process.argv.slice(2);
-const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, network: 3127, recovery: 3128 };
+const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
 const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const chrome = spawn(binary, [
@@ -40,7 +40,9 @@ const js = async (expression) => {
   return r.result.result.value;
 };
 await send("Page.enable");
-const address = (desk) => (base.includes("{desk}") ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
+const publicMode = base.includes("{desk}");
+const address = (desk) => (publicMode ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
+const explorerOrigin = new URL(publicMode ? address("network") : "http://explorer.localhost:3127").origin;
 const password = process.env.CREDIT_DESK_PASSWORD;
 // Open a desk. Where a desk asks for it, sign in and take its seat. The seat of a desk the walk
 // left frees itself after a while, so the walk signs in again when it comes back.
@@ -148,7 +150,7 @@ const untilCard = async (what, principal, pattern) => {
 };
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
 try {
-  const titles = { originator: "Originator", fund: "Fund (creditor)", investor: "Second investor", borrower: "Borrower", authority: "Stablecoin authority", holder: "Account holder", network: "Network", recovery: "Recovery account" };
+  const titles = { originator: "Originator", fund: "Fund (creditor)", investor: "Second investor", borrower: "Borrower", authority: "Stablecoin authority", holder: "Account holder", recovery: "Recovery account" };
   for (const [desk, title] of Object.entries(titles)) {
     await open(desk);
     const page = await text();
@@ -324,11 +326,16 @@ try {
   await until("authority's table adds up to the supply after the seizure", /Adds up/);
   await shot("authority-seizure");
 
-  await open("network");
-  const network = await text();
-  expect("the network desk reads blocks with no key", /This desk has no key/.test(network) && /Public note \((MINT|BURN)\)/.test(network) && /Private note/.test(network));
-  expect("the network desk shows no message and no terms", !/terms|acceptance|Principal/i.test(network.replace(/Terms, amounts, recipients[^.]*\./, "")));
-  await shot("network");
+  await open("holder");
+  const links = await js(`Array.from(document.links, (link) => ({ href: link.href, target: link.target, text: link.textContent.trim() }))`);
+  const account = links.find(({ href }) => new URL(href).pathname.startsWith("/account/"));
+  expect("the holder's account ID links to Midenscan",
+    account?.target === "_blank" && account.href === `${explorerOrigin}/account/${account.text}`);
+  if (!publicMode) {
+    await send("Page.navigate", { url: account.href });
+    await until("Midenscan loads the holder's account ID", /Account ID/, 90);
+    await shot("midenscan-account");
+  }
   console.log("ui passed");
 } finally {
   ws.close(); chrome.kill();

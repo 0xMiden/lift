@@ -32,7 +32,8 @@ summary {
   cursor: pointer;
 }
 button:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+.explorer-link:focus-visible {
   outline: 3px solid #289579;
   outline-offset: 4px;
 }
@@ -141,6 +142,12 @@ main {
   line-height: 1.14;
   font-weight: 570;
   margin: 0;
+}
+.explorer-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--green);
+  text-underline-offset: 0.15em;
 }
 h2,
 h3,

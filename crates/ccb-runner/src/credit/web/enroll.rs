@@ -45,8 +45,6 @@ const CONTACT: &str = "contact.json";
 const FUNDING: &str = "funding.bin";
 const STABLECOIN: &str = "stablecoin.txt";
 const DIRECTORY: &str = "directory.json";
-/// What the keyless observer is given: the chain and the public stablecoin faucet.
-pub(super) const PUBLIC: &str = "public.json";
 const STABLECOIN_FAUCET: &str = "stablecoin-faucet.id";
 const STARTING_DONE: &str = "starting-balances.done";
 
@@ -263,16 +261,6 @@ pub async fn provision(
     for role in Role::ALL {
         save_enrollment(&enrollments.join(role.name()).join(DIRECTORY), &bytes)?;
     }
-    // the observer gets no contact: only the chain and the public faucet
-    let public = serde_json::json!({
-        "genesis": directory.genesis,
-        "stablecoin": directory.stablecoin,
-        "firstBlock": first_block,
-    });
-    save_enrollment(
-        &enrollments.join("observer").join(PUBLIC),
-        &serde_json::to_vec_pretty(&public)?,
-    )?;
     println!("funded and enrolled {} roles", Role::ALL.len());
     Ok(())
 }

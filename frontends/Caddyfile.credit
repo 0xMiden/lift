@@ -1,6 +1,6 @@
-# The HTTPS front door of the credit demo's desks: one hostname per desk under
-# CREDIT_PUBLIC_DOMAIN, each proxied to that desk's own container. Caddy obtains and renews the
-# certificates by itself (HTTP-01 on port 80) and redirects HTTP to HTTPS.
+# The credit demo's HTTPS front door gives each desk and Midenscan its own hostname under
+# CREDIT_PUBLIC_DOMAIN. Caddy obtains and renews the certificates (HTTP-01 on port 80)
+# and redirects HTTP to HTTPS.
 #
 # CREDIT_CADDY_OPTIONS goes into the global options: `email you@example.org` registers an ACME
 # account, which also lets Caddy fall back to ZeroSSL when Let's Encrypt refuses, and
@@ -63,5 +63,21 @@ recovery.{$CREDIT_PUBLIC_DOMAIN} {
 }
 
 network.{$CREDIT_PUBLIC_DOMAIN} {
-	import desk credit-observer-web
+	basic_auth argon2id Midenscan {
+		viewer {$CREDIT_EXPLORER_AUTH_HASH}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Referrer-Policy no-referrer
+	}
+	handle /graphql* {
+		reverse_proxy explorer-backend:8199 {
+			header_up -Authorization
+		}
+	}
+	handle {
+		reverse_proxy explorer-frontend:3000 {
+			header_up -Authorization
+		}
+	}
 }

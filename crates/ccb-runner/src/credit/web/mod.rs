@@ -25,7 +25,6 @@ mod codec;
 mod enroll;
 mod fund;
 mod messages;
-mod observer;
 mod originator;
 mod role;
 mod transport;
@@ -72,7 +71,6 @@ use self::{
 };
 pub use self::{
     enroll::{bootstrap, provision},
-    observer::observe,
     role::{call, check_forgery, serve},
 };
 use super::{Event, Net, Stablecoin};
