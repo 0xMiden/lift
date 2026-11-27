@@ -533,7 +533,11 @@ try {
 
   await open("holder");
   const links = await js(`Array.from(document.links, (link) => ({ href: link.href, target: link.target, text: link.textContent.trim() }))`);
-  const account = links.find(({ href }) => new URL(href).pathname.startsWith("/account/"));
+  // the one that shows the whole ID: a transaction card links the account too, under a short one
+  const account = links.find(({ href, text }) => new URL(href).pathname.startsWith("/account/") && /^0x[0-9a-f]{30}$/.test(text));
+  expect("the holder's transaction cards link their transaction and its account to Midenscan too",
+    links.some(({ href, target }) => target === "_blank" && href.startsWith(`${explorerOrigin}/tx/0x`)) &&
+    links.some(({ href, text }) => href.startsWith(`${explorerOrigin}/account/0x`) && text.includes("…")));
   expect("the holder's account ID links to Midenscan",
     account?.target === "_blank" && account.href === `${explorerOrigin}/account/${account.text}`);
   if (!publicMode) {
