@@ -99,4 +99,26 @@ test("the credit desks render the reported transaction history", async (t) => {
     assert.doesNotMatch(network.text, /43,127|Send a confidential payment/i);
     assert.match((await page("/fund?view=business")).text, /43,127 stablecoins/);
   });
+
+  await t.test("transaction notes and vault changes keep every stablecoin unit", async () => {
+    const asset = { asset: "token", faucet: "0xfaucet" };
+    const lower = "9007199254740992";
+    const higher = "9007199254740993";
+    const vault = { ...asset, before: lower, after: higher };
+    const record = {
+      seq: 1, step: payment.id, kind: "own", id: "0xpayment", block: 42, inputs: [],
+      account: { id: desk.account, details: "full", before: {}, after: {}, vault: [vault] },
+      outputs: [{ id: "0xnote", noteType: "public", known: "full", assets: [{ ...asset, amount: higher }] }],
+    };
+    state.results = [payment];
+    desk.transactions = [record];
+    let { text } = await page();
+    assert.match(text, /9,007,199,254,740,993 stablecoins/);
+    assert.match(text, /stablecoins: 9,007,199,254,740,993 \(\+1\)/);
+    Object.assign(vault, { before: higher, after: lower });
+    assert.match((await page()).text, /stablecoins: 9,007,199,254,740,992 \([−-]1\)/);
+    const facts = { actor: "creditor", target: "investor", amount: Number(higher), amountExact: higher };
+    state.results = [{ ...payment, facts }];
+    assert.match((await page("/fund?view=business")).text, /9,007,199,254,740,993 stablecoins sent/);
+  });
 });

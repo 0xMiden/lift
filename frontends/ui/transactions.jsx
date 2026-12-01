@@ -31,7 +31,7 @@ const UNKNOWN = "unknown to this desk";
 
 function assetText(asset) {
   if (asset.asset === "nft") return "bond (NFT)";
-  const amount = asset.amount == null ? "" : quantity.format(Number(asset.amount)) + " ";
+  const amount = asset.amount == null ? "" : quantity.format(BigInt(asset.amount)) + " ";
   return amount + (asset.asset === "fee" ? "fee asset" : "stablecoins");
 }
 function assetsText(note) {
@@ -113,10 +113,10 @@ function vaultLine(change, after) {
   const name = change.asset === "nft" ? "bond (NFT)" : change.asset === "fee" ? "fee asset" : "stablecoins";
   const value = after ? change.after : change.before;
   if (change.asset === "nft") return `${name}: ${value == null ? "not held" : "held"}`;
-  const amount = Number(value ?? 0);
+  const amount = BigInt(value ?? 0);
   if (!after) return `${name}: ${quantity.format(amount)}`;
-  const delta = amount - Number(change.before ?? 0);
-  return `${name}: ${quantity.format(amount)} (${delta >= 0 ? "+" : "−"}${quantity.format(Math.abs(delta))})`;
+  const delta = amount - BigInt(change.before ?? 0);
+  return `${name}: ${quantity.format(amount)} (${delta >= 0n ? "+" : "−"}${quantity.format(delta < 0n ? -delta : delta)})`;
 }
 
 // The account before or after the transaction.

@@ -268,7 +268,8 @@ function settled(step) {
 }
 // A finished step in business words: its label, how it ended, what it did and how it settled.
 export function stepSummary(step) {
-  const facts = step.facts ?? {};
+  let facts = step.facts ?? {};
+  if (facts.amountExact != null) facts = { ...facts, amount: BigInt(facts.amountExact) };
   const action = (step.code ?? step.action ?? "").split(".")[0];
   let message;
   if (step.outcome === "rejected") message = refused[facts.rejectionCode] ?? refused.other;

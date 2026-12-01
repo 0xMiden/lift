@@ -65,6 +65,7 @@ fn shape<'a>(records: impl Iterator<Item = &'a TxRecord>, messages: usize) -> Sh
 /// The values a step's message names, as the request holds them. The blocks and transactions
 /// are added when the step finishes.
 pub(super) fn facts(request: &Request) -> Value {
+    const JS_MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
     let mut facts = json!({"actor": request.actor.name()});
     if let Some(target) = request.target {
         facts["target"] = json!(target.name());
@@ -74,6 +75,9 @@ pub(super) fn facts(request: &Request) -> Value {
     }
     if request.amount > 0 {
         facts["amount"] = json!(request.amount);
+        if request.amount > JS_MAX_SAFE_INTEGER {
+            facts["amountExact"] = json!(request.amount.to_string());
+        }
     }
     if request.action == Action::ProposeLoan {
         facts["interestPercent"] = json!(request.percent);
@@ -270,7 +274,52 @@ pub(super) fn attach(state: &mut Value, transactions: Vec<TxRecord>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        Params,
+        views::{CustomerView, Phase, Snapshot},
+    };
     use super::{super::super::record::tests::sample, *};
+
+    #[test]
+    fn a_confirmed_freeze_preserves_amounts_beyond_javascript_safe_integers() {
+        let mut snapshot = Snapshot {
+            phase: Phase::Ready,
+            ..Snapshot::default()
+        };
+        snapshot.authority.customers.push(CustomerView {
+            role: Role::Holder,
+            account: String::new(),
+            public_balance: Some(9_007_199_254_740_993),
+            blocked: false,
+            frozen: 0,
+            confiscated: 0,
+            balance: None,
+            in_transit: None,
+        });
+        let log = Log::default();
+        log.push(sample(1, "own", "0xauthority"));
+        for (amount, exact) in [
+            (9_007_199_254_740_991, None),
+            (9_007_199_254_740_992, Some("9007199254740992")),
+            (9_007_199_254_740_993, Some("9007199254740993")),
+        ] {
+            let request = Action::Freeze
+                .request(
+                    &snapshot,
+                    &Params {
+                        target: Some(Role::Holder.name().into()),
+                        amount: Some(amount),
+                        ..Params::default()
+                    },
+                )
+                .unwrap();
+            let info = StepInfo::finish(1, "freeze", "confirmed", facts(&request), &log, 0);
+            let wire = serde_json::to_value(info).unwrap();
+            let facts = &wire["facts"];
+            assert_eq!(facts["amount"].as_u64(), Some(amount));
+            assert_eq!(facts.get("amountExact"), exact.map(Value::from).as_ref());
+        }
+    }
 
     fn ids(records: &[TxRecord]) -> Vec<(u64, &'static str, &str)> {
         records
