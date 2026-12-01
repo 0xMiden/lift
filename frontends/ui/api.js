@@ -8,6 +8,8 @@ async function authorization() {
   return { Authorization: `Bearer ${(await readFile(file, "utf8")).trim()}` };
 }
 
+export class MissingReceiptError extends Error {}
+
 export async function participantApi(path, method = "GET") {
   const base = process.env.PARTICIPANT_API_URL;
   if (!base) throw new Error("Set PARTICIPANT_API_URL to connect this app to its backend.");
@@ -22,10 +24,9 @@ export async function participantApi(path, method = "GET") {
       signal: AbortSignal.timeout(method === "GET" ? 20_000 : 420_000),
     });
   } catch {
-    throw new Error(
-      method === "GET"
-        ? "The participant API could not be reached."
-        : "The API did not return a receipt. Refresh to check the operation before retrying.",
+    if (method === "GET") throw new Error("The participant API could not be reached.");
+    throw new MissingReceiptError(
+      "The API did not return a receipt. Refresh to check the operation before retrying.",
     );
   }
   if (!response.ok) {

@@ -16,7 +16,7 @@ import {
   Mail,
   Wallet,
 } from "lucide-react";
-import { participantApi } from "./api";
+import { MissingReceiptError, participantApi } from "./api";
 import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
 import BusinessDesk, { BusinessStatus } from "./business";
@@ -1198,6 +1198,9 @@ export default async function CreditDesk({ desk, example }) {
     try {
       await participantApi(`/actions/${action}?${params}`, "POST");
     } catch (cause) {
+      if (cause instanceof MissingReceiptError) {
+        return { ok: false, unconfirmed: true, message: "Submission unconfirmed. Refresh to check the operation before retrying." };
+      }
       // the backend's answer is in its own words, which the business view does not show
       return { ok: false, message: plain ? refusal(cause.message) : cause.message };
     }

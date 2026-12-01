@@ -18,9 +18,100 @@
 //
 //   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… \
 //     node ui.mjs 'https://{desk}.203-0-113-7.sslip.io' <directory>
+//   node ui.mjs --receipt  (local action and form fixture)
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+async function checkReceipts() {
+  const frontends = new URL("../../frontends/", import.meta.url);
+  const ui = fileURLToPath(new URL("ui/", frontends));
+  const require = createRequire(new URL("package.json", frontends));
+  const babel = require("next/dist/compiled/babel/core");
+  const reactPreset = require("next/dist/compiled/babel/preset-react");
+  const commonjs = require("next/dist/compiled/babel/plugin-transform-modules-commonjs");
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  let access = { mode: "open" };
+  let result;
+
+  // Load the desk and its form without a Next server. Supply the seat and the client's action state.
+  const load = Module._load;
+  Module._load = function (id, parent, isMain) {
+    if (id === "server-only") return {};
+    if (parent?.filename === ui + "credit.jsx" && id === "./seat") return { standing: () => access };
+    if (parent?.filename === ui + "controls.jsx" && id === "react") {
+      return { ...React, useActionState: (submit) => [result, submit, false] };
+    }
+    return load.call(this, id, parent, isMain);
+  };
+  const js = Module._extensions[".js"];
+  Module._extensions[".js"] = Module._extensions[".jsx"] = (mod, filename) => {
+    if (!filename.startsWith(ui)) return js(mod, filename);
+    const { code } = babel.transformSync(readFileSync(filename, "utf8"), {
+      filename, babelrc: false, configFile: false, presets: [[reactPreset, { runtime: "automatic" }]], plugins: [commonjs],
+    });
+    mod._compile(code, filename);
+  };
+  Module._extensions[".css"] = (mod) => { mod.exports = {}; };
+  Module._extensions[".png"] = (mod) => { mod.exports = { src: "/fixture.png", width: 72, height: 72 }; };
+
+  for (const key of Object.keys(process.env)) {
+    if (/^(CREDIT_|PARTICIPANT_API_)/.test(key)) delete process.env[key];
+  }
+  process.env.PARTICIPANT_API_URL = "http://receipt.invalid";
+  const CreditDesk = require(ui + "credit.jsx").default;
+  const { Step } = require(ui + "controls.jsx");
+  const creditor = { balance: 1000, actions: [], loans: [], unclaimed: [], sync: { block: 10 }, transactions: [] };
+  const state = { service: "credit-demo", phase: "ready", roles: { creditor }, results: [], log: [] };
+  let posts = 0;
+  globalThis.fetch = async (url, { method }) => {
+    if (method === "GET") return Response.json(state);
+    assert.equal(url.pathname, "/actions/pay");
+    posts++;
+    if (url.searchParams.get("amount") === "2") throw new Error("Missing fixture receipt");
+    return new Response("The amount must be between 1 and 1000, not 1001.", { status: 400 });
+  };
+
+  for (const view of ["business", "advanced"]) {
+    access = { mode: "open" };
+    const page = await CreditDesk({ desk: "fund", example: { view } });
+    const submit = page.props.children.find((child) => child?.props?.submit).props.submit;
+    const form = new FormData();
+    form.set("$action", "pay");
+    const inline = () => renderToStaticMarkup(React.createElement(Step, { submit, name: "pay", label: "Send" }));
+
+    form.set("amount", "2");
+    result = await submit(null, form);
+    assert.match(result.message, /refresh to check the operation before retrying/i, `${view} missing receipt`);
+    assert.equal(result.unconfirmed, true);
+    assert.match(inline(), /role="status" class="hint">Submission unconfirmed\. Refresh to check the operation before retrying\./);
+
+    form.set("amount", "1001");
+    result = await submit(null, form);
+    assert.equal(result.message, view === "business"
+      ? "The amount must be between 1 and 1,000."
+      : "The amount must be between 1 and 1000, not 1001.");
+    assert.match(inline(), /role="status" class="error">The amount must be between 1 and [\d,]+/);
+
+    access = { mode: "signin" };
+    result = await submit(null, form);
+    assert.match(inline(), /role="status" class="error">Sign in at this desk first\./);
+    access = { mode: "occupied", by: "Alice" };
+    result = await submit(null, form);
+    assert.match(inline(), /role="status" class="error">This desk is in use by Alice\./);
+  }
+  assert.equal(posts, 4, "only the visitor with desk access submits to the backend");
+  console.log("Receipt and refusal feedback passed in both views");
+}
+
 const [base, out] = process.argv.slice(2);
+if (base === "--receipt") {
+  await checkReceipts();
+  process.exit(0);
+}
 const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
 const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";

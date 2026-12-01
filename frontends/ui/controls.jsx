@@ -75,7 +75,7 @@ export function Step({ submit, name, label, fields, reason, secondary, children,
       ))}
       {reason && <span className="hint">{reason}</span>}
       {!pending && result && !result.ok && (
-        <span role="status" className="error">
+        <span role="status" className={result.unconfirmed ? "hint" : "error"}>
           {result.message}
         </span>
       )}
