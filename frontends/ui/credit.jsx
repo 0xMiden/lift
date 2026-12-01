@@ -1019,7 +1019,7 @@ async function load() {
   }
 }
 
-function Shell({ desk, name, online, synced, seat, gated, view, query, children }) {
+function Shell({ desk, name, online, synced, stale, seat, gated, view, query, children }) {
   const words = view === "business" ? business : advanced;
   return (
     // the desk's colour, for everything inside: the band, the hero, the buttons
@@ -1038,9 +1038,9 @@ function Shell({ desk, name, online, synced, seat, gated, view, query, children 
             {gated
               ? "Not signed in"
               : online
-                ? synced == null
+                ? synced == null && !stale
                   ? "Connected"
-                  : words.connection(synced)
+                  : words.connection(synced, stale)
                 : "Disconnected"}
           </span>
           {seat?.name && (
@@ -1211,9 +1211,11 @@ export default async function CreditDesk({ desk, example }) {
   const view_ = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
   // each role's backend state follows the chain by itself; the page says how far it got
   const syncs = view_ ? roles.map((role) => view_[role]?.sync).filter(Boolean) : [];
-  const synced = syncs.length ? Math.min(...syncs.map((sync) => sync.block)) : (view_?.network?.block ?? null);
+  const blocks = syncs.map((sync) => sync.block).filter((block) => block != null);
+  const synced = blocks.length ? Math.min(...blocks) : (view_?.network?.block ?? null);
+  const stale = syncs.some((sync) => sync.error);
   return (
-    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} seat={{ ...access, leave: exit }} view={view} query={example}>
+    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} stale={stale} seat={{ ...access, leave: exit }} view={view} query={example}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
@@ -1257,7 +1259,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
         .map((sync) => (
           <div className="notice failed" role="alert" key={sync.error}>
             <CircleAlert size={17} />
-            This desk could not sync with the chain and shows its state at block {quantity.format(sync.block)}: {sync.error}
+            This desk could not sync with the chain. {sync.block != null && `Last known block ${quantity.format(sync.block)}. `}{sync.error}
           </div>
         ))}
       {state && <Status state={state} roles={roles} all={all} />}

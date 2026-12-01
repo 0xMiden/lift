@@ -121,4 +121,20 @@ test("the credit desks render the reported transaction history", async (t) => {
     state.results = [{ ...payment, facts }];
     assert.match((await page("/fund?view=business")).text, /9,007,199,254,740,993 stablecoins sent/);
   });
+
+  await t.test("a failed refresh preserves the last block and shows that the desk is stale", async () => {
+    desk.sync = { block: 42, error: "The latest refresh is pending." };
+    const business = await page("/fund?view=business");
+    assert.doesNotMatch(business.text, /Up to date/i);
+    assert.match(business.text, /out of date|stale|last (?:synced|updated)|catching up/i);
+    const advanced = await page();
+    assert.doesNotMatch(advanced.text, /Synced at block 42/i);
+    assert.match(advanced.text, /last (?:synced|updated)[^.!]{0,40}42|42[^.!]{0,40}(?:stale|out of date)/i);
+    desk.sync = { error: "Waiting for the first block." };
+    const noBlock = await page();
+    assert.match(noBlock.text, /Out of date/i);
+    assert.doesNotMatch(noBlock.text, /block NaN/i);
+    desk.sync = { block: 42 };
+    assert.match((await page("/fund?view=business")).text, /Up to date/i);
+  });
 });
