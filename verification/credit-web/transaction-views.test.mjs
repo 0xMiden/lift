@@ -20,7 +20,7 @@ function visible(html) {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
-test("the credit desk distinguishes unreported transaction counts from observed counts", async (t) => {
+test("the credit desks render the reported transaction history", async (t) => {
   const payment = { role: "creditor", action: "pay", label: "Send stablecoins", message: "Payment accepted by the fund.", outcome: "confirmed", startedAt: 1, finishedAt: 2 };
   const desk = {
     account: "0x" + "1".repeat(30), balance: 7, autoClaim: false, sync: { block: 42 }, loans: [], unclaimed: [],
@@ -48,11 +48,12 @@ test("the credit desk distinguishes unreported transaction counts from observed 
   const base = await listen(server);
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
-  async function page() {
-    const response = await fetch(base + "/fund?view=advanced");
+  async function page(path = "/fund?view=advanced") {
+    const response = await fetch(base + path);
     assert.equal(response.status, 200);
     const markup = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
-    return { text: visible(markup), hasBadge: markup.includes('class="pill tx-shape ') };
+    const settlement = markup.match(/<span class="settled">([^<]*)<\/span>/)?.[1];
+    return { text: visible(markup), hasBadge: markup.includes('class="pill tx-shape '), settlement };
   }
   const legacy = await page();
   assert.match(legacy.text, /Payment accepted by the fund/);
@@ -71,4 +72,20 @@ test("the credit desk distinguishes unreported transaction counts from observed 
     payment.shape = shape;
     assert.match((await page()).text, expected);
   }
+
+  await t.test("a registry-only retry refers back to the earlier request", async () => {
+    state.roles.originator = { loans: [], actions: [{ name: "propose-loan", available: true }], sync: { block: 42 } };
+    for (const [action, role, path] of [
+      ["issue-bond", "originator", "/originator?view=business"],
+      ["accept-repayment", "creditor", "/fund?view=business"],
+    ]) {
+      state.results = [{ ...payment, role, action, code: action + ".confirmed", shape: { transactions: 1, kinds: ["network"] } }];
+      const { text, settlement } = await page(path);
+      assert.match(settlement, /earlier|previous|already/i, action);
+      assert.doesNotMatch(settlement, /indivisible/i);
+      assert.doesNotMatch(text, /Repayment collected, with interest\./);
+    }
+    state.results = [{ ...payment, action: "fund-loan", code: "fund-loan.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
+    assert.match((await page("/fund?view=business")).settlement, /single, indivisible operation/);
+  });
 });

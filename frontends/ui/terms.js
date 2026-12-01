@@ -208,6 +208,7 @@ export const registerStatus = (status) =>
 // ================================================================================================
 
 // What a step did, from its `code` and `facts`.
+const registryOnly = (shape) => shape?.transactions === 1 && shape.kinds?.[0] === "network";
 const done = {
   "provision.confirmed": () => "The demo is ready.",
   "propose-loan.confirmed": (facts) =>
@@ -218,7 +219,8 @@ const done = {
     `${party(facts.actor)} holds the bond, and the principal is on its way to the recipient the originator named.`,
   "take-loan.confirmed": () => "The principal arrived in this account.",
   "repay.confirmed": () => "Principal plus interest sent. Only the holder of the bond can collect it.",
-  "accept-repayment.confirmed": () => "Repayment collected, with interest. The bond is cancelled.",
+  "accept-repayment.confirmed": (_, shape) =>
+    registryOnly(shape) ? "The registry cancelled the bond." : "Repayment collected, with interest. The bond is cancelled.",
   "offer-sale.confirmed": (facts) => `Bond offered to ${party(facts.target)} for ${units(facts.amount)} stablecoins.`,
   "buy-bond.confirmed": () => "Bond bought. The price was paid to the seller.",
   "pay.confirmed": (facts) =>
@@ -249,17 +251,19 @@ const refused = {
 function settled(step) {
   const shape = step.shape ?? {};
   const action = (step.code ?? "").split(".")[0];
-  if (step.outcome !== "confirmed") return null;
+  if (step.outcome !== "confirmed" || shape.transactions == null) return null;
   if (shape.transactions === 0) {
     return shape.messages > 0 ? "Agreed between the parties in signed messages; nothing was registered publicly." : null;
   }
-  if (action === "fund-loan") return "Bond received and loan paid out in a single, indivisible operation.";
-  if (action === "buy-bond") return "Bond received and price paid in a single, indivisible operation.";
-  if (action === "accept-repayment") {
+  if (registryOnly(shape)) return "The registry confirmed the earlier request.";
+  const own = shape.transactions === 1 && shape.kinds?.[0] === "own";
+  if (own && action === "fund-loan") return "Bond received and loan paid out in a single, indivisible operation.";
+  if (own && action === "buy-bond") return "Bond received and price paid in a single, indivisible operation.";
+  if (shape.second === "network" && action === "accept-repayment") {
     return "Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later.";
   }
   if (shape.second === "network") return "Requested; confirmed by the registry a moment later.";
-  if (shape.transactions === 1) return "Settled in a single, indivisible operation.";
+  if (own) return "Settled in a single, indivisible operation.";
   return null;
 }
 // A finished step in business words: its label, how it ended, what it did and how it settled.
@@ -270,7 +274,7 @@ export function stepSummary(step) {
   if (step.outcome === "rejected") message = refused[facts.rejectionCode] ?? refused.other;
   else if (step.outcome === "failed") {
     message = "This step could not be completed. The advanced view has the technical reason.";
-  } else message = done[step.code]?.(facts) ?? "Done.";
+  } else message = done[step.code]?.(facts, step.shape) ?? "Done.";
   return {
     label: actionLabel(action, facts.automatic),
     outcome: business.outcome[step.outcome] ?? step.outcome,
