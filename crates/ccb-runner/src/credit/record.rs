@@ -657,9 +657,15 @@ impl Log {
         records.push_back(record);
     }
 
+    /// Read the retained records, oldest first, while holding the log lock.
+    pub fn with_records<T>(&self, read: impl FnOnce(&VecDeque<TxRecord>) -> T) -> T {
+        read(&self.lock())
+    }
+
     /// Every record kept, oldest first.
+    #[cfg(test)]
     pub fn all(&self) -> Vec<TxRecord> {
-        self.lock().iter().cloned().collect()
+        self.with_records(|records| records.iter().cloned().collect())
     }
 }
 

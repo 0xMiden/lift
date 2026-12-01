@@ -3,7 +3,7 @@
 //! code, the values its message names and its shape, which says whether the step was one
 //! atomic transaction, two of which the network executed the second, or no transaction at all.
 
-use std::collections::BTreeSet;
+use std::collections::VecDeque;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -43,17 +43,21 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
-pub(super) fn shape(records: &[TxRecord], step: u64, messages: usize) -> Shape {
-    let of_step = || records.iter().filter(|record| record.step == step);
-    let kinds: Vec<_> = of_step()
-        .map(|record| record.kind)
-        .filter(|kind| *kind != "rejected")
-        .collect();
+fn shape<'a>(records: impl Iterator<Item = &'a TxRecord>, messages: usize) -> Shape {
+    let mut kinds = Vec::new();
+    let mut rejected = 0;
+    for record in records {
+        if record.kind == "rejected" {
+            rejected += 1;
+        } else {
+            kinds.push(record.kind);
+        }
+    }
     Shape {
         transactions: kinds.len(),
         second: (kinds == ["own", "network"]).then_some("network"),
         messages,
-        rejected: of_step().filter(|record| record.kind == "rejected").count(),
+        rejected,
         kinds,
     }
 }
@@ -179,44 +183,45 @@ impl StepInfo {
         log: &Log,
         messages: usize,
     ) -> Self {
-        let records = log.all();
-        let of_step = || records.iter().filter(|record| record.step == id);
         if !facts.is_object() {
             facts = json!({});
         }
-        facts["blocks"] = json!(of_step().filter_map(|tx| tx.block).collect::<Vec<_>>());
-        facts["transactions"] = json!(
-            of_step()
-                .filter_map(|tx| tx.id.as_deref())
-                .collect::<Vec<_>>()
-        );
-        if let Some(reason) = of_step().find_map(|tx| tx.rejection.as_deref()) {
-            facts["rejection"] = json!(reason);
-            facts["rejectionCode"] = json!(rejection_code(reason));
-        }
+        let shape = log.with_records(|records| {
+            let of_step = || records.iter().filter(|record| record.step == id);
+            facts["blocks"] = json!(of_step().filter_map(|tx| tx.block).collect::<Vec<_>>());
+            facts["transactions"] = json!(
+                of_step()
+                    .filter_map(|tx| tx.id.as_deref())
+                    .collect::<Vec<_>>()
+            );
+            if let Some(reason) = of_step().find_map(|tx| tx.rejection.as_deref()) {
+                facts["rejection"] = json!(reason);
+                facts["rejectionCode"] = json!(rejection_code(reason));
+            }
+            shape(of_step(), messages)
+        });
         Self {
             id,
             code: format!("{action}.{outcome}"),
             facts,
-            shape: shape(&records, id, messages),
+            shape,
         }
     }
 }
 
 /// The records one role may see where several roles share a process, newest first: the
 /// transactions of its own account, and those the network executed in a step the role started.
-/// `steps` are the ids of the steps the role started.
 pub(super) fn for_role(
-    records: &[TxRecord],
+    records: &VecDeque<TxRecord>,
     account: &str,
-    steps: &BTreeSet<u64>,
+    mut owns_step: impl FnMut(u64) -> bool,
 ) -> Vec<TxRecord> {
     records
         .iter()
         .rev()
         .filter(|record| {
             record.account.id == account
-                || (record.kind == "network" && record.step != 0 && steps.contains(&record.step))
+                || (record.kind == "network" && record.step != 0 && owns_step(record.step))
         })
         .take(SHOWN)
         .cloned()
@@ -224,18 +229,19 @@ pub(super) fn for_role(
 }
 
 /// Every record as anyone reads it from the chain, newest first.
-pub(super) fn public(records: &[TxRecord]) -> Vec<TxRecord> {
+pub(super) fn public(records: &VecDeque<TxRecord>) -> Vec<TxRecord> {
     records
         .iter()
         .rev()
-        .filter_map(TxRecord::public)
+        .filter(|record| record.kind != "rejected")
         .take(SHOWN)
+        .filter_map(TxRecord::public)
         .collect()
 }
 
 /// The newest records of a process that holds one role only.
 pub(super) fn newest(log: &Log) -> Vec<TxRecord> {
-    log.all().into_iter().rev().take(SHOWN).collect()
+    log.with_records(|records| records.iter().rev().take(SHOWN).cloned().collect())
 }
 
 /// The records as a role's state shows them. A fund is not told who borrows, and the repayment
@@ -277,7 +283,7 @@ mod tests {
     /// another role's transaction.
     #[test]
     fn a_role_sees_its_own_account_and_the_network_transactions_of_its_own_steps() {
-        let records = [
+        let records = VecDeque::from([
             // provisioning, which no role started
             sample(1, "own", "0xdistributor"),
             sample(1, "own", "0xcreditor"),
@@ -292,13 +298,18 @@ mod tests {
             sample(5, "network", "0xbond-faucet"),
             // outside any step
             sample(0, "network", "0xbond-faucet"),
-        ];
-        let originator = for_role(&records, "0xoriginator", &BTreeSet::from([2]));
+        ]);
+        let mut looked_up = Vec::new();
+        let originator = for_role(&records, "0xoriginator", |step| {
+            looked_up.push(step);
+            step == 2
+        });
         assert_eq!(
             ids(&originator),
             [(2, "network", "0xbond-faucet"), (2, "own", "0xoriginator")]
         );
-        let creditor = for_role(&records, "0xcreditor", &BTreeSet::from([3, 5]));
+        assert_eq!(looked_up, [5, 2, 1]);
+        let creditor = for_role(&records, "0xcreditor", |step| [3, 5].contains(&step));
         assert_eq!(
             ids(&creditor),
             [
@@ -309,7 +320,7 @@ mod tests {
             ]
         );
         // a role that started a step sees no other account's own transaction in it
-        let borrower = for_role(&records, "0xborrower", &BTreeSet::from([1, 2, 3, 4, 5]));
+        let borrower = for_role(&records, "0xborrower", |step| (1..=5).contains(&step));
         assert!(
             borrower
                 .iter()
@@ -320,9 +331,9 @@ mod tests {
             1
         );
         // a role that started nothing sees nothing of the others
-        assert!(for_role(&records, "0xinvestor", &BTreeSet::new()).is_empty());
+        assert!(for_role(&records, "0xinvestor", |_| false).is_empty());
         // and a step id of zero is no step
-        assert!(for_role(&records, "0xinvestor", &BTreeSet::from([0])).is_empty());
+        assert!(for_role(&records, "0xinvestor", |step| step == 0).is_empty());
     }
 
     #[test]
@@ -357,21 +368,36 @@ mod tests {
     }
 
     #[test]
-    fn a_role_sees_only_the_newest_records() {
-        let records: Vec<_> = (1..=SHOWN as u64 + 10)
-            .map(|step| sample(step, "own", "0xholder"))
-            .collect();
-        let shown = for_role(&records, "0xholder", &BTreeSet::new());
-        assert_eq!(shown.len(), SHOWN);
-        assert_eq!(shown[0].step, SHOWN as u64 + 10);
+    fn each_view_shows_only_its_newest_records() {
+        let log = Log::default();
+        for step in 1..=40 {
+            log.push(sample(step, "own", "0xholder"));
+        }
+        log.push(sample(41, "rejected", "0xcreditor"));
+        log.push(sample(42, "own", "0xcreditor"));
+
+        let steps =
+            |records: &[TxRecord]| records.iter().map(|record| record.step).collect::<Vec<_>>();
+        assert_eq!(steps(&newest(&log)), (13..=42).rev().collect::<Vec<_>>());
+        log.with_records(|records| {
+            let shown = for_role(records, "0xholder", |_| false);
+            assert_eq!(steps(&shown), (11..=40).rev().collect::<Vec<_>>());
+            let chain = public(records);
+            assert_eq!(
+                steps(&chain),
+                std::iter::once(42)
+                    .chain((12..=40).rev())
+                    .collect::<Vec<_>>()
+            );
+        });
     }
 
     #[test]
     fn the_network_view_holds_what_the_chain_holds() {
-        let records = [
+        let records = VecDeque::from([
             sample(1, "own", "0xcreditor"),
             sample(2, "rejected", "0xholder"),
-        ];
+        ]);
         let shown = public(&records);
         assert_eq!(ids(&shown), [(1, "own", "0xcreditor")]);
         assert_eq!(shown[0].account.details, "commitments");
@@ -381,20 +407,30 @@ mod tests {
 
     #[test]
     fn a_shape_says_how_many_transactions_a_step_took_and_who_executed_them() {
-        let records = [
+        let log = Log::default();
+        for record in [
             sample(1, "own", "0xcreditor"),
             sample(2, "own", "0xoriginator"),
-            sample(2, "network", "0xbond-faucet"),
             sample(3, "rejected", "0xholder"),
+            sample(2, "network", "0xbond-faucet"),
             sample(4, "network", "0xbond-faucet"),
-        ];
-        let json = |step, messages| serde_json::to_value(shape(&records, step, messages)).unwrap();
+            sample(2, "rejected", "0xoriginator"),
+        ] {
+            log.push(record);
+        }
+        let json = |step, messages| {
+            let info = StepInfo::finish(step, "pay", "confirmed", Value::Null, &log, messages);
+            serde_json::to_value(info.shape).unwrap()
+        };
         // one atomic transaction
         assert_eq!(json(1, 0), json!({"transactions": 1, "kinds": ["own"]}));
         // two transactions, the second by the network
         assert_eq!(
-            json(2, 0),
-            json!({"transactions": 2, "second": "network", "kinds": ["own", "network"]})
+            json(2, 1),
+            json!({
+                "transactions": 2, "second": "network", "kinds": ["own", "network"],
+                "messages": 1, "rejected": 1,
+            })
         );
         // nothing on-chain: the step only sent messages
         assert_eq!(
@@ -478,8 +514,12 @@ mod tests {
     fn a_finished_step_names_its_code_and_the_blocks_and_transactions_of_its_records() {
         let log = Log::default();
         log.push(sample(7, "own", "0xoriginator"));
-        log.push(sample(7, "network", "0xbond-faucet"));
         log.push(sample(8, "rejected", "0xholder"));
+        log.push(sample(9, "own", "0xcreditor"));
+        let mut network = sample(7, "network", "0xbond-faucet");
+        network.block = Some(13);
+        network.id = Some("0xnetwork".into());
+        log.push(network);
         let facts = json!({"actor": "originator", "loan": "0xloan"});
         let info = StepInfo::finish(7, "issue-bond", "confirmed", facts, &log, 0);
         assert_eq!(
@@ -490,8 +530,8 @@ mod tests {
                 "facts": {
                     "actor": "originator",
                     "loan": "0xloan",
-                    "blocks": [12, 12],
-                    "transactions": ["0xtx", "0xtx"],
+                    "blocks": [12, 13],
+                    "transactions": ["0xtx", "0xnetwork"],
                 },
                 "shape": {"transactions": 2, "second": "network", "kinds": ["own", "network"]},
             })
