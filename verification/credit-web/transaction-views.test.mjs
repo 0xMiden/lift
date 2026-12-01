@@ -53,7 +53,7 @@ test("the credit desks render the reported transaction history", async (t) => {
     assert.equal(response.status, 200);
     const markup = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
     const settlement = markup.match(/<span class="settled">([^<]*)<\/span>/)?.[1];
-    return { text: visible(markup), hasBadge: markup.includes('class="pill tx-shape '), settlement };
+    return { markup, text: visible(markup), hasBadge: markup.includes('class="pill tx-shape '), settlement };
   }
   const legacy = await page();
   assert.match(legacy.text, /Payment accepted by the fund/);
@@ -136,5 +136,26 @@ test("the credit desks render the reported transaction history", async (t) => {
     assert.doesNotMatch(noBlock.text, /block NaN/i);
     desk.sync = { block: 42 };
     assert.match((await page("/fund?view=business")).text, /Up to date/i);
+  });
+
+  await t.test("a rejected record distinguishes omitted inputs from an empty input list", async () => {
+    state.results = [{ ...payment, code: "pay.rejected", outcome: "rejected", shape: { transactions: 0, rejected: 1, kinds: [] } }];
+    const record = {
+      seq: 1, step: payment.id, kind: "rejected", rejection: "Example declined before execution.",
+      account: { id: desk.account, details: "full" }, inputs: [], outputs: [], omittedInputs: 2,
+    };
+    desk.transactions = [record];
+    const card = async () => {
+      const { markup } = await page();
+      const summary = markup.match(/<p class="sr-only">([\s\S]*?)<\/p>/)?.[1];
+      const inputs = markup.match(/class="tx-side tx-consumed"([\s\S]*?)class="tx-account"/)?.[1];
+      return [summary, inputs].map((section) => visible(section));
+    };
+    for (const section of await card()) {
+      assert.match(section, /2 input notes omitted/i);
+      assert.doesNotMatch(section, /no note/i);
+    }
+    delete record.omittedInputs;
+    for (const section of await card()) assert.match(section, /no note/i);
   });
 });

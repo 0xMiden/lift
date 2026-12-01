@@ -16,13 +16,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use miden_client::transaction::{TransactionRequest, TransactionResult};
+use miden_client::transaction::{RequestTransactionScript, TransactionRequest, TransactionResult};
 use miden_protocol::{
-    Word,
+    MAX_INPUT_NOTES_PER_TX, MAX_OUTPUT_NOTES_PER_TX, Word,
     account::{Account, AccountId},
     asset::Asset,
     block::SignedBlock,
-    note::{Note, NoteAttachments, NoteHeader, NoteMetadata, NoteScriptRoot, PartialNote},
+    note::{
+        Note, NoteAttachments, NoteHeader, NoteMetadata, NoteRecipient, NoteScriptRoot, PartialNote,
+    },
     transaction::{ExecutedTransaction, OutputNote, RawOutputNote, TransactionId},
 };
 use miden_standards::note::{NetworkNoteExt, StandardNote, TxFeeNote};
@@ -61,6 +63,9 @@ pub struct TxRecord {
     pub committed_at: u64,
     pub account: AccountSide,
     pub inputs: Vec<NoteSide>,
+    /// The number of request inputs left out when the request exceeds the protocol limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_inputs: Option<usize>,
     pub outputs: Vec<NoteSide>,
     /// The accounts whose public state the transaction read.
     pub foreign_accounts: Vec<String>,
@@ -367,21 +372,31 @@ fn partial_side(
 /// What a party's request tells about the transaction before it executes. The request is
 /// consumed by the execution, and an execution that is rejected returns nothing else.
 pub(crate) struct Pending {
-    /// The script of every recipient the request names, by the recipient's digest.
+    /// The scripts the request names, by recipient digest, up to the output limit.
     scripts: BTreeMap<Word, NoteScriptRoot>,
     foreign: Vec<String>,
-    inputs: Vec<Note>,
+    /// Full input notes or the number omitted when the request exceeds the input limit.
+    inputs: Result<Vec<Note>, usize>,
 }
 
 impl Pending {
     pub fn of(request: &TransactionRequest) -> Self {
-        let mut scripts: BTreeMap<_, _> = request
-            .expected_output_recipients()
-            .map(|recipient| (recipient.digest(), recipient.script().root()))
-            .collect();
-        for note in request.expected_output_own_notes() {
-            scripts.insert(note.recipient().digest(), note.script().root());
-        }
+        let inputs = request.input_notes();
+        let inputs = Self::capture_inputs(inputs.len(), || {
+            inputs.iter().map(|input| input.note().clone()).collect()
+        });
+        let own_outputs = match request.transaction_script() {
+            RequestTransactionScript::Generated {
+                own_output_notes, ..
+            } => own_output_notes.as_slice(),
+            _ => &[],
+        };
+        let scripts = Self::capture_scripts(
+            own_outputs
+                .iter()
+                .map(Note::recipient)
+                .chain(request.expected_output_recipients()),
+        );
         Self {
             scripts,
             foreign: request
@@ -389,12 +404,30 @@ impl Pending {
                 .keys()
                 .map(|id| id.to_hex())
                 .collect(),
-            inputs: request
-                .input_notes()
-                .iter()
-                .map(|input| input.note().clone())
-                .collect(),
+            inputs,
         }
+    }
+
+    fn capture_inputs(
+        count: usize,
+        capture: impl FnOnce() -> Vec<Note>,
+    ) -> Result<Vec<Note>, usize> {
+        if count > MAX_INPUT_NOTES_PER_TX {
+            return Err(count);
+        }
+        Ok(capture())
+    }
+
+    fn capture_scripts<'a>(
+        recipients: impl Iterator<Item = &'a NoteRecipient>,
+    ) -> BTreeMap<Word, NoteScriptRoot> {
+        let mut scripts = BTreeMap::new();
+        for recipient in recipients.take(MAX_OUTPUT_NOTES_PER_TX) {
+            scripts
+                .entry(recipient.digest())
+                .or_insert_with(|| recipient.script().root());
+        }
+        scripts
     }
 }
 
@@ -458,6 +491,7 @@ impl Frame<'_> {
             committed_at: now(),
             account,
             inputs: Vec::new(),
+            omitted_inputs: None,
             outputs: Vec::new(),
             foreign_accounts: Vec::new(),
             proof: None,
@@ -624,11 +658,15 @@ impl Frame<'_> {
             details: "full",
         };
         let mut record = self.record(step, "rejected", account);
-        record.inputs = pending
-            .inputs
-            .iter()
-            .map(|note| full_side(note, self.fee_faucet, None))
-            .collect();
+        match &pending.inputs {
+            Ok(inputs) => {
+                record.inputs = inputs
+                    .iter()
+                    .map(|note| full_side(note, self.fee_faucet, None))
+                    .collect();
+            }
+            Err(count) => record.omitted_inputs = Some(*count),
+        }
         record.foreign_accounts = pending.foreign.clone();
         record.rejection = Some(reason.chars().take(REASON_LENGTH).collect());
         record
@@ -832,6 +870,7 @@ pub(crate) mod tests {
                 details: "full",
             },
             inputs: vec![private("0xin")],
+            omitted_inputs: None,
             outputs: vec![private("0xout")],
             foreign_accounts: vec!["0xfaucet".into()],
             proof: Some(Proof {
@@ -841,6 +880,97 @@ pub(crate) mod tests {
             }),
             rejection: (kind == "rejected").then(|| "account is blocked".into()),
         }
+    }
+
+    #[test]
+    fn rejected_requests_omit_inputs_above_the_protocol_limit() -> anyhow::Result<()> {
+        use miden_protocol::testing::{
+            account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER},
+            noop_auth_component::NoopAuthComponent,
+        };
+        use miden_standards::testing::mock_account::MockAccountExt;
+
+        let frame = Frame {
+            seq: 2,
+            action: "claim",
+            label: "receiver-claims-notes",
+            fee_faucet: AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?,
+        };
+        let account = Account::mock(ACCOUNT_ID_SENDER, [NoopAuthComponent]);
+        for (count, omitted) in [
+            (0, None),
+            (MAX_INPUT_NOTES_PER_TX, None),
+            (MAX_INPUT_NOTES_PER_TX + 1, Some(MAX_INPUT_NOTES_PER_TX + 1)),
+        ] {
+            let mut captures = 0;
+            let pending = Pending {
+                inputs: Pending::capture_inputs(count, || {
+                    captures += 1;
+                    Vec::new()
+                }),
+                scripts: BTreeMap::new(),
+                foreign: Vec::new(),
+            };
+            let record = frame.rejected(9, account.id(), Some(&account), &pending, "declined");
+            assert_eq!(captures, usize::from(omitted.is_none()));
+            assert!(record.inputs.is_empty());
+            assert_eq!(record.omitted_inputs, omitted);
+            assert_eq!(record.rejection.as_deref(), Some("declined"));
+            assert_eq!(record.account.id, account.id().to_hex());
+            assert_eq!(record.account.before, Some(state_of(&account)));
+            let value = serde_json::to_value(record)?;
+            assert_eq!(
+                value.get("omittedInputs").and_then(|value| value.as_u64()),
+                omitted.map(|count| count as u64)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn request_capture_keeps_full_inputs_and_bounded_output_scripts() -> anyhow::Result<()> {
+        use miden_client::transaction::TransactionRequestBuilder;
+        use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+
+        let note = Note::mock_noop(Word::empty());
+        let own = Note::mock_noop(Word::from([1u32; 4]));
+        let expected = Note::mock_noop(Word::from([2u32; 4]));
+        let request = TransactionRequestBuilder::new()
+            .input_notes([(note.clone(), None)])
+            .own_output_notes([own.clone()])
+            .expected_output_recipients([expected.recipient().clone()])
+            .build()?;
+        let pending = Pending::of(&request);
+        assert_eq!(
+            pending.scripts,
+            BTreeMap::from([
+                (own.recipient().digest(), own.script().root()),
+                (expected.recipient().digest(), expected.script().root()),
+            ])
+        );
+        let frame = Frame {
+            seq: 2,
+            action: "claim",
+            label: "receiver-claims-notes",
+            fee_faucet: AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?,
+        };
+        let record = frame.rejected(9, note.metadata().sender(), None, &pending, "declined");
+        assert_eq!(record.omitted_inputs, None);
+        assert_eq!(record.inputs, [full_side(&note, frame.fee_faucet, None)]);
+
+        for (count, captured) in [
+            (0, 0),
+            (MAX_OUTPUT_NOTES_PER_TX, MAX_OUTPUT_NOTES_PER_TX),
+            (MAX_OUTPUT_NOTES_PER_TX + 1, MAX_OUTPUT_NOTES_PER_TX),
+        ] {
+            let mut visits = 0;
+            Pending::capture_scripts((0..count).map(|_| {
+                visits += 1;
+                own.recipient()
+            }));
+            assert_eq!(visits, captured);
+        }
+        Ok(())
     }
 
     /// A wallet consumes a public P2ID note on the protocol's in-process chain, and the record

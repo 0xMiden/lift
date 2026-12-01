@@ -160,10 +160,11 @@ function Arrow({ second }) {
   );
 }
 
-function summaryOf(record) {
+function summaryOf(record, omission) {
   const account = `${record.account.public ? "public" : "private"} account ${short(record.account.id)}`;
   const list = (notes) => (notes.length ? notes.map(noteSentence).join("; ") : "no note");
   if (record.kind === "rejected") {
+    if (omission) return `Rejected transaction of ${account}. ${omission} Reason: ${record.rejection}. Nothing was submitted.`;
     return `Rejected transaction of ${account}: it would have consumed ${list(record.inputs)}. Reason: ${record.rejection}. Nothing was submitted.`;
   }
   const who = record.kind === "network" ? "executed by the network" : "executed by this party";
@@ -174,11 +175,14 @@ function summaryOf(record) {
 // IDs of the notes it shares with a neighbour.
 export function TxCard({ record, at = 0, linked = new Set() }) {
   const rejected = record.kind === "rejected";
+  const omission = rejected && record.omittedInputs > 0
+    ? `${quantity.format(record.omittedInputs)} input notes omitted because the request exceeded the transaction input limit.`
+    : null;
   const proof = record.proof;
   const classes = ["tx-card", record.kind];
   return (
     <article className={classes.join(" ")} style={{ "--tx-start": `${at * 2.4}s` }} data-step={record.step} data-kind={record.kind}>
-      <p className="sr-only">{summaryOf(record)}</p>
+      <p className="sr-only">{summaryOf(record, omission)}</p>
       {!rejected && (
         <svg className="tx-frame" aria-hidden="true" preserveAspectRatio="none">
           <rect x="1" y="1" rx="12" pathLength="1" />
@@ -189,7 +193,7 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
         {record.inputs.map((note, index) => (
           <NoteChip key={note.nullifier ?? note.id ?? index} note={note} side="in" index={index} linked={linked.has(note.id)} />
         ))}
-        {!record.inputs.length && <span className="tx-none">No note</span>}
+        {!record.inputs.length && <span className="tx-none">{omission ?? "No note"}</span>}
         <AccountBox account={record.account} index={record.inputs.length} rejected={rejected} />
       </div>
       <Arrow />
