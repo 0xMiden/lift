@@ -443,6 +443,8 @@ mod tests {
 
     #[test]
     fn the_network_view_holds_what_the_chain_holds() {
+        use super::super::super::record::{Attachment, NoteSide};
+
         let records = VecDeque::from([
             sample(1, "own", "0xcreditor"),
             sample(2, "rejected", "0xholder"),
@@ -450,8 +452,30 @@ mod tests {
         let shown = public(&records);
         assert_eq!(ids(&shown), [(1, "own", "0xcreditor")]);
         assert_eq!(shown[0].account.details, "commitments");
-        assert!(shown[0].inputs.iter().all(|note| note.known == "nullifier"));
-        assert!(shown[0].outputs.iter().all(|note| note.assets.is_none()));
+        assert_eq!(
+            shown[0].inputs,
+            [NoteSide {
+                nullifier: Some("nullifier-of-0xin".into()),
+                known: "nullifier",
+                ..NoteSide::default()
+            }]
+        );
+        assert_eq!(
+            shown[0].outputs,
+            [NoteSide {
+                id: Some("0xout".into()),
+                note_type: Some("private"),
+                sender: Some("0xcreditor".into()),
+                tag: Some(7),
+                attachments: Some(vec![Attachment {
+                    scheme: 3,
+                    words: Some(vec!["0xword".into()]),
+                }]),
+                created_block: Some(11),
+                known: "header",
+                ..NoteSide::default()
+            }]
+        );
     }
 
     #[test]

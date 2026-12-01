@@ -1094,6 +1094,8 @@ pub(crate) mod tests {
 
         records.log.push(sample(300, "rejected", "0xholder"));
         records.explain("another-label", "not this one");
+        let last = records.log().all().pop().unwrap();
+        assert_eq!(last.rejection.as_deref(), Some("account is blocked"));
         records.explain("holder-sends-payment", "exceeds the unrestricted balance");
         let last = records.log().all().pop().unwrap();
         assert_eq!(
