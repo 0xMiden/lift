@@ -61,7 +61,7 @@ use super::{
     originator::Originator,
     role_json,
     transport::Messenger,
-    views::{Phase, Snapshot, SyncView},
+    views::{Phase, Snapshot},
     wallet::{Done, Wallet},
 };
 
@@ -506,13 +506,7 @@ impl Backend {
         .await;
         let sync = snapshot.sync.entry(role).or_default();
         match read {
-            Ok(tip) => {
-                snapshot.tip = tip;
-                *sync = SyncView {
-                    block: tip,
-                    error: None,
-                };
-            }
+            Ok(tip) => sync.observe(tip),
             Err(error) => sync.error = Some(format!("{error:#}")),
         }
         self.last = snapshot.clone();
@@ -760,8 +754,14 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
 }
 
 async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
-    let inner = service.lock();
-    let role = service.role;
+    Json(role_response(
+        &service.lock(),
+        service.role,
+        service.messenger.pending(),
+    ))
+}
+
+fn role_response(inner: &Inner, role: Role, undelivered: usize) -> Value {
     let busy = inner.running.is_some();
     let log = inner
         .events
@@ -769,23 +769,25 @@ async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     let mut state = role_json(&inner.snapshot, role, busy);
+    let sync = inner.snapshot.sync.get(&role);
     let account = state["account"].as_str().unwrap_or_default().to_owned();
     let records = advanced::shown_to(role, &account, advanced::newest(&inner.records));
     advanced::attach(&mut state, records);
-    Json(json!({
+    json!({
         "service": "credit-role",
         "role": role,
         "phase": inner.snapshot.phase,
         "error": Value::Null,
-        "block": inner.snapshot.tip,
+        "block": sync.map_or(0, |sync| sync.block),
         "running": inner.running,
         "lastResult": inner.results.last(),
         "results": inner.results,
         "roles": {role.name(): state},
+        "roleSync": {role.name(): sync},
         // this role's own messages that a recipient has not acknowledged yet
-        "undelivered": service.messenger.pending(),
+        "undelivered": undelivered,
         "log": log,
-    }))
+    })
 }
 
 async fn act(
@@ -1002,6 +1004,31 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
 mod tests {
     use super::super::transport::tests::enrolled;
     use super::*;
+
+    #[test]
+    fn sync_status_is_available_on_the_split_desk_before_its_first_wallet() {
+        let role = Role::Creditor;
+        let mut inner = Inner::default();
+        inner.snapshot.phase = Phase::Ready;
+        inner.snapshot.sync.entry(role).or_default().error = Some("Wallet unavailable".into());
+        let first = role_response(&inner, role, 0);
+        assert_eq!(first["roles"]["creditor"], Value::Null);
+        assert_eq!(
+            first["roleSync"],
+            json!({"creditor": {"block": 0, "observed": false, "error": "Wallet unavailable"}})
+        );
+        assert_eq!(first["block"], 0);
+
+        inner.snapshot.parties.entry(role).or_default().balance = Some(7);
+        inner.snapshot.sync.get_mut(&role).unwrap().observe(19);
+        let recovered = role_response(&inner, role, 0);
+        assert_eq!(recovered["block"], 19);
+        assert_eq!(recovered["roles"]["creditor"]["balance"], 7);
+        assert_eq!(
+            recovered["roleSync"]["creditor"],
+            json!({"block": 19, "observed": true, "error": null})
+        );
+    }
 
     #[test]
     fn split_step_counts_only_the_successfully_queued_prefix() {

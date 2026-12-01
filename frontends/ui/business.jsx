@@ -741,42 +741,53 @@ function Network({ view, state, submit }) {
   );
 }
 
+export function BusinessSyncNotice({ sync }) {
+  return sync.freshness === "stale" && (
+    <div className="notice failed" role="alert">
+      <CircleAlert size={17} />
+      {business.outOfDate}
+    </div>
+  );
+}
+
 // A desk's page under its heading, in the business view. `view` holds the roles this desk may
 // read, `split` says whether each role has a backend of its own, and `tabs` and `examples` are
 // the advanced page's.
-export default function BusinessDesk({ desk, state, view, submit, query, split, tabs, examples, targets }) {
-  const syncs = view ? Object.values(view).map((role) => role?.sync).filter(Boolean) : [];
+export default function BusinessDesk({ desk, state, view, sync, submit, query, split, tabs, examples, targets }) {
   return (
     <>
-      {syncs.some((sync) => sync.error) && (
-        <div className="notice failed" role="alert">
-          <CircleAlert size={17} />
-          {business.outOfDate}
-        </div>
-      )}
+      <BusinessSyncNotice sync={sync} />
       {state && <BusinessStatus state={state} roles={desk === "network" ? [] : Object.keys(view ?? {})} />}
-      {view && desk === "originator" && <Originator view={view.originator} submit={submit} query={query} examples={examples} tabs={tabs} />}
-      {view && desk === "fund" && <Party view={view.creditor} role="creditor" submit={submit} targets={targets.creditor} Icon={Layers} tabs={tabs} />}
-      {view && desk === "investor" && <Party view={view.investor} role="investor" submit={submit} targets={targets.investor} Icon={Layers} tabs={tabs} />}
-      {view && desk === "borrower" && <Party view={view.borrower} role="borrower" submit={submit} targets={targets.borrower} Icon={Wallet} tabs={tabs} />}
+      {desk === "originator" && view?.originator && <Originator view={view.originator} submit={submit} query={query} examples={examples} tabs={tabs} />}
+      {desk === "fund" && view?.creditor && <Party view={view.creditor} role="creditor" submit={submit} targets={targets.creditor} Icon={Layers} tabs={tabs} />}
+      {desk === "investor" && view?.investor && <Party view={view.investor} role="investor" submit={submit} targets={targets.investor} Icon={Layers} tabs={tabs} />}
+      {desk === "borrower" && view?.borrower && <Party view={view.borrower} role="borrower" submit={submit} targets={targets.borrower} Icon={Wallet} tabs={tabs} />}
       {state?.undelivered > 0 && (
         <div className="notice" role="status">
           <Mail size={17} />
           {business.undelivered(state.undelivered)}
         </div>
       )}
-      {view && desk === "holder" && !split && (
-        <>
-          <PublicAccount view={view.holder} role="holder" submit={submit} label="Company B's stablecoin balance" title="Company B's payments">
-            <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
-            <Fact label="Recovery, available">{units(available(view.recovery))}</Fact>
-          </PublicAccount>
-          <Payments view={view.recovery} role="recovery" submit={submit} targets={[]} title="Recovery account's payments" />
-        </>
+      {desk === "holder" && !split && view?.holder && (
+        <PublicAccount view={view.holder} role="holder" submit={submit} label="Company B's stablecoin balance" title="Company B's payments">
+          {view.recovery && (
+            <>
+              <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
+              <Fact label="Recovery, available">{units(available(view.recovery))}</Fact>
+            </>
+          )}
+        </PublicAccount>
       )}
-      {view && split && (desk === "holder" || desk === "recovery") && <PublicAccount view={view[desk]} role={desk} submit={submit} />}
-      {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
-      {view && desk === "network" && <Network view={view.network} state={state} submit={submit} />}
+      {desk === "holder" && !split && view?.recovery && (
+        view.holder ? (
+          <Payments view={view.recovery} role="recovery" submit={submit} targets={[]} title="Recovery account's payments" />
+        ) : (
+          <PublicAccount view={view.recovery} role="recovery" submit={submit} label="Recovery balance" title="Recovery account's payments" />
+        )
+      )}
+      {split && (desk === "holder" || desk === "recovery") && view?.[desk] && <PublicAccount view={view[desk]} role={desk} submit={submit} />}
+      {desk === "authority" && view?.authority && <Authority view={view.authority} submit={submit} />}
+      {desk === "network" && view?.network && <Network view={view.network} state={state} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>
           <section aria-label="Setting up">

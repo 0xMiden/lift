@@ -19,7 +19,7 @@ import {
 import { MissingReceiptError, participantApi } from "./api";
 import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
-import BusinessDesk, { BusinessStatus } from "./business";
+import BusinessDesk, { BusinessStatus, BusinessSyncNotice } from "./business";
 import { AutoRefresh, Leave, SignIn, Step, Tabs } from "./controls";
 import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
@@ -567,14 +567,14 @@ function Party({ view, role, submit, targets, Icon }) {
   );
 }
 
-// One public account's own desk, in the layout with a backend per role.
-function PublicAccount({ view, role, submit }) {
+// One public account's details and wallet.
+function PublicAccount({ view, role, submit, label = "Stablecoin balance", title = "Wallet" }) {
   return (
     <>
       <section className="overview" aria-label="Overview">
         <Hero
           Icon={Wallet}
-          label="Stablecoin balance"
+          label={label}
           amount={units(view.balance)}
           foot="A public account: its balance is readable on-chain"
           restrictions={walletRestrictions(view)}
@@ -585,12 +585,18 @@ function PublicAccount({ view, role, submit }) {
           </Fact>
         </Account>
       </section>
-      <WalletPanel view={view} role={role} submit={submit} targets={[]} title="Wallet" />
+      <WalletPanel view={view} role={role} submit={submit} targets={[]} title={title} />
     </>
   );
 }
 
 function Holder({ holder, recovery, submit }) {
+  if (!holder) {
+    return recovery && <PublicAccount view={recovery} role="recovery" submit={submit} label="Recovery balance" title="Recovery account's wallet" />;
+  }
+  if (!recovery) {
+    return <PublicAccount view={holder} role="holder" submit={submit} label="Company B's stablecoin balance" title="Company B's wallet" />;
+  }
   const recoveryBalance = units(recovery.balance);
   const recoveryRestrictions = walletRestrictions(recovery);
   return (
@@ -906,13 +912,16 @@ function stepLabel(label) {
   return actor ? `${stepActors[actor]}: ${words(label.slice(actor.length + 1))}` : words(label);
 }
 
-function Network({ view, state, submit }) {
+function Network({ view, state, sync, submit }) {
   const reset = state.system.actions[0];
   const events = [...state.log].reverse();
+  const tipLabel = sync.block == null || sync.freshness === "fresh"
+    ? "Chain tip"
+    : sync.freshness === "stale" ? "Last known chain tip" : "Last reported chain tip";
   return (
     <>
       <section className="overview" aria-label="Overview">
-        <Hero Icon={Activity} label="Chain tip" amount={quantity.format(view.block)} foot={`Scenario ${state.scenario} · ${state.log.length} steps executed`} />
+        <Hero Icon={Activity} label={tipLabel} amount={units(sync.block)} foot={`Scenario ${state.scenario} · ${state.log.length} steps executed`} />
         <Account title="Public state">
           <Fact label="Stablecoin faucet">
             <AccountLink value={view.stablecoinFaucet.account} label={<Identifier value={short(view.stablecoinFaucet.account)} />} />
@@ -1019,7 +1028,30 @@ async function load() {
   }
 }
 
-function Shell({ desk, name, online, synced, stale, seat, gated, view, query, children }) {
+function syncStatus(sync) {
+  const error = sync?.error;
+  const reported = sync?.block;
+  // Older role responses used zero both for genesis and when a first refresh failed.
+  const observed = sync?.observed ?? (reported > 0 || (reported === 0 && !error));
+  const block = observed ? (reported ?? null) : null;
+  return { freshness: error ? "stale" : block == null ? "unknown" : "fresh", block, error };
+}
+
+function networkSync(network) {
+  if (!network?.sync) return { role: "network", freshness: "unknown", block: network?.block ?? null };
+  // Public notices use generic wording.
+  return { ...syncStatus(network.sync), role: "network", error: null };
+}
+
+function deskSync(syncs) {
+  if (syncs.length === 1) return syncs[0];
+  const blocks = syncs.map((sync) => sync.block);
+  const block = blocks.every((block) => block != null) ? Math.min(...blocks) : null;
+  const freshness = syncs.some((sync) => sync.freshness === "stale") ? "stale" : block == null ? "unknown" : "fresh";
+  return { freshness, block };
+}
+
+function Shell({ desk, name, online, sync, seat, gated, view, query, children }) {
   const words = view === "business" ? business : advanced;
   return (
     // the desk's colour, for everything inside: the band, the hero, the buttons
@@ -1038,9 +1070,7 @@ function Shell({ desk, name, online, synced, stale, seat, gated, view, query, ch
             {gated
               ? "Not signed in"
               : online
-                ? synced == null && !stale
-                  ? "Connected"
-                  : words.connection(synced, stale)
+                ? words.connection(sync)
                 : "Disconnected"}
           </span>
           {seat?.name && (
@@ -1170,7 +1200,7 @@ export default async function CreditDesk({ desk, example }) {
   const access = await standing(desk);
   if (access.mode === "signin" || access.mode === "occupied") {
     return (
-      <Shell desk={desk} name={name} online={false} synced={null} gated view={view} query={example}>
+      <Shell desk={desk} name={name} online={false} gated view={view} query={example}>
         <div className="page-heading">
           <h1>{title}</h1>
         </div>
@@ -1210,12 +1240,12 @@ export default async function CreditDesk({ desk, example }) {
 
   const view_ = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
   // each role's backend state follows the chain by itself; the page says how far it got
-  const syncs = view_ ? roles.map((role) => view_[role]?.sync).filter(Boolean) : [];
-  const blocks = syncs.map((sync) => sync.block).filter((block) => block != null);
-  const synced = blocks.length ? Math.min(...blocks) : (view_?.network?.block ?? null);
-  const stale = syncs.some((sync) => sync.error);
+  const syncs = roles.map((role) => role === "network"
+    ? networkSync(view_?.network)
+    : { role, ...syncStatus(state?.roleSync?.[role] ?? view_?.[role]?.sync) });
+  const sync = deskSync(syncs);
   return (
-    <Shell desk={desk} name={name} online={Boolean(state)} synced={synced} stale={stale} seat={{ ...access, leave: exit }} view={view} query={example}>
+    <Shell desk={desk} name={name} online={Boolean(state)} sync={sync} seat={{ ...access, leave: exit }} view={view} query={example}>
       <div className="page-heading">
         <h1>{title}</h1>
       </div>
@@ -1231,6 +1261,7 @@ export default async function CreditDesk({ desk, example }) {
           desk={desk}
           state={state}
           view={view_}
+          sync={sync}
           submit={submit}
           query={example}
           split={split}
@@ -1245,6 +1276,17 @@ export default async function CreditDesk({ desk, example }) {
   );
 }
 
+function SyncNotices({ syncs }) {
+  return syncs
+    .filter((sync) => sync.freshness === "stale")
+    .map((sync) => (
+      <div className="notice failed" role="alert" key={sync.role}>
+        <CircleAlert size={17} />
+        This desk could not sync with the chain. {sync.block != null && `Last known block ${quantity.format(sync.block)}. `}{sync.error}
+      </div>
+    ));
+}
+
 // A desk's page under its heading, in the advanced view.
 function Advanced({ desk, state, view, roles, syncs, submit, example }) {
   const all = desk === "network";
@@ -1254,14 +1296,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
   const records = view ? (all ? (view.network?.transactions ?? []) : roles.flatMap((role) => view[role]?.transactions ?? [])) : [];
   return (
     <>
-      {syncs
-        .filter((sync) => sync.error)
-        .map((sync) => (
-          <div className="notice failed" role="alert" key={sync.error}>
-            <CircleAlert size={17} />
-            This desk could not sync with the chain. {sync.block != null && `Last known block ${quantity.format(sync.block)}. `}{sync.error}
-          </div>
-        ))}
+      <SyncNotices syncs={syncs} />
       {state && <Status state={state} roles={roles} all={all} />}
       {state && view && (
         <Transactions
@@ -1271,14 +1306,14 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
           title={all ? "Transactions of the latest step, as the chain holds them" : undefined}
         />
       )}
-      {view && desk === "originator" && <Originator view={view.originator} submit={submit} example={example} />}
-      {view && desk === "fund" && (
+      {desk === "originator" && view?.originator && <Originator view={view.originator} submit={submit} example={example} />}
+      {desk === "fund" && view?.creditor && (
         <Party view={view.creditor} role="creditor" submit={submit} targets={["investor"]} Icon={Layers} />
       )}
-      {view && desk === "investor" && (
+      {desk === "investor" && view?.investor && (
         <Party view={view.investor} role="investor" submit={submit} targets={["creditor"]} Icon={Layers} />
       )}
-      {view && desk === "borrower" && (
+      {desk === "borrower" && view?.borrower && (
         <Party view={view.borrower} role="borrower" submit={submit} targets={[]} Icon={Wallet} />
       )}
       {state?.undelivered > 0 && (
@@ -1289,11 +1324,11 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
         </div>
       )}
       {view && desk === "holder" && !split && <Holder holder={view.holder} recovery={view.recovery} submit={submit} />}
-      {view && split && (desk === "holder" || desk === "recovery") && (
+      {split && (desk === "holder" || desk === "recovery") && view?.[desk] && (
         <PublicAccount view={view[desk]} role={desk} submit={submit} />
       )}
-      {view && desk === "authority" && <Authority view={view.authority} submit={submit} />}
-      {view && desk === "network" && <Network view={view.network} state={state} submit={submit} />}
+      {desk === "authority" && view?.authority && <Authority view={view.authority} submit={submit} />}
+      {desk === "network" && view?.network && <Network view={view.network} state={state} sync={syncs[0]} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>
           <section aria-label="Timeline">
@@ -1333,8 +1368,9 @@ export async function DeskIndex({ query }) {
   const { state } = await load();
   const view = await currentView(query);
   const plain = view === "business";
+  const sync = networkSync(state?.roles?.network);
   return (
-    <Shell name="Desks" online={Boolean(state)} synced={state?.roles?.network?.block ?? null} view={view} query={query}>
+    <Shell name="Desks" online={Boolean(state)} sync={sync} view={view} query={query}>
       <div className="page-heading">
         <h1>Credit issuance demo</h1>
       </div>
@@ -1346,6 +1382,7 @@ export async function DeskIndex({ query }) {
           chain by itself. Every loan starts at the desk of {names.originator}.
         </p>
       )}
+      {plain ? <BusinessSyncNotice sync={sync} /> : <SyncNotices syncs={[sync]} />}
       {state && (plain ? <BusinessStatus state={state} /> : <Status state={state} roles={[]} all={false} />)}
       <div className="desks">
         {Object.entries(desks).map(([path, { name, about, Icon }]) => (

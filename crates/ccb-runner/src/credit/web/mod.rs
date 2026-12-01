@@ -68,7 +68,7 @@ use self::{
     fund::Fund,
     messages::{Delivered, Envelope, Message, Role},
     originator::Originator,
-    views::{AuthorityView, PartyView, Phase, Snapshot, SyncView},
+    views::{AuthorityView, PartyView, Phase, Snapshot},
     wallet::{Done, Wallet},
 };
 pub use self::{
@@ -998,6 +998,34 @@ impl Desk {
         Ok(done)
     }
 
+    fn refresh_tip(snapshot: &mut Snapshot, read: Result<u32>) -> Option<u32> {
+        match read {
+            Ok(tip) => {
+                snapshot.network_sync.observe(tip);
+                Some(tip)
+            }
+            Err(error) => {
+                snapshot.network_sync.error = Some("The node could not be reached.".into());
+                for role in Role::ALL {
+                    snapshot.sync.entry(role).or_default().error =
+                        Some(format!("The node could not be reached: {error:#}"));
+                }
+                None
+            }
+        }
+    }
+
+    fn refresh_party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
+        let sync = snapshot.sync.entry(role).or_default();
+        match view {
+            Ok(view) => {
+                sync.observe(tip);
+                snapshot.parties.insert(role, view);
+            }
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
+    }
+
     /// Bring every role up to date and collect what each one knows: sync its SDK client, let it
     /// look at the chain, and read its view. A role that fails keeps its last view and shows
     /// the error.
@@ -1005,38 +1033,19 @@ impl Desk {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
-        let tip = match self.net.tip().await {
-            Ok(tip) => tip.as_u32(),
-            Err(error) => {
-                for role in Role::ALL {
-                    snapshot.sync.entry(role).or_default().error =
-                        Some(format!("The node could not be reached: {error:#}"));
-                }
-                self.last = snapshot.clone();
-                return snapshot;
-            }
+        let Some(tip) =
+            Self::refresh_tip(&mut snapshot, self.net.tip().await.map(|tip| tip.as_u32()))
+        else {
+            self.last = snapshot.clone();
+            return snapshot;
         };
-        snapshot.tip = tip;
-        fn party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
-            let sync = snapshot.sync.entry(role).or_default();
-            match view {
-                Ok(view) => {
-                    *sync = SyncView {
-                        block: tip,
-                        error: None,
-                    };
-                    snapshot.parties.insert(role, view);
-                }
-                Err(error) => sync.error = Some(format!("{error:#}")),
-            }
-        }
 
         let view = async {
             self.originator.actor.client.sync_state().await?;
             self.originator.observe(&self.net, tip).await?;
             self.originator.view()
         };
-        party(&mut snapshot, Role::Originator, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Originator, tip, view.await);
 
         // A wallet shows what it holds also when the faucet cannot be read: its restrictions are
         // then unknown. The authority's view is of the faucet and fails without it.
@@ -1053,21 +1062,21 @@ impl Desk {
                 fund.observe(&self.net, tip).await?;
                 fund.view(stablecoin.as_ref().ok()).await
             };
-            party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, tip, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
             self.borrower.view(stablecoin.as_ref().ok()).await
         };
-        party(&mut snapshot, Role::Borrower, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Borrower, tip, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
                 wallet.view(stablecoin.as_ref().ok(), vec![]).await
             };
-            party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, tip, view.await);
         }
 
         // The issuer reads the new blocks and decrypts nothing until it is asked to.
@@ -1080,10 +1089,7 @@ impl Desk {
         let sync = snapshot.sync.entry(Role::Authority).or_default();
         match view {
             Ok(view) => {
-                *sync = SyncView {
-                    block: tip,
-                    error: None,
-                };
+                sync.observe(tip);
                 snapshot.authority = view;
             }
             Err(error) => sync.error = Some(format!("{error:#}")),
@@ -1682,7 +1688,8 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         let mut roles = json!({
             // what anyone reads from the chain
             "network": {
-                "block": snapshot.tip,
+                "block": snapshot.network_sync.block,
+                "sync": snapshot.network_sync,
                 "stablecoinFaucet": {"account": authority.faucet, "supply": authority.supply},
                 "nftFaucet": {"account": snapshot.nft_faucet},
                 "publicAccounts": accounts(&[Role::Holder, Role::Recovery]),
@@ -1729,7 +1736,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         "scenario": inner.scenario,
         "phase": snapshot.phase,
         "error": snapshot.error,
-        "block": snapshot.tip,
+        "block": snapshot.network_sync.block,
         "running": inner.running,
         "lastResult": inner.results.last(),
         "results": inner.results,
@@ -1741,6 +1748,8 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
             reset,
         )]},
         "roles": roles,
+        // A role can have a failed refresh before it has an account view.
+        "roleSync": snapshot.sync,
         // off-chain messages between roles: who told whom about what, not the content
         "messages": inner.delivered,
         "log": log,
@@ -1814,6 +1823,102 @@ mod tests {
             ..AuthorityView::default()
         };
         snapshot
+    }
+
+    #[test]
+    fn sync_party_reports_observation_before_and_after_a_failed_refresh() {
+        let role = Role::Creditor;
+        let mut inner = Inner {
+            snapshot: Snapshot {
+                phase: Phase::Ready,
+                ..Snapshot::default()
+            },
+            ..Inner::default()
+        };
+        let refresh_party = |inner: &mut Inner, tip, result| {
+            assert_eq!(Desk::refresh_tip(&mut inner.snapshot, Ok(tip)), Some(tip));
+            Desk::refresh_party(&mut inner.snapshot, role, tip, result);
+            view(inner, &[])
+        };
+        let fail = || Err(anyhow::anyhow!("private wallet error"));
+        let party = || {
+            Ok(PartyView {
+                balance: Some(5),
+                ..PartyView::default()
+            })
+        };
+
+        let first = refresh_party(&mut inner, 0, fail());
+        assert_eq!(first["roles"]["creditor"], Value::Null);
+        assert_eq!(
+            first["roleSync"]["creditor"],
+            json!({"block": 0, "observed": false, "error": "private wallet error"})
+        );
+        assert_eq!(
+            first["roles"]["network"]["sync"],
+            json!({"block": 0, "observed": true, "error": null})
+        );
+
+        let genesis = refresh_party(&mut inner, 0, party());
+        assert_eq!(
+            genesis["roles"]["creditor"]["sync"],
+            json!({"block": 0, "observed": true, "error": null})
+        );
+        let stale_genesis = refresh_party(&mut inner, 1, fail());
+        assert_eq!(
+            stale_genesis["roles"]["creditor"]["sync"],
+            json!({"block": 0, "observed": true, "error": "private wallet error"})
+        );
+
+        refresh_party(&mut inner, 41, party());
+        let stale = refresh_party(&mut inner, 42, fail());
+        assert_eq!(
+            stale["roles"]["creditor"]["sync"],
+            json!({"block": 41, "observed": true, "error": "private wallet error"})
+        );
+        assert_eq!(stale["roles"]["creditor"]["balance"], 5);
+        assert_eq!(stale["block"], 42);
+        assert_eq!(stale["roles"]["network"]["block"], 42);
+        assert_eq!(
+            stale["roles"]["network"]["sync"],
+            json!({"block": 42, "observed": true, "error": null})
+        );
+    }
+
+    #[test]
+    fn sync_public_tip_retains_its_last_observation_with_a_generic_error() {
+        let mut inner = Inner {
+            snapshot: ready(),
+            ..Inner::default()
+        };
+        let refresh_tip = |inner: &mut Inner, result| {
+            Desk::refresh_tip(&mut inner.snapshot, result);
+            view(inner, &[])
+        };
+        let fail = || Err(anyhow::anyhow!("private RPC diagnostic"));
+        let first = refresh_tip(&mut inner, fail());
+        assert_eq!(first["roles"]["network"]["block"], 0);
+        assert_eq!(
+            first["roles"]["network"]["sync"],
+            json!({"block": 0, "observed": false, "error": "The node could not be reached."})
+        );
+        assert_eq!(
+            first["roles"]["authority"]["sync"],
+            json!({"block": 0, "observed": false, "error": "The node could not be reached: private RPC diagnostic"})
+        );
+        refresh_tip(&mut inner, Ok(42));
+        let stale = refresh_tip(&mut inner, fail());
+        assert_eq!(stale["block"], 42);
+        assert_eq!(stale["roles"]["network"]["block"], 42);
+        assert_eq!(
+            stale["roles"]["network"]["sync"],
+            json!({"block": 42, "observed": true, "error": "The node could not be reached."})
+        );
+        let recovered = refresh_tip(&mut inner, Ok(43));
+        assert_eq!(
+            recovered["roles"]["network"]["sync"],
+            json!({"block": 43, "observed": true, "error": null})
+        );
     }
 
     #[test]

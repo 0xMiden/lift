@@ -55,7 +55,11 @@ export const business = {
   indexLede: `One desk per party. Open each in its own window: a desk shows only what its party knows and can do, and keeps itself up to date. Every loan starts at the desk of ${names.originator}.`,
 
   // the header and the footer
-  connection: (_block, stale) => (stale ? "Out of date" : "Up to date"),
+  connection: ({ freshness, block }) => {
+    if (freshness === "fresh") return "Up to date";
+    if (freshness === "stale") return "Out of date";
+    return block == null ? "Connected" : "Connected · freshness unverified";
+  },
   footerSplit:
     "This desk runs on a system of its own, which holds only this party's credentials. It learns from the other desks through signed and encrypted messages. Every step is settled on a live network.",
   footerSingle:
@@ -73,9 +77,12 @@ export const business = {
 };
 
 export const advanced = {
-  connection: (block, stale) => {
-    if (!stale) return `Synced at block ${quantity.format(block)}`;
-    return block == null ? "Out of date" : `Out of date · last updated at block ${quantity.format(block)}`;
+  connection: ({ freshness, block }) => {
+    if (freshness === "fresh") return `Synced at block ${quantity.format(block)}`;
+    if (freshness === "stale") {
+      return block == null ? "Out of date" : `Out of date · last updated at block ${quantity.format(block)}`;
+    }
+    return block == null ? "Connected" : `Connected · freshness unverified · last reported block ${quantity.format(block)}`;
   },
 };
 
