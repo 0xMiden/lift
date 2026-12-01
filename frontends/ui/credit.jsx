@@ -1344,7 +1344,7 @@ export async function DeskIndex({ query }) {
           chain by itself. Every loan starts at the desk of {names.originator}.
         </p>
       )}
-      {state && (plain ? <BusinessStatus state={state} roles={[]} all={false} /> : <Status state={state} roles={[]} all={false} />)}
+      {state && (plain ? <BusinessStatus state={state} /> : <Status state={state} roles={[]} all={false} />)}
       <div className="desks">
         {Object.entries(desks).map(([path, { name, about, Icon }]) => (
           <a href={"/" + path + (query?.view ? withView({}, query) : "")} key={path} style={accent(path)}>

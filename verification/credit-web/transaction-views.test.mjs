@@ -88,4 +88,15 @@ test("the credit desks render the reported transaction history", async (t) => {
     state.results = [{ ...payment, action: "fund-loan", code: "fund-loan.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
     assert.match((await page("/fund?view=business")).settlement, /single, indivisible operation/);
   });
+
+  await t.test("a public desk shows network figures while the fund sees its own payment", async () => {
+    state.system = { actions: [{ name: "reset", available: true }] };
+    state.roles.network = { block: 42, stablecoinFaucet: { supply: 820 }, publicAccounts: [], privateAccounts: [] };
+    state.results = [{ ...payment, facts: { actor: "creditor", target: "investor", amount: 43127 } }];
+    const network = await page("/network?view=business");
+    assert.match(network.text, /Stablecoin supply/);
+    assert.match(network.text, /820/);
+    assert.doesNotMatch(network.text, /43,127|Send a confidential payment/i);
+    assert.match((await page("/fund?view=business")).text, /43,127 stablecoins/);
+  });
 });

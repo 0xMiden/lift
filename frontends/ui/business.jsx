@@ -107,22 +107,31 @@ const loanActions = {
   "buy-bond": "Buy the bond",
 };
 
-// What is settling, and how this desk's last step ended.
-export function BusinessStatus({ state, roles, all }) {
+// What is settling, and how the last step for this desk or the public demo setup ended.
+export function BusinessStatus({ state, roles = [] }) {
   const { running, phase } = state;
-  const mine = (step) => step && (all || roles.includes(step.role) || step.role === "system");
-  const last = [...state.results].reverse().find(mine);
+  const setup = (step) => step.role === "system" && (step.action === "provision" || step.action === "reset");
+  const mine = (step) => roles.includes(step.role);
+  const last = state.results.findLast((step) => step && (setup(step) || mine(step)));
   const elapsed = running ? Math.max(0, Math.round(Date.now() / 1000 - running.startedAt)) : 0;
-  const summary = last && stepSummary(last);
+  const summary =
+    last &&
+    (setup(last)
+      ? {
+          label: actionLabel(last.action),
+          outcome: business.outcome[last.outcome],
+          message: last.outcome === "confirmed" ? "The demo is ready." : "The demo could not be set up.",
+        }
+      : stepSummary(last));
   return (
     <>
       {running && (
         <div className="notice running" role="status">
           <Activity size={17} className="spinning" />
-          {mine(running)
+          {setup(running) || mine(running)
             ? business.running(actionLabel(running.action, running.automatic), elapsed)
             : business.runningElsewhere(elapsed)}
-          {running.action === "provision" && business.provisioning(state.log.length)}
+          {setup(running) && running.action === "provision" && business.provisioning(state.log.length)}
         </div>
       )}
       {phase === "failed" && (
@@ -745,7 +754,7 @@ export default function BusinessDesk({ desk, state, view, submit, query, split, 
           {business.outOfDate}
         </div>
       )}
-      {state && <BusinessStatus state={state} roles={Object.keys(view ?? {})} all={desk === "network"} />}
+      {state && <BusinessStatus state={state} roles={desk === "network" ? [] : Object.keys(view ?? {})} />}
       {view && desk === "originator" && <Originator view={view.originator} submit={submit} query={query} examples={examples} tabs={tabs} />}
       {view && desk === "fund" && <Party view={view.creditor} role="creditor" submit={submit} targets={targets.creditor} Icon={Layers} tabs={tabs} />}
       {view && desk === "investor" && <Party view={view.investor} role="investor" submit={submit} targets={targets.investor} Icon={Layers} tabs={tabs} />}
