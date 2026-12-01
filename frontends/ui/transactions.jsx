@@ -242,7 +242,7 @@ function shapeBadge(shape) {
   if (count === 0 && shape?.rejected) return ["Rejected · nothing was submitted", "warn"];
   if (count === 0) {
     const messages = shape?.messages ?? 0;
-    return [messages ? `No transaction · ${messages} signed message${messages === 1 ? "" : "s"}` : "No transaction", ""];
+    return [messages ? `No transaction · ${messages} message${messages === 1 ? "" : "s"}` : "No transaction", ""];
   }
   if (count === 1) return [shape.kinds?.[0] === "network" ? "1 transaction · executed by the network" : "1 transaction · atomic", "ready"];
   if (count === 2 && shape.second === "network") {
@@ -295,7 +295,7 @@ function StepGroup({ step, records, actor }) {
       {!records.length && step.shape?.transactions === 0 && !step.shape?.rejected && (
         <p className="tx-none">
           {step.shape?.messages
-            ? "This step put nothing on the chain. It sent signed and encrypted messages to other desks."
+            ? "This step put nothing on the chain. It produced outgoing messages for other desks."
             : "This step put nothing on the chain."}
         </p>
       )}

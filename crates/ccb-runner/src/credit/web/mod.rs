@@ -848,26 +848,9 @@ impl Desk {
     /// recipient's answer is delivered the same way.
     async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
         let tip = self.net.tip().await?.as_u32();
-        let mut outbox = std::collections::VecDeque::from(outbox);
-        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
-            anyhow::ensure!(
-                Message::allowed(message.kind(), from, to),
-                "{} may not send a {} message to {}",
-                from.label(),
-                message.kind(),
-                to.label()
-            );
-            self.delivered.push(Delivered {
-                from,
-                to,
-                kind: message.kind(),
-                subject: message.subject(),
-                block: tip,
-            });
+        Self::dispatch_messages(outbox, tip, &mut self.delivered, |from, to, message| {
             match (to, message) {
-                (Role::Originator, message) => {
-                    outbox.extend(self.originator.receive(from, message)?);
-                }
+                (Role::Originator, message) => return self.originator.receive(from, message),
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
                 (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
                 (Role::Investor, message) => self.investor.receive(from, message, tip)?,
@@ -881,6 +864,35 @@ impl Desk {
                     )
                 }
             }
+            Ok(vec![])
+        })
+    }
+
+    fn dispatch_messages(
+        outbox: Vec<Envelope>,
+        tip: u32,
+        delivered: &mut Vec<Delivered>,
+        mut receive: impl FnMut(Role, Role, Message) -> Result<Vec<Envelope>>,
+    ) -> Result<()> {
+        let mut outbox = std::collections::VecDeque::from(outbox);
+        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
+            anyhow::ensure!(
+                Message::allowed(message.kind(), from, to),
+                "{} may not send a {} message to {}",
+                from.label(),
+                message.kind(),
+                to.label()
+            );
+            let delivery = Delivered {
+                from,
+                to,
+                kind: message.kind(),
+                subject: message.subject(),
+                block: tip,
+            };
+            let replies = receive(from, to, message)?;
+            delivered.push(delivery);
+            outbox.extend(replies);
         }
         Ok(())
     }
@@ -1802,6 +1814,62 @@ mod tests {
             ..AuthorityView::default()
         };
         snapshot
+    }
+
+    #[test]
+    fn dispatch_counts_only_successful_messages_and_replies() -> Result<()> {
+        use drex_credit::terms::CreditTerms;
+        use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
+
+        let account = AccountId::try_from(ACCOUNT_ID_SENDER)?;
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let terms = CreditTerms {
+            originator_id: account,
+            nft_faucet_id: faucet,
+            stablecoin_faucet_id: faucet,
+            borrower_id: account,
+            creditor_id: account,
+            principal: AssetAmount::new(1000)?,
+            interest_percent: 5,
+            salt: Word::empty(),
+        }
+        .bond_terms();
+        let loan = terms.bond_commitment;
+        let expected = [
+            (Role::Borrower, Role::Originator, "acceptance"),
+            (Role::Originator, Role::Creditor, "funding"),
+        ];
+        for fail_reply in [false, true] {
+            let mut delivered = vec![];
+            let mut attempts = vec![];
+            let result = Desk::dispatch_messages(
+                vec![Envelope {
+                    from: Role::Borrower,
+                    to: Role::Originator,
+                    message: Message::Acceptance { loan },
+                }],
+                42,
+                &mut delivered,
+                |from, to, message| {
+                    attempts.push((from, to, message.kind()));
+                    match message {
+                        Message::Acceptance { .. } => Ok(vec![Envelope {
+                            from: Role::Originator,
+                            to: Role::Creditor,
+                            message: Message::Funding { terms },
+                        }]),
+                        Message::Funding { .. } if !fail_reply => Ok(vec![]),
+                        _ => bail!("recipient declined"),
+                    }
+                },
+            );
+            assert_eq!(result.is_err(), fail_reply);
+            assert_eq!(attempts, expected);
+            let actual: Vec<_> = delivered.iter().map(|d| (d.from, d.to, d.kind)).collect();
+            let delivered_count = if fail_reply { 1 } else { 2 };
+            assert_eq!(actual, expected[..delivered_count]);
+        }
+        Ok(())
     }
 
     #[test]

@@ -256,7 +256,7 @@ function settled(step) {
   const action = (step.code ?? "").split(".")[0];
   if (step.outcome !== "confirmed" || shape.transactions == null) return null;
   if (shape.transactions === 0) {
-    return shape.messages > 0 ? "Agreed between the parties in signed messages; nothing was registered publicly." : null;
+    return shape.messages > 0 ? "Outgoing messages only. Nothing was registered publicly." : null;
   }
   if (registryOnly(shape)) return "The registry confirmed the earlier request.";
   const own = shape.transactions === 1 && shape.kinds?.[0] === "own";

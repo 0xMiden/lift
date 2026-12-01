@@ -257,9 +257,26 @@ impl Backend {
 
     /// Seal the role's outgoing messages into its outbox, from where they are delivered.
     pub fn send(&self, outbox: &[Envelope]) -> Result<()> {
-        outbox
-            .iter()
-            .try_for_each(|envelope| self.messenger.enqueue(envelope))
+        let (_, result) = self.send_counted(outbox);
+        result
+    }
+
+    /// Return how many messages were queued, even if a later enqueue failed.
+    fn send_counted(&self, outbox: &[Envelope]) -> (usize, Result<()>) {
+        Self::enqueue_messages(outbox, |envelope| self.messenger.enqueue(envelope))
+    }
+
+    fn enqueue_messages(
+        outbox: &[Envelope],
+        mut enqueue: impl FnMut(&Envelope) -> Result<()>,
+    ) -> (usize, Result<()>) {
+        let mut queued = 0;
+        let result = outbox.iter().try_for_each(|envelope| {
+            enqueue(envelope)?;
+            queued += 1;
+            Ok(())
+        });
+        (queued, result)
     }
 
     /// Take one step of this role.
@@ -410,7 +427,8 @@ impl Backend {
             let outbox = self
                 .apply(from, message, tip)
                 .map_err(MessageError::Rejected)?;
-            // If queuing an acceptance reply fails, reapplying the acceptance recreates it.
+            // Retry an enqueue failure before marking the message processed. Reapplying an
+            // acceptance recreates its reply.
             self.send(&outbox).map_err(MessageError::Retry)?;
             self.processed.insert(id);
             self.pending_message_save = true;
@@ -629,13 +647,12 @@ impl Service {
     async fn perform(&self, backend: &mut Backend, request: &Request) -> bool {
         backend.net.scope = request.action.name().to_owned();
         backend.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
-        let mut messages = 0;
-        let done = match backend.run(request).await {
+        let (messages, done) = match backend.run(request).await {
             Ok((done, outbox)) => {
-                messages = outbox.len();
-                backend.send(&outbox).map(|()| done)
+                let (queued, result) = backend.send_counted(&outbox);
+                (queued, result.map(|()| done))
             }
-            Err(error) => Err(error),
+            Err(error) => (0, Err(error)),
         };
         let saved = backend.save();
         // A failed step can still have a confirmed transaction, so read the state again
@@ -985,6 +1002,43 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
 mod tests {
     use super::super::transport::tests::enrolled;
     use super::*;
+
+    #[test]
+    fn split_step_counts_only_the_successfully_queued_prefix() {
+        let outbox: Vec<_> = (0..3u32)
+            .map(|index| Envelope {
+                from: Role::Borrower,
+                to: Role::Originator,
+                message: Message::Acceptance {
+                    loan: Word::from([index, 0, 0, 0]),
+                },
+            })
+            .collect();
+
+        for successful in [0, 1, outbox.len()] {
+            let mut attempts = 0;
+            let (queued, result) = Backend::enqueue_messages(&outbox, |_| {
+                attempts += 1;
+                ensure!(attempts <= successful, "outbox write failed");
+                Ok(())
+            });
+            let failed = successful < outbox.len();
+            assert_eq!(attempts, successful + usize::from(failed));
+            assert_eq!(result.is_err(), failed);
+            assert_eq!(queued, successful);
+
+            let outcome = if failed { "failed" } else { "confirmed" };
+            let info = advanced::StepInfo::finish(
+                1,
+                "accept-terms",
+                outcome,
+                json!({}),
+                &record::Log::default(),
+                queued,
+            );
+            assert_eq!(info.shape.messages, successful);
+        }
+    }
 
     #[tokio::test]
     async fn a_legacy_empty_wallet_inbox_reports_the_upgrade_requirement() -> Result<()> {

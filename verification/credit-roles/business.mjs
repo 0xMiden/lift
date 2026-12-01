@@ -194,7 +194,7 @@ try {
 
   await open("originator");
   await press("Send the terms", { principal, interestPercent: "10", creditor: "creditor" });
-  await until("the originator sent the terms", /Propose a loan: done\.[\s\S]*Agreed between the parties in signed messages; nothing was registered publicly\./);
+  await until("the originator sent the terms", /Propose a loan: done\.[\s\S]*Outgoing messages only\. Nothing was registered publicly\./);
   await untilCard("the loan waits for the borrower", principal, /Proposed\. Waiting for the borrower to accept\./);
   expect("the loan has a reference and no identifier", /Reference CCB-[0-9]{6}/.test(await loanCard(principal)));
   await clean("after proposing");

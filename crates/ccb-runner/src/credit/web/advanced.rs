@@ -19,8 +19,7 @@ use super::{
 /// How many transactions a role's state shows.
 pub(super) const SHOWN: usize = 30;
 
-/// What a step consisted of, counted from the transactions recorded for it and the messages it
-/// sent.
+/// What a step consisted of, counted from its transaction records and outgoing messages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Shape {
     /// The transactions the step committed: the role's own and the network's.
@@ -29,7 +28,7 @@ pub(super) struct Shape {
     /// step is not atomic, and its second half follows once the network picks the note up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub second: Option<&'static str>,
-    /// The off-chain messages the step sent to other roles.
+    /// Off-chain messages successfully dispatched in-process or queued in the split outbox.
     #[serde(skip_serializing_if = "is_zero")]
     pub messages: usize,
     /// The transactions the chain's rules rejected at execution. Nothing was submitted.

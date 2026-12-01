@@ -158,4 +158,16 @@ test("the credit desks render the reported transaction history", async (t) => {
     delete record.omittedInputs;
     for (const section of await card()) assert.match(section, /no note/i);
   });
+
+  await t.test("message-only steps describe what the sender did", async () => {
+    desk.transactions = [];
+    state.results = [{ ...payment, action: "propose-loan", code: "propose-loan.confirmed", shape: { transactions: 0, messages: 1, kinds: [] } }];
+    const business = await page("/fund?view=business");
+    assert.match(business.settlement, /message/i);
+    assert.doesNotMatch(business.settlement, /signed|encrypted/i);
+    const advanced = await page();
+    assert.match(advanced.text, /No transaction · 1 message/);
+    assert.match(advanced.text, /outgoing messages for other desks/i);
+    assert.doesNotMatch(advanced.text, /signed and encrypted|signed messages/i);
+  });
 });
