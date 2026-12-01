@@ -157,26 +157,51 @@ try {
   // The switch needs no seat: a visitor's choice is a cookie that says nothing but the view's name.
   if (!viewLocked) {
     await alice.shot("signin-switch");
-    if (defaultView === "advanced") {
-      await choose("Business");
-      await checkSignIn("switching to business", "business");
-    }
-    await choose("Advanced");
-    await checkSignIn("switching to advanced", "advanced");
-    await sleep(5000);
-    expect("the choice survives the page's own updates", (await pressed()) === "Business:false,Advanced:true");
+    const labels = { business: "Business", advanced: "Advanced" };
+    const business = "Business:true,Advanced:false";
+    const advanced = "Business:false,Advanced:true";
     await alice.open("borrower", "");
-    const carried = (await pressed()) === "Business:false,Advanced:true";
-    console.log(`note the choice made at one desk ${carried ? "is" : "is not"} carried to another desk's hostname`);
+    const borrowerDefault = await pressed();
+    expect("the other desk opens in a default view", borrowerDefault === business || borrowerDefault === advanced);
+    const other = borrowerDefault === business ? "business" : "advanced";
+    const view = other === "business" ? "advanced" : "business";
+    const choice = view === "advanced" ? advanced : business;
     await alice.open("fund", "");
-    expect("the choice is kept for the desk it was made at", (await pressed()) === "Business:false,Advanced:true");
-    await alice.open("fund", "?view=business");
-    expect("a view in the address wins over the choice", (await pressed()) === "Business:true,Advanced:false");
-    await choose("Advanced");
-    expect("switching on a page whose address names a view moves the address", (await pressed()) === "Business:false,Advanced:true" && /[?&]view=advanced/.test(await alice.js("location.search")));
+
+    // Use a separate cookie to check whether the browser accepts this parent domain.
+    const fundHost = new URL(url("fund")).hostname;
+    const borrowerHost = new URL(url("borrower")).hostname;
+    const domain = (process.env.CREDIT_PUBLIC_DOMAIN ?? "").toLowerCase();
+    const probeDomain = domain && fundHost.endsWith("." + domain) && borrowerHost.endsWith("." + domain);
+    const probe = "seat_view_domain_probe=1";
+    const scope = `; Domain=${domain}; Path=/`;
+    if (probeDomain) await alice.js(`document.cookie = ${JSON.stringify(probe + scope)}`);
+
+    if (defaultView === view) {
+      await choose(labels[other]);
+      await checkSignIn(`switching to ${other}`, other);
+    }
+    await choose(labels[view]);
+    await checkSignIn(`switching to ${view}`, view);
+    await sleep(5000);
+    expect("the choice survives the page's own updates", (await pressed()) === choice);
+    await alice.open("borrower", "");
+    const shared = probeDomain && await alice.js(`document.cookie.split("; ").includes(${JSON.stringify(probe)})`);
+    if (probeDomain) await alice.js(`document.cookie = ${JSON.stringify(probe + scope + "; Max-Age=0")}`);
+    if (shared || fundHost === borrowerHost) {
+      expect("the choice made at one desk is carried to the other desk", (await pressed()) === choice);
+    } else {
+      expect("the other desk keeps its default when cookies are scoped by host", (await pressed()) === borrowerDefault);
+    }
     await alice.open("fund", "");
-    await choose("Business");
-    expect("and the visitor switches back", (await pressed()) === "Business:true,Advanced:false");
+    expect("the choice is kept for the desk it was made at", (await pressed()) === choice);
+    await alice.open("fund", `?view=${other}`);
+    expect("a view in the address wins over the choice", (await pressed()) === borrowerDefault);
+    await choose(labels[view]);
+    expect("switching on a page whose address names a view moves the address", (await pressed()) === choice && await alice.js("new URLSearchParams(location.search).get('view')") === view);
+    await alice.open("fund", "");
+    await choose(labels[other]);
+    expect("and the visitor switches back", (await pressed()) === borrowerDefault);
   }
   await alice.open("fund");
   const wrongFree = await alice.signIn("Alice", "not-the-password");
