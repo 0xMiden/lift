@@ -18,6 +18,16 @@ const quantity = new Intl.NumberFormat("en-US");
 const units = (amount) => (amount == null ? "—" : quantity.format(amount));
 const party = (role) => names[role] ?? "an outside account";
 
+function scanPosition({ block, target }) {
+  if (block == null) return target == null ? "" : ` · target block ${quantity.format(target)}`;
+  const through = ` · through block ${quantity.format(block)}`;
+  return target != null && block < target ? `${through} of ${quantity.format(target)}` : through;
+}
+
+function reportedPosition(block) {
+  return block == null ? "" : ` · last reported block ${quantity.format(block)}`;
+}
+
 // A loan's reference as a person says it. The same loan has the same reference at every desk.
 export function reference(id) {
   const digits = Number.parseInt(String(id ?? "").slice(2, 12), 16);
@@ -55,10 +65,15 @@ export const business = {
   indexLede: `One desk per party. Open each in its own window: a desk shows only what its party knows and can do, and keeps itself up to date. Every loan starts at the desk of ${names.originator}.`,
 
   // the header and the footer
-  connection: ({ freshness, block }) => {
+  connection: ({ freshness, block, target, scanned, unverified }) => {
     if (freshness === "fresh") return "Up to date";
-    if (freshness === "stale") return "Out of date";
-    return block == null ? "Connected" : "Connected · freshness unverified";
+    const progress = scanned && block != null && target != null && block < target
+      ? ` · ${quantity.format(block)} of ${quantity.format(target)}`
+      : "";
+    if (freshness === "catching-up") return `Catching up${progress}`;
+    const lastUpdate = (scanned || unverified) && block != null ? ` · last reported update ${quantity.format(block)}` : "";
+    if (freshness === "stale") return `Out of date${progress || lastUpdate}`;
+    return block == null ? "Connected" : `Connected · freshness unverified${lastUpdate}`;
   },
   footerSplit:
     "This desk runs on a system of its own, which holds only this party's credentials. It learns from the other desks through signed and encrypted messages. Every step is settled on a live network.",
@@ -77,12 +92,16 @@ export const business = {
 };
 
 export const advanced = {
-  connection: ({ freshness, block }) => {
+  connection: (sync) => {
+    const { freshness, block, scanned, unverified } = sync;
     if (freshness === "fresh") return `Synced at block ${quantity.format(block)}`;
+    if (freshness === "catching-up") return `Catching up${scanPosition(sync)}`;
     if (freshness === "stale") {
+      if (scanned) return `Out of date${scanPosition(sync)}`;
+      if (unverified) return `Out of date${reportedPosition(block)}`;
       return block == null ? "Out of date" : `Out of date · last updated at block ${quantity.format(block)}`;
     }
-    return block == null ? "Connected" : `Connected · freshness unverified · last reported block ${quantity.format(block)}`;
+    return block == null ? "Connected" : `Connected · freshness unverified${reportedPosition(block)}`;
   },
 };
 

@@ -30,7 +30,7 @@ use super::{
     authority::BLOCKS_PER_READ,
     codec::{from_hex, to_hex, wire},
     messages::{Envelope, Message, Role},
-    views::{BondView, LoanView, PartyView},
+    views::{BondView, LoanView, PartyView, SyncView},
     wallet::Done,
 };
 use crate::ledger::Actor;
@@ -60,6 +60,7 @@ pub(super) struct Originator {
     bond_key: SecretKey,
     /// Where each bond is, read from the blocks with the key.
     ledger: Tracker,
+    first: u32,
     /// The accounts the originator can put a name to.
     pub directory: Vec<(Role, AccountId)>,
     loans: Vec<Loan>,
@@ -80,6 +81,7 @@ impl Originator {
             stablecoin,
             bond_key,
             ledger: Tracker::new(nft_faucet, first),
+            first,
             directory: Vec::new(),
             loans: Vec::new(),
         }
@@ -243,7 +245,7 @@ impl Originator {
 
     /// Read how the faucet's public storage records each bond, and read the new blocks into
     /// the ledger with the originator's key.
-    pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<()> {
+    pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<SyncView> {
         let faucet = net.public_account(self.nft_faucet).await?;
         ensure!(
             issuer_public_key(&faucet)? == self.bond_key.public_key(),
@@ -258,7 +260,7 @@ impl Originator {
             self.ledger
                 .read_block(number, block.body(), &self.bond_key)?;
         }
-        Ok(())
+        Ok(SyncView::scanned(self.first, self.ledger.next_block(), tip))
     }
 
     fn role_of(&self, account: AccountId) -> Option<Role> {

@@ -3,6 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { offences } from "../credit-roles/banned-terms.mjs";
 
 // Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
 async function listen(server) {
@@ -225,7 +226,7 @@ test("the shared credit desks render transaction history and sync status", async
       if (sync?.observed && !sync.error) {
         const participant = await page();
         assert.equal(participant.connection, "Out of date · last updated at block 42");
-        assert.match(participant.alerts.join(" "), /Last known block 42\. Private participant refresh marker/);
+        assert.deepEqual(participant.alerts, [`This desk could not sync with the chain. ${privateError}`]);
         assert.equal((await page("/fund?view=business")).connection, "Out of date");
       }
     }
@@ -284,12 +285,16 @@ test("the shared credit desks render transaction history and sync status", async
   });
 });
 
-test("the split authority distinguishes first failure, genesis and retained observations", async (t) => {
-  const authority = {
+function authorityView() {
+  return {
     account: "0xissuer", faucet: "0xfaucet", supply: 0, pendingRemint: 0,
     customers: [], others: [], minted: [], movements: [], tracking: { readFrom: 0, readThrough: 0, privateNotes: 0 },
     actions: ["mint", "remint", "decrypt", "stop-decrypting"].map((name) => ({ name, available: true })),
   };
+}
+
+test("the split authority distinguishes first failure, genesis and retained observations", async (t) => {
+  const authority = authorityView();
   const state = { service: "credit-role", role: "authority", phase: "ready", roles: { authority } };
   const page = await serve(t, state, "authority");
   const error = "Authority refresh failed.";
@@ -312,8 +317,7 @@ test("the split authority distinguishes first failure, genesis and retained obse
         assert.equal(alerts.length, 1);
         if (layout === "advanced") {
           assert.match(alerts[0], /Authority refresh failed/);
-          if (block == null) assert.doesNotMatch(alerts[0], /block \d+/i);
-          else assert.match(alerts[0], new RegExp(`Last known block ${block}\\.`));
+          assert.doesNotMatch(alerts[0], /block \d+/i);
         }
       } else {
         assert.equal(connection, layout === "business" ? "Up to date" : `Synced at block ${block}`);
@@ -322,6 +326,107 @@ test("the split authority distinguishes first failure, genesis and retained obse
     }
   }
 });
+
+for (const desk of [undefined, "authority", "originator"]) {
+  test(`scan progress on the ${desk ? `split ${desk}` : "shared"} desks`, async (t) => {
+    const authority = authorityView();
+    const originator = { account: "0xoriginator", loans: [], actions: [{ name: "propose-loan", available: true }] };
+    const network = {
+      block: 3030, sync: { block: 3030, observed: true, error: null },
+      stablecoinFaucet: { account: "0xfaucet", supply: 0 }, nftFaucet: { account: "0xbond" },
+      publicAccounts: [], privateAccounts: [],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready",
+      roles: { authority, originator, network },
+      results: [], messages: [], presets: [], system: { actions: [{ name: "reset", available: true }] },
+    };
+    const page = await serve(t, state, desk);
+    const error = "Private scanner diagnostic.";
+    const first = { block: 0, observed: false, error };
+    const genesis = { block: 0, observed: true, target: 0, error: null };
+    const partial = { block: 1000, observed: true, target: 3030, error: null };
+    const complete = { block: 3030, observed: true, target: 3030, error: null };
+
+    for (const role of desk ? [desk] : ["authority", "originator"]) {
+      const path = desk ? "/" : `/${role}`;
+      const assertLayouts = async (sync, business, advanced, { legacy = false } = {}) => {
+        state.roleSync = legacy ? undefined : { [role]: sync };
+        state.roles[role].sync = sync;
+        if (role === "authority" && sync.target !== undefined) {
+          Object.assign(authority.tracking, { readThrough: sync.block, caughtUp: sync.observed && sync.block >= sync.target });
+        }
+        for (const [layout, connection] of [["business", business], ["advanced", advanced]]) {
+          const report = await page(`${path}?view=${layout}`);
+          assert.equal(report.connection, connection, `${role} ${layout}`);
+          if (layout === "business") assert.deepEqual(offences(report.connection), []);
+          assert.equal(report.alerts.length, sync.error ? 1 : 0);
+          if (sync.error) {
+            assert.doesNotMatch(report.alerts[0], /block [\d,]+/i);
+            if (layout === "advanced") assert.match(report.alerts[0], /Private scanner diagnostic/);
+          }
+          if (sync.observed === false && role === "authority" && layout === "advanced") {
+            assert.match(report.text, /Waiting to read the first block/);
+          }
+        }
+      };
+
+      const assertPublicTip = async () => {
+        if (desk) return;
+        for (const path of ["/", "/network"]) {
+          const business = await page(`${path}?view=business`);
+          const advanced = await page(`${path}?view=advanced`);
+          assert.equal(business.connection, "Up to date");
+          assert.equal(advanced.connection, "Synced at block 3,030");
+          for (const report of [business, advanced]) {
+            assert.deepEqual(report.alerts, []);
+            assert.doesNotMatch(report.text, /Private scanner diagnostic/);
+          }
+        }
+      };
+
+      await assertLayouts(first, "Out of date", "Out of date");
+      if (role === "authority") {
+        authority.tracking.decrypting = true;
+        await assertLayouts(first, "Out of date", "Out of date");
+        authority.tracking.decrypting = false;
+      }
+      await assertLayouts({ ...first, target: 3030, error: null }, "Catching up", "Catching up · target block 3,030");
+      await assertLayouts(genesis, "Up to date", "Synced at block 0");
+      await assertLayouts(partial, "Catching up · 1,000 of 3,030", "Catching up · through block 1,000 of 3,030");
+      await assertPublicTip();
+      await assertLayouts({ ...partial, error }, "Out of date · 1,000 of 3,030", "Out of date · through block 1,000 of 3,030");
+      await assertPublicTip();
+      await assertLayouts(complete, "Up to date", "Synced at block 3,030");
+      await assertLayouts({ ...complete, error }, "Out of date · last reported update 3,030", "Out of date · through block 3,030");
+
+      const legacy = { block: 3030, observed: true, error: null };
+      const legacyOptions = { legacy: true };
+      if (role === "authority") {
+        Object.assign(authority.tracking, { readFrom: 1, readThrough: 1000, caughtUp: false });
+        await assertLayouts(legacy, "Catching up · 1,000 of 3,030", "Catching up · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date · 1,000 of 3,030", "Out of date · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts(first, "Out of date", "Out of date", legacyOptions);
+        Object.assign(authority.tracking, { readThrough: 3030, caughtUp: true });
+        await assertLayouts(legacy, "Up to date", "Synced at block 3,030", legacyOptions);
+      } else {
+        const reports = {
+          business: "Connected · freshness unverified · last reported update 3,030",
+          advanced: "Connected · freshness unverified · last reported block 3,030",
+        };
+        await assertLayouts({ block: 3030 }, reports.business, reports.advanced, legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date · last reported update 3,030", "Out of date · last reported block 3,030", legacyOptions);
+        if (desk) {
+          delete originator.sync;
+          state.block = 3030;
+          for (const layout of ["business", "advanced"]) {
+            assert.equal((await page(`/?view=${layout}`)).connection, reports[layout]);
+          }
+        }
+      }
+    }
+  });
+}
 
 for (const [desk, role] of [["fund", "creditor"], ["holder", "holder"]]) {
   test(`the split ${desk} renders before its first account refresh and after recovery`, async (t) => {

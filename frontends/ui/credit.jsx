@@ -650,7 +650,7 @@ function movementText(movement, named) {
   return <>{from} put {amount} into a private note that the recipient has not taken yet</>;
 }
 
-function Authority({ view, submit }) {
+function Authority({ view, sync, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the faucet";
   const named = (account) =>
@@ -660,6 +660,7 @@ function Authority({ view, submit }) {
   const decrypt = action(view, "decrypt");
   const stop = action(view, "stop-decrypting");
   const { tracking, totals: ledger } = view;
+  const hasRead = sync.block != null && tracking.readThrough >= tracking.readFrom;
   const supply = units(view.supplyAmount == null ? view.supply : BigInt(view.supplyAmount));
   const totals = ledger && {
     ...ledger,
@@ -717,7 +718,9 @@ function Authority({ view, submit }) {
           {tracking.decrypting ? (
             <>
               <p>
-                {tracking.caughtUp
+                {!hasRead
+                  ? "Waiting to read the first block."
+                  : tracking.caughtUp
                   ? `Decrypting every block as it arrives. Blocks ${quantity.format(tracking.readFrom)}–${quantity.format(tracking.readThrough)} are read, up to the chain tip.`
                   : `Catching up: blocks ${quantity.format(tracking.readFrom)}–${quantity.format(tracking.readThrough)} are read so far. The balances are complete once the chain tip is reached.`}{" "}
                 Of {quantity.format(tracking.privateNotes)} private notes, the key opened {quantity.format(tracking.opened)}.
@@ -728,10 +731,11 @@ function Authority({ view, submit }) {
           ) : (
             <>
               <p>
-                Nothing is decrypted yet. Blocks {quantity.format(tracking.readFrom)}–{quantity.format(tracking.readThrough)} hold{" "}
-                {quantity.format(tracking.privateNotes)} private notes. Anyone can see that they exist, and nobody can see
-                what they carry. Decrypting opens every one that carries this stablecoin, up to the latest block, and
-                keeps doing so for new blocks.
+                Nothing is decrypted yet. {hasRead
+                  ? `Blocks ${quantity.format(tracking.readFrom)}–${quantity.format(tracking.readThrough)} hold ${quantity.format(tracking.privateNotes)} private notes.`
+                  : "Waiting to read the first block."}{" "}
+                Anyone can see that private notes exist, and nobody can see what they carry. Decrypting opens every one
+                that carries this stablecoin, up to the latest block, and keeps doing so for new blocks.
               </p>
               <Step submit={submit} name="decrypt" label="Decrypt everything" reason={busy(decrypt)} />
             </>
@@ -1028,13 +1032,25 @@ async function load() {
   }
 }
 
-function syncStatus(sync) {
+function syncStatus(sync, role, tracking) {
   const error = sync?.error;
   const reported = sync?.block;
   // Older role responses used zero both for genesis and when a first refresh failed.
   const observed = sync?.observed ?? (reported > 0 || (reported === 0 && !error));
-  const block = observed ? (reported ?? null) : null;
-  return { freshness: error ? "stale" : block == null ? "unknown" : "fresh", block, error };
+  const hasTarget = Number.isInteger(sync?.target);
+  // The old authority sync height was the tip. Its tracking range recorded the scan.
+  const legacyTracking = role === "authority" && !hasTarget
+    && typeof tracking?.caughtUp === "boolean" && Number.isInteger(tracking.readThrough);
+  const legacyScan = legacyTracking && sync?.observed !== false
+    && tracking.readThrough >= (tracking.readFrom ?? 0)
+    && (tracking.readThrough > 0 || observed);
+  const block = legacyScan ? tracking.readThrough : observed ? (reported ?? null) : null;
+  const target = hasTarget ? sync.target : legacyScan && reported >= block ? reported : null;
+  const scanned = hasTarget || legacyScan;
+  const unverified = !hasTarget && (role === "originator" || (legacyTracking && !legacyScan));
+  const catchingUp = hasTarget ? block == null || block < target : legacyScan && !tracking.caughtUp;
+  const freshness = error ? "stale" : catchingUp ? "catching-up" : block == null || unverified ? "unknown" : "fresh";
+  return { freshness, block, target, scanned, unverified, error };
 }
 
 function networkSync(network) {
@@ -1240,9 +1256,12 @@ export default async function CreditDesk({ desk, example }) {
 
   const view_ = state?.roles && Object.fromEntries(roles.map((role) => [role, state.roles[role]]));
   // each role's backend state follows the chain by itself; the page says how far it got
-  const syncs = roles.map((role) => role === "network"
-    ? networkSync(view_?.network)
-    : { role, ...syncStatus(state?.roleSync?.[role] ?? view_?.[role]?.sync) });
+  const syncs = roles.map((role) => {
+    const party = view_?.[role];
+    if (role === "network") return networkSync(party);
+    const reported = split && role === "originator" && state?.block > 0 ? { block: state.block } : null;
+    return { role, ...syncStatus(state?.roleSync?.[role] ?? party?.sync ?? reported, role, party?.tracking) };
+  });
   const sync = deskSync(syncs);
   return (
     <Shell desk={desk} name={name} online={Boolean(state)} sync={sync} seat={{ ...access, leave: exit }} view={view} query={example}>
@@ -1282,7 +1301,7 @@ function SyncNotices({ syncs }) {
     .map((sync) => (
       <div className="notice failed" role="alert" key={sync.role}>
         <CircleAlert size={17} />
-        This desk could not sync with the chain. {sync.block != null && `Last known block ${quantity.format(sync.block)}. `}{sync.error}
+        This desk could not sync with the chain.{sync.error && ` ${sync.error}`}
       </div>
     ));
 }
@@ -1327,7 +1346,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
       {split && (desk === "holder" || desk === "recovery") && view?.[desk] && (
         <PublicAccount view={view[desk]} role={desk} submit={submit} />
       )}
-      {desk === "authority" && view?.authority && <Authority view={view.authority} submit={submit} />}
+      {desk === "authority" && view?.authority && <Authority view={view.authority} sync={syncs[0]} submit={submit} />}
       {desk === "network" && view?.network && <Network view={view.network} state={state} sync={syncs[0]} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>

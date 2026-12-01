@@ -257,15 +257,32 @@ pub(super) struct SyncView {
     pub block: u32,
     pub observed: bool,
     pub error: Option<String>,
+    /// The tip the scanner was trying to cover in its last successful refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<u32>,
 }
 
 impl SyncView {
-    pub fn observe(&mut self, block: u32) {
-        *self = Self {
+    pub fn at_block(block: u32) -> Self {
+        Self {
             block,
             observed: true,
-            error: None,
-        };
+            ..Self::default()
+        }
+    }
+
+    pub fn scanned(first: u32, next: u32, target: u32) -> Self {
+        let observed = next > first;
+        Self {
+            block: if observed { next - 1 } else { 0 },
+            observed,
+            target: Some(target),
+            ..Self::default()
+        }
+    }
+
+    pub fn observe(&mut self, block: u32) {
+        *self = Self::at_block(block);
     }
 }
 
@@ -284,5 +301,13 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub fn party(&self, role: Role) -> Option<&PartyView> {
         self.parties.get(&role)
+    }
+
+    pub fn refresh_role(&mut self, role: Role, read: anyhow::Result<SyncView>) {
+        let sync = self.sync.entry(role).or_default();
+        match read {
+            Ok(read) => *sync = read,
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
     }
 }

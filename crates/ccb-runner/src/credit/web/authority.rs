@@ -26,8 +26,8 @@ use super::{
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
     views::{
-        AuthorityView, CustomerView, MintedView, MovementView, OtherAccountView, TotalsView,
-        TrackingView,
+        AuthorityView, CustomerView, MintedView, MovementView, OtherAccountView, SyncView,
+        TotalsView, TrackingView,
     },
     wallet::Done,
 };
@@ -288,18 +288,18 @@ impl Authority {
 
     /// Read the new blocks: into the ledger if the issuer decrypts, and otherwise only to count
     /// the private notes it could try its key on.
-    pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<()> {
+    pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<SyncView> {
+        let next = Self::scan_cursor(self.next, self.ledger.as_ref());
+        let through = tip.min(next.saturating_add(BLOCKS_PER_READ - 1));
         match &mut self.ledger {
             Some(ledger) => {
-                let through = tip.min(ledger.next_block().saturating_add(BLOCKS_PER_READ - 1));
-                for number in ledger.next_block()..=through {
+                for number in next..=through {
                     let block = net.block(number.into()).await?;
                     ledger.read_block(number, block.body(), &self.stablecoin.secret_key)?;
                 }
             }
             None => {
-                let through = tip.min(self.next.saturating_add(BLOCKS_PER_READ - 1));
-                for number in self.next..=through {
+                for number in next..=through {
                     let block = net.block(number.into()).await?;
                     let private = block
                         .body()
@@ -310,7 +310,32 @@ impl Authority {
                 }
             }
         }
-        Ok(())
+        let next = Self::scan_cursor(self.next, self.ledger.as_ref());
+        Ok(SyncView::scanned(self.first, next, tip))
+    }
+
+    pub(super) fn scan_cursor(next: u32, ledger: Option<&Tracker>) -> u32 {
+        ledger.map_or(next, Tracker::next_block)
+    }
+
+    pub(super) fn tracking(
+        first: u32,
+        next: u32,
+        tip: u32,
+        seen: u64,
+        ledger: Option<&Tracker>,
+    ) -> TrackingView {
+        let read_next = Self::scan_cursor(next, ledger);
+        let (opened, not_ours) = ledger.map_or((0, 0), Tracker::private_notes);
+        TrackingView {
+            decrypting: ledger.is_some(),
+            read_from: first,
+            read_through: read_next.saturating_sub(1),
+            caught_up: read_next > first && read_next > tip,
+            private_notes: ledger.map_or(seen, |_| opened + not_ours),
+            opened,
+            not_ours,
+        }
     }
 
     /// The issuer's view: the faucet's public storage, the public state of public accounts,
@@ -387,8 +412,6 @@ impl Authority {
                 .map(|movement| movement_view(movement, self.stablecoin.faucet_id))
                 .collect();
         }
-        let read_next = ledger.map_or(self.next, Tracker::next_block);
-        let (opened, not_ours) = ledger.map_or((0, 0), Tracker::private_notes);
         Ok(AuthorityView {
             account: self.stablecoin.issuer.id.to_hex(),
             faucet: self.stablecoin.faucet_id.to_hex(),
@@ -397,15 +420,7 @@ impl Authority {
             others,
             pending_remint: self.pending_remint,
             minted: self.minted.clone(),
-            tracking: TrackingView {
-                decrypting: ledger.is_some(),
-                read_from: self.first,
-                read_through: read_next.saturating_sub(1),
-                caught_up: read_next > tip,
-                private_notes: ledger.map_or(self.seen, |_| opened + not_ours),
-                opened,
-                not_ours,
-            },
+            tracking: Self::tracking(self.first, self.next, tip, self.seen, ledger),
             totals,
             movements,
         })

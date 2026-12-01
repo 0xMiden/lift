@@ -68,7 +68,7 @@ use self::{
     fund::Fund,
     messages::{Delivered, Envelope, Message, Role},
     originator::Originator,
-    views::{AuthorityView, PartyView, Phase, Snapshot},
+    views::{AuthorityView, PartyView, Phase, Snapshot, SyncView},
     wallet::{Done, Wallet},
 };
 pub use self::{
@@ -1015,15 +1015,20 @@ impl Desk {
         }
     }
 
-    fn refresh_party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
-        let sync = snapshot.sync.entry(role).or_default();
-        match view {
-            Ok(view) => {
-                sync.observe(tip);
-                snapshot.parties.insert(role, view);
-            }
-            Err(error) => sync.error = Some(format!("{error:#}")),
-        }
+    fn refresh_party(snapshot: &mut Snapshot, role: Role, read: Result<(PartyView, SyncView)>) {
+        let read = read.map(|(view, sync)| {
+            snapshot.parties.insert(role, view);
+            sync
+        });
+        snapshot.refresh_role(role, read);
+    }
+
+    fn refresh_authority(snapshot: &mut Snapshot, read: Result<(AuthorityView, SyncView)>) {
+        let read = read.map(|(view, sync)| {
+            snapshot.authority = view;
+            sync
+        });
+        snapshot.refresh_role(Role::Authority, read);
     }
 
     /// Bring every role up to date and collect what each one knows: sync its SDK client, let it
@@ -1042,10 +1047,10 @@ impl Desk {
 
         let view = async {
             self.originator.actor.client.sync_state().await?;
-            self.originator.observe(&self.net, tip).await?;
-            self.originator.view()
+            let sync = self.originator.observe(&self.net, tip).await?;
+            Ok((self.originator.view()?, sync))
         };
-        Self::refresh_party(&mut snapshot, Role::Originator, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Originator, view.await);
 
         // A wallet shows what it holds also when the faucet cannot be read: its restrictions are
         // then unknown. The authority's view is of the faucet and fails without it.
@@ -1060,40 +1065,37 @@ impl Desk {
             let view = async {
                 fund.wallet.actor.client.sync_state().await?;
                 fund.observe(&self.net, tip).await?;
-                fund.view(stablecoin.as_ref().ok()).await
+                let view = fund.view(stablecoin.as_ref().ok()).await?;
+                Ok((view, SyncView::at_block(tip)))
             };
-            Self::refresh_party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
-            self.borrower.view(stablecoin.as_ref().ok()).await
+            let view = self.borrower.view(stablecoin.as_ref().ok()).await?;
+            Ok((view, SyncView::at_block(tip)))
         };
-        Self::refresh_party(&mut snapshot, Role::Borrower, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Borrower, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
-                wallet.view(stablecoin.as_ref().ok(), vec![]).await
+                let view = wallet.view(stablecoin.as_ref().ok(), vec![]).await?;
+                Ok((view, SyncView::at_block(tip)))
             };
-            Self::refresh_party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, view.await);
         }
 
         // The issuer reads the new blocks and decrypts nothing until it is asked to.
-        let view: Result<AuthorityView> = async {
+        let view: Result<(AuthorityView, SyncView)> = async {
             self.authority.stablecoin.issuer.client.sync_state().await?;
-            self.authority.observe(&self.net, tip).await?;
-            self.authority.view(&self.net, tip, faucet()?).await
+            let sync = self.authority.observe(&self.net, tip).await?;
+            let view = self.authority.view(&self.net, tip, faucet()?).await?;
+            Ok((view, sync))
         }
         .await;
-        let sync = snapshot.sync.entry(Role::Authority).or_default();
-        match view {
-            Ok(view) => {
-                sync.observe(tip);
-                snapshot.authority = view;
-            }
-            Err(error) => sync.error = Some(format!("{error:#}")),
-        }
+        Self::refresh_authority(&mut snapshot, view);
         self.last = snapshot.clone();
         snapshot
     }
@@ -1835,9 +1837,10 @@ mod tests {
             },
             ..Inner::default()
         };
-        let refresh_party = |inner: &mut Inner, tip, result| {
+        let refresh_party = |inner: &mut Inner, tip, result: Result<PartyView>| {
             assert_eq!(Desk::refresh_tip(&mut inner.snapshot, Ok(tip)), Some(tip));
-            Desk::refresh_party(&mut inner.snapshot, role, tip, result);
+            let read = result.map(|view| (view, SyncView::at_block(tip)));
+            Desk::refresh_party(&mut inner.snapshot, role, read);
             view(inner, &[])
         };
         let fail = || Err(anyhow::anyhow!("private wallet error"));
@@ -1883,6 +1886,122 @@ mod tests {
             stale["roles"]["network"]["sync"],
             json!({"block": 42, "observed": true, "error": null})
         );
+    }
+
+    #[test]
+    fn sync_scanners_publish_cursor_coverage_and_keep_it_on_failure() -> Result<()> {
+        use drex_credit::tracker::Tracker;
+        use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let waiting = Authority::tracking(20, 20, 0, 0, None);
+        assert_eq!(
+            (waiting.read_from, waiting.read_through, waiting.caught_up),
+            (20, 19, false)
+        );
+        let genesis = Authority::tracking(0, 1, 0, 0, None);
+        assert_eq!((genesis.read_through, genesis.caught_up), (0, true));
+        for (role, decrypting) in [
+            (Role::Authority, false),
+            (Role::Authority, true),
+            (Role::Originator, true),
+        ] {
+            let mut inner = Inner {
+                snapshot: Snapshot {
+                    phase: Phase::Ready,
+                    ..Snapshot::default()
+                },
+                ..Inner::default()
+            };
+            let refresh = |inner: &mut Inner, tip, cursor: Result<(u32, u32)>, account: &str| {
+                let snapshot = &mut inner.snapshot;
+                Desk::refresh_tip(snapshot, Ok(tip));
+                let read = cursor.map(|(first, next)| {
+                    let ledger = decrypting.then(|| Tracker::new(faucet, next));
+                    let next = match role {
+                        Role::Authority => Authority::scan_cursor(
+                            if decrypting { tip + 1 } else { next },
+                            ledger.as_ref(),
+                        ),
+                        _ => ledger.unwrap().next_block(),
+                    };
+                    SyncView::scanned(first, next, tip)
+                });
+                if role == Role::Authority {
+                    Desk::refresh_authority(
+                        snapshot,
+                        read.map(|sync| {
+                            (
+                                AuthorityView {
+                                    account: account.into(),
+                                    ..AuthorityView::default()
+                                },
+                                sync,
+                            )
+                        }),
+                    );
+                } else {
+                    Desk::refresh_party(
+                        snapshot,
+                        role,
+                        read.map(|sync| {
+                            (
+                                PartyView {
+                                    account: account.into(),
+                                    ..PartyView::default()
+                                },
+                                sync,
+                            )
+                        }),
+                    );
+                }
+                view(inner, &[])
+            };
+            let fail = || Err(anyhow::anyhow!("scan failed"));
+            let first = refresh(&mut inner, 0, fail(), "");
+            assert_eq!(
+                first["roleSync"][role.name()],
+                json!({"block": 0, "observed": false, "error": "scan failed"})
+            );
+            let untouched = refresh(&mut inner, 0, Ok((20, 20)), "waiting");
+            assert_eq!(
+                untouched["roleSync"][role.name()],
+                json!({"block": 0, "observed": false, "target": 0, "error": null})
+            );
+            let genesis = refresh(&mut inner, 0, Ok((0, 1)), "genesis");
+            assert_eq!(
+                genesis["roleSync"][role.name()],
+                json!({"block": 0, "observed": true, "target": 0, "error": null})
+            );
+            let partial = refresh(&mut inner, 3030, Ok((1, 1001)), "partial");
+            assert_eq!(
+                partial["roleSync"][role.name()],
+                json!({"block": 1000, "observed": true, "target": 3030, "error": null})
+            );
+            assert_eq!(partial["roles"][role.name()]["account"], "partial");
+            let failed = refresh(&mut inner, 3030, fail(), "unpublished");
+            assert_eq!(
+                failed["roleSync"][role.name()],
+                json!({"block": 1000, "observed": true, "target": 3030, "error": "scan failed"})
+            );
+            assert_eq!(failed["roles"][role.name()]["account"], "partial");
+            let current = refresh(&mut inner, 3030, Ok((1, 3031)), "current");
+            assert_eq!(
+                current["roleSync"][role.name()],
+                json!({"block": 3030, "observed": true, "target": 3030, "error": null})
+            );
+            let failed = refresh(&mut inner, 3032, fail(), "unpublished");
+            assert_eq!(
+                failed["roleSync"][role.name()],
+                json!({"block": 3030, "observed": true, "target": 3030, "error": "scan failed"})
+            );
+            assert_eq!(failed["roles"][role.name()]["account"], "current");
+            assert_eq!(
+                failed["roles"]["network"]["sync"],
+                json!({"block": 3032, "observed": true, "error": null})
+            );
+        }
+        Ok(())
     }
 
     #[test]

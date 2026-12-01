@@ -61,7 +61,7 @@ use super::{
     originator::Originator,
     role_json,
     transport::Messenger,
-    views::{Phase, Snapshot},
+    views::{Phase, Snapshot, SyncView},
     wallet::{Done, Wallet},
 };
 
@@ -458,20 +458,22 @@ impl Backend {
         let role = self.role;
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
-        let read: Result<u32> = async {
+        let read: Result<SyncView> = async {
             let tip = self.net.tip().await?.as_u32();
             let net = &self.net;
             let wallet = async |wallet: &mut Wallet| -> Result<()> {
                 wallet.actor.client.sync_state().await?;
                 wallet.prune(net).await
             };
-            match &mut self.party {
+            let sync = match &mut self.party {
                 Party::Originator(originator) => {
                     originator.actor.client.sync_state().await?;
-                    originator.observe(net, tip).await?;
+                    let sync = originator.observe(net, tip).await?;
+                    let view = originator.view()?;
                     snapshot.nft_faucet = originator.nft_faucet.to_hex();
                     snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
-                    snapshot.parties.insert(role, originator.view()?);
+                    snapshot.parties.insert(role, view);
+                    sync
                 }
                 Party::Fund(fund) => {
                     wallet(&mut fund.wallet).await?;
@@ -479,6 +481,7 @@ impl Backend {
                     let faucet = net.public_account(fund.wallet.stablecoin).await.ok();
                     let view = fund.view(faucet.as_ref()).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 Party::Borrower(borrower) => {
                     wallet(&mut borrower.wallet).await?;
@@ -486,29 +489,28 @@ impl Backend {
                     let faucet = net.public_account(borrower.wallet.stablecoin).await.ok();
                     let view = borrower.view(faucet.as_ref()).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 Party::Holder(holder) => {
                     wallet(holder).await?;
                     let faucet = net.public_account(holder.stablecoin).await.ok();
                     let view = holder.view(faucet.as_ref(), vec![]).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 // The issuer reads the new blocks and decrypts nothing until it is asked to.
                 Party::Authority(authority) => {
                     authority.stablecoin.issuer.client.sync_state().await?;
-                    authority.observe(net, tip).await?;
+                    let sync = authority.observe(net, tip).await?;
                     let faucet = authority.stablecoin.faucet(net).await?;
                     snapshot.authority = authority.view(net, tip, &faucet).await?;
+                    sync
                 }
-            }
-            Ok(tip)
+            };
+            Ok(sync)
         }
         .await;
-        let sync = snapshot.sync.entry(role).or_default();
-        match read {
-            Ok(tip) => sync.observe(tip),
-            Err(error) => sync.error = Some(format!("{error:#}")),
-        }
+        snapshot.refresh_role(role, read);
         self.last = snapshot.clone();
         snapshot
     }
@@ -1010,7 +1012,9 @@ mod tests {
         let role = Role::Creditor;
         let mut inner = Inner::default();
         inner.snapshot.phase = Phase::Ready;
-        inner.snapshot.sync.entry(role).or_default().error = Some("Wallet unavailable".into());
+        inner
+            .snapshot
+            .refresh_role(role, Err(anyhow::anyhow!("Wallet unavailable")));
         let first = role_response(&inner, role, 0);
         assert_eq!(first["roles"]["creditor"], Value::Null);
         assert_eq!(
@@ -1020,7 +1024,9 @@ mod tests {
         assert_eq!(first["block"], 0);
 
         inner.snapshot.parties.entry(role).or_default().balance = Some(7);
-        inner.snapshot.sync.get_mut(&role).unwrap().observe(19);
+        inner
+            .snapshot
+            .refresh_role(role, Ok(SyncView::at_block(19)));
         let recovered = role_response(&inner, role, 0);
         assert_eq!(recovered["block"], 19);
         assert_eq!(recovered["roles"]["creditor"]["balance"], 7);
@@ -1028,6 +1034,84 @@ mod tests {
             recovered["roleSync"]["creditor"],
             json!({"block": 19, "observed": true, "error": null})
         );
+    }
+
+    #[test]
+    fn sync_split_scanners_keep_progress_separate_from_failures() -> Result<()> {
+        use super::super::codec::{from_hex, to_hex};
+        use drex_credit::tracker::Tracker;
+        use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        for role in [Role::Originator, Role::Authority] {
+            let mut inner = Inner::default();
+            inner.snapshot.phase = Phase::Ready;
+            let publish = |inner: &mut Inner, read: Result<SyncView>, expected: Value| {
+                if role == Role::Originator && read.is_ok() {
+                    inner.snapshot.parties.entry(role).or_default();
+                }
+                inner.snapshot.refresh_role(role, read);
+                let state = role_response(inner, role, 0);
+                assert_eq!(state["roleSync"][role.name()], expected);
+                if role == Role::Originator && expected["target"].is_null() {
+                    assert_eq!(state["roles"][role.name()], Value::Null);
+                } else {
+                    assert_eq!(state["roles"][role.name()]["sync"], expected);
+                }
+                assert_eq!(state["block"], expected["block"]);
+            };
+            let fail = || Err(anyhow::anyhow!("scan failed"));
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 0, "observed": false, "error": "scan failed"}),
+            );
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(0, 1, 0)),
+                json!({"block": 0, "observed": true, "target": 0, "error": null}),
+            );
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(1, 1001, 3030)),
+                json!({"block": 1000, "observed": true, "target": 3030, "error": null}),
+            );
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 1000, "observed": true, "target": 3030, "error": "scan failed"}),
+            );
+
+            // A restored cursor can already cover the target without reading another block.
+            let restored: Tracker = from_hex(&to_hex(&Tracker::new(faucet, 3031)))?;
+            let next = if role == Role::Authority {
+                Authority::scan_cursor(1001, Some(&restored))
+            } else {
+                restored.next_block()
+            };
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(1, next, 3030)),
+                json!({"block": 3030, "observed": true, "target": 3030, "error": null}),
+            );
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 3030, "observed": true, "target": 3030, "error": "scan failed"}),
+            );
+
+            // Opening decryption starts the active cursor over, even with a complete count.
+            if role == Role::Authority {
+                let ledger = Tracker::new(faucet, 1);
+                let next = Authority::scan_cursor(3031, Some(&ledger));
+                publish(
+                    &mut inner,
+                    Ok(SyncView::scanned(1, next, 3030)),
+                    json!({"block": 0, "observed": false, "target": 3030, "error": null}),
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]
