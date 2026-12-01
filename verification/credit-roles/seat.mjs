@@ -126,35 +126,58 @@ const data = (page) => /Stablecoin balance/.test(page);
 try {
   const [alice, bob] = [await visitor(), await visitor()];
 
-  await alice.open("fund");
+  // Use the same CREDIT_VIEW_DEFAULT and CREDIT_VIEW_LOCK as the desks being checked.
+  const defaultView = process.env.CREDIT_VIEW_DEFAULT === "advanced" ? "advanced" : "business";
+  const viewLocked = process.env.CREDIT_VIEW_LOCK === "1";
+  const pressed = () => alice.js(`[...document.querySelectorAll(".view-switch button")].map((b) => b.innerText.trim() + ":" + b.getAttribute("aria-pressed")).join(",")`);
+  const choose = async (view) => { await alice.js(`[...document.querySelectorAll(".view-switch button")].find((b) => b.innerText.trim() === ${JSON.stringify(view)}).click()`); await sleep(2000); };
+  const checkSignIn = async (what, view) => {
+    const page = await alice.text();
+    const form = await alice.js(`Boolean(document.querySelector('input[type="password"][name="password"]')?.form)`);
+    expect(`${what} shows the sign-in and no backend data`, form && /Take this desk/.test(page) && !data(page) && !/0x[0-9a-f]{30}/i.test(page));
+    const footer = await alice.js(`document.querySelector("footer")?.innerText ?? ""`);
+    const layout = view === "advanced" ? "This desk has its own backend process" : "This desk runs on a system of its own";
+    expect(`${what} shows the ${view} layout`, footer.startsWith(layout));
+    if (viewLocked) {
+      expect(`${what} has no view switch`, await alice.js(`!document.querySelector(".view-switch")`));
+    } else {
+      expect(`${what} selects ${view} in the view switch`, (await pressed()) === `Business:${view === "business"},Advanced:${view === "advanced"}`);
+    }
+  };
+  for (const view of ["business", "advanced"]) {
+    await alice.open("fund", `?view=${view}`);
+    await checkSignIn(`the sign-in page pinned to ${view}`, viewLocked ? defaultView : view);
+  }
+  await alice.open("fund", "");
+  await checkSignIn("the unpinned sign-in page", defaultView);
   let page = await alice.text();
-  expect("an unsigned visitor gets the sign-in and nothing from the backend", /Take this desk/.test(page) && !data(page));
   expect("the sign-in page names the desk's party", /FIDC 1 \(first fund\)/.test(page));
   await alice.shot("signin");
 
-  // The switch between the views is on the sign-in page, and needs no seat: a visitor's choice
-  // is a cookie that says nothing but the view's name.
-  const pressed = () => alice.js(`[...document.querySelectorAll(".view-switch button")].map((b) => b.innerText.trim() + ":" + b.getAttribute("aria-pressed")).join(",")`);
-  const choose = async (view) => { await alice.js(`[...document.querySelectorAll(".view-switch button")].find((b) => b.innerText.trim() === ${JSON.stringify(view)}).click()`); await sleep(2000); };
-  await alice.open("fund", "");
-  expect("the sign-in page has the switch, and a desk opens in the business view", (await pressed()) === "Business:true,Advanced:false" && /Take this desk/.test(await alice.text()));
-  await alice.shot("signin-switch");
-  await choose("Advanced");
-  expect("an unsigned visitor can switch, and still gets nothing from the backend", (await pressed()) === "Business:false,Advanced:true" && /Take this desk/.test(await alice.text()) && !data(await alice.text()));
-  await sleep(5000);
-  expect("the choice survives the page's own updates", (await pressed()) === "Business:false,Advanced:true");
-  await alice.open("borrower", "");
-  const carried = (await pressed()) === "Business:false,Advanced:true";
-  console.log(`note the choice made at one desk ${carried ? "is" : "is not"} carried to another desk's hostname`);
-  await alice.open("fund", "");
-  expect("the choice is kept for the desk it was made at", (await pressed()) === "Business:false,Advanced:true");
-  await alice.open("fund", "?view=business");
-  expect("a view in the address wins over the choice", (await pressed()) === "Business:true,Advanced:false");
-  await choose("Advanced");
-  expect("switching on a page whose address names a view moves the address", (await pressed()) === "Business:false,Advanced:true" && /[?&]view=advanced/.test(await alice.js("location.search")));
-  await alice.open("fund", "");
-  await choose("Business");
-  expect("and the visitor switches back", (await pressed()) === "Business:true,Advanced:false");
+  // The switch needs no seat: a visitor's choice is a cookie that says nothing but the view's name.
+  if (!viewLocked) {
+    await alice.shot("signin-switch");
+    if (defaultView === "advanced") {
+      await choose("Business");
+      await checkSignIn("switching to business", "business");
+    }
+    await choose("Advanced");
+    await checkSignIn("switching to advanced", "advanced");
+    await sleep(5000);
+    expect("the choice survives the page's own updates", (await pressed()) === "Business:false,Advanced:true");
+    await alice.open("borrower", "");
+    const carried = (await pressed()) === "Business:false,Advanced:true";
+    console.log(`note the choice made at one desk ${carried ? "is" : "is not"} carried to another desk's hostname`);
+    await alice.open("fund", "");
+    expect("the choice is kept for the desk it was made at", (await pressed()) === "Business:false,Advanced:true");
+    await alice.open("fund", "?view=business");
+    expect("a view in the address wins over the choice", (await pressed()) === "Business:true,Advanced:false");
+    await choose("Advanced");
+    expect("switching on a page whose address names a view moves the address", (await pressed()) === "Business:false,Advanced:true" && /[?&]view=advanced/.test(await alice.js("location.search")));
+    await alice.open("fund", "");
+    await choose("Business");
+    expect("and the visitor switches back", (await pressed()) === "Business:true,Advanced:false");
+  }
   await alice.open("fund");
   const wrongFree = await alice.signIn("Alice", "not-the-password");
   const refusedFree = (await alice.text()).match(/That password was not accepted\./)?.[0];
@@ -183,46 +206,49 @@ try {
   page = await bob.text();
   expect("the right desk password does not take a held seat", /This desk is in use by Alice\./.test(page) && !data(page) && !/At this desk/.test(page));
 
-  // The desk's actions are checked on the server too. Alice sends a step the backend refuses
-  // without doing anything, and Bob replays the very same request with his own cookies.
-  await alice.js(`(() => {
-    window.recorded = [];
-    const original = window.fetch;
-    window.fetch = (input, init) => {
-      if (init?.method === "POST") {
-        window.recorded.push({
-          url: String(input),
-          headers: Object.fromEntries(new Headers(init.headers).entries()),
-          fields: init.body instanceof FormData ? [...init.body.entries()] : null,
-          body: typeof init.body === "string" ? init.body : null,
-        });
-      }
-      return original(input, init);
-    };
-    const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith("Send in a private note"));
-    const input = button.form.querySelector('[name="amount"]');
-    input.removeAttribute("max");
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "999999999999");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    button.form.requestSubmit();
-  })()`);
-  await alice.until("the seat's holder reaches the backend, which answers", (text) => /must be between 1 and/.test(text), 20);
-  const request = await alice.js("window.recorded.at(-1)");
-  expect("the step was recorded as a server action", Boolean(request?.headers["next-action"]) && Boolean(request.fields));
-  const replay = `(async () => {
-    const request = ${JSON.stringify(request)};
-    const body = new FormData();
-    for (const [name, value] of request.fields) body.append(name, value);
-    const headers = { ...request.headers };
-    delete headers["content-type"];
-    const response = await fetch(request.url, { method: "POST", headers, body });
-    return response.status + " " + (await response.text());
-  })()`;
-  const replayed = await bob.js(replay);
-  expect("the same request with a second visitor's cookies is stopped at the desk, before the backend",
-    /This desk is in use by Alice\./.test(replayed) && !/must be between/.test(replayed));
-  const control = await alice.js(replay);
-  expect("and with the holder's cookies it reaches the backend", /must be between 1 and/.test(control));
+  // This check uses the payment form in the advanced layout.
+  if (!viewLocked || defaultView === "advanced") {
+    // The desk's actions are checked on the server too. Alice sends a step the backend refuses
+    // without doing anything, and Bob replays the very same request with his own cookies.
+    await alice.js(`(() => {
+      window.recorded = [];
+      const original = window.fetch;
+      window.fetch = (input, init) => {
+        if (init?.method === "POST") {
+          window.recorded.push({
+            url: String(input),
+            headers: Object.fromEntries(new Headers(init.headers).entries()),
+            fields: init.body instanceof FormData ? [...init.body.entries()] : null,
+            body: typeof init.body === "string" ? init.body : null,
+          });
+        }
+        return original(input, init);
+      };
+      const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith("Send in a private note"));
+      const input = button.form.querySelector('[name="amount"]');
+      input.removeAttribute("max");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "999999999999");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      button.form.requestSubmit();
+    })()`);
+    await alice.until("the seat's holder reaches the backend, which answers", (text) => /must be between 1 and/.test(text), 20);
+    const request = await alice.js("window.recorded.at(-1)");
+    expect("the step was recorded as a server action", Boolean(request?.headers["next-action"]) && Boolean(request.fields));
+    const replay = `(async () => {
+      const request = ${JSON.stringify(request)};
+      const body = new FormData();
+      for (const [name, value] of request.fields) body.append(name, value);
+      const headers = { ...request.headers };
+      delete headers["content-type"];
+      const response = await fetch(request.url, { method: "POST", headers, body });
+      return response.status + " " + (await response.text());
+    })()`;
+    const replayed = await bob.js(replay);
+    expect("the same request with a second visitor's cookies is stopped at the desk, before the backend",
+      /This desk is in use by Alice\./.test(replayed) && !/must be between/.test(replayed));
+    const control = await alice.js(replay);
+    expect("and with the holder's cookies it reaches the backend", /must be between 1 and/.test(control));
+  }
 
   // Nothing but its holder gives a seat up. The holder closes its page and stays away for
   // longer than a seat used to last. The visitor who waits is still told who holds the desk.
