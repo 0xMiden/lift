@@ -508,6 +508,13 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
 ```
 
+The credit view regression tests render the production frontend against local state fixtures. Run them from the repository root.
+
+```sh
+npm --prefix frontends run build -w @lift/credit
+node --test verification/credit-web/transaction-views.test.mjs
+```
+
 The walk reads the advanced view. Beside what it checked before, it reads the transaction cards: one card framed as atomic after "Fund the loan", a group of two cards joined by the MINT note after a bond is issued, a card for an automatic claim, and a rejected transfer's card that created nothing. [`business.mjs`](verification/credit-roles/business.mjs) walks a whole loan in the business view: propose, accept, issue, fund, receive, repay, collect, and a blocked account's refused payment. After every step, and at every desk before the loan, once it is funded and once it is repaid, it reads the desk's text, its tooltips and its labels against the words in [`banned-terms.mjs`](verification/credit-roles/banned-terms.mjs), the one list of what the business view never shows. It works on both layouts:
 
 ```sh

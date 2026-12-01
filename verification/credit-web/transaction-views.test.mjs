@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
+const frontends = new URL("../../frontends/", import.meta.url);
+const require = createRequire(new URL("package.json", frontends));
+const next = require("next");
+
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+function visible(html) {
+  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+test("the credit desk distinguishes unreported transaction counts from observed counts", async (t) => {
+  const payment = { role: "creditor", action: "pay", label: "Send stablecoins", message: "Payment accepted by the fund.", outcome: "confirmed", startedAt: 1, finishedAt: 2 };
+  const desk = {
+    account: "0x" + "1".repeat(30), balance: 7, autoClaim: false, sync: { block: 42 }, loans: [], unclaimed: [],
+    actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
+  };
+  const state = { service: "credit-demo", phase: "ready", roles: { creditor: desk }, running: null, results: [payment], log: [] };
+  const backend = createServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(state));
+  });
+  const apiUrl = await listen(backend);
+  t.after(() => new Promise((resolve) => backend.close(resolve)));
+  const old = Object.entries(process.env).filter(([key]) => /^(CREDIT_|PARTICIPANT_API_)/.test(key));
+  for (const [key] of old) delete process.env[key];
+  process.env.PARTICIPANT_API_URL = apiUrl;
+  t.after(() => {
+    delete process.env.PARTICIPANT_API_URL;
+    Object.assign(process.env, Object.fromEntries(old));
+  });
+
+  const app = next({ dev: false, dir: fileURLToPath(new URL("apps/credit/", frontends)) });
+  await app.prepare();
+  t.after(() => app.close());
+  const server = createServer(app.getRequestHandler());
+  const base = await listen(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  async function page() {
+    const response = await fetch(base + "/fund?view=advanced");
+    assert.equal(response.status, 200);
+    const markup = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+    return { text: visible(markup), hasBadge: markup.includes('class="pill tx-shape ') };
+  }
+  const legacy = await page();
+  assert.match(legacy.text, /Payment accepted by the fund/);
+  assert.equal(legacy.hasBadge, false, "older backend omitted the count");
+  Object.assign(payment, { id: 8, code: "pay.confirmed", facts: {}, shape: {} });
+  desk.transactions = [];
+  assert.equal((await page()).hasBadge, false, "newer snapshot omitted the count");
+
+  for (const [shape, expected] of [
+    [{ transactions: 0, kinds: [] }, /No transaction/],
+    [{ transactions: 0, kinds: [], rejected: 1 }, /nothing was submitted/i],
+    [{ transactions: 1, kinds: ["own"] }, /1 transaction · atomic/],
+    [{ transactions: 1, kinds: ["network"] }, /executed by the network/i],
+    [{ transactions: 2, kinds: ["own", "network"], second: "network" }, /2 transactions/i],
+  ]) {
+    payment.shape = shape;
+    assert.match((await page()).text, expected);
+  }
+});

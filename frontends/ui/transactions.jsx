@@ -233,7 +233,8 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
 
 // What a step consisted of, from its `shape`.
 function shapeBadge(shape) {
-  const count = shape?.transactions ?? 0;
+  const count = shape?.transactions;
+  if (count == null) return [null, ""];
   if (count === 0 && shape?.rejected) return ["Rejected · nothing was submitted", "warn"];
   if (count === 0) {
     const messages = shape?.messages ?? 0;
@@ -257,7 +258,7 @@ function StepGroup({ step, records, actor }) {
           {actor ? `${actor}: ` : ""}
           {step.label}
         </h3>
-        <span className={"pill tx-shape " + tone}>{badge}</span>
+        {badge && <span className={"pill tx-shape " + tone}>{badge}</span>}
       </div>
       {records.map((record, at) => {
         const next = records[at + 1];
