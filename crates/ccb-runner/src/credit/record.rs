@@ -616,15 +616,36 @@ impl Frame<'_> {
                 }
             })
             .collect();
-        let created: BTreeMap<_, _> = block
-            .body()
-            .output_notes()
-            .map(|(_, note)| (note.id(), note))
-            .collect();
-        record.outputs = header
-            .output_notes()
+        record.outputs = self.block_outputs(
+            header.output_notes(),
+            block.body().output_notes().map(|(_, note)| note),
+            number,
+        );
+        Some(record)
+    }
+
+    fn block_outputs<'n>(
+        &self,
+        headers: &[NoteHeader],
+        mut notes: impl Iterator<Item = &'n OutputNote>,
+        number: u32,
+    ) -> Vec<NoteSide> {
+        // A block mixes outputs from many transactions. Keep a slot for each requested ID.
+        let mut requested: BTreeMap<_, _> =
+            headers.iter().map(|header| (header.id(), None)).collect();
+        let mut remaining = requested.len();
+        while remaining > 0 {
+            let Some(note) = notes.next() else { break };
+            if let Some(slot) = requested.get_mut(&note.id())
+                && slot.is_none()
+            {
+                *slot = Some(note);
+                remaining -= 1;
+            }
+        }
+        headers
             .iter()
-            .map(|output| match created.get(&output.id()) {
+            .map(|output| match requested[&output.id()] {
                 Some(OutputNote::Public(note)) => {
                     full_side(note.as_note(), self.fee_faucet, Some(number))
                 }
@@ -634,8 +655,7 @@ impl Frame<'_> {
                 },
                 None => header_side(output, Some(number)),
             })
-            .collect();
-        Some(record)
+            .collect()
     }
 
     /// A transaction that did not execute: what it would have consumed and the account it
@@ -880,6 +900,93 @@ pub(crate) mod tests {
             }),
             rejection: (kind == "rejected").then(|| "account is blocked".into()),
         }
+    }
+
+    #[test]
+    fn block_outputs_stop_at_the_last_match_and_follow_header_order() -> anyhow::Result<()> {
+        use miden_protocol::{
+            note::{
+                NoteAttachment, NoteAttachmentContent, NoteAttachmentScheme, NoteType,
+                PartialNoteMetadata,
+            },
+            testing::account_id::ACCOUNT_ID_FEE_FAUCET,
+            transaction::{PrivateOutputNote, PublicOutputNote},
+        };
+
+        let frame = Frame {
+            seq: 1,
+            action: "issue-bond",
+            label: "issuer-issues-bond",
+            fee_faucet: AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?,
+        };
+        let base = Note::mock_noop(Word::from([1u32; 4]));
+        let tail = OutputNote::Private(PrivateOutputNote::new(
+            base.header().clone(),
+            base.attachments().clone(),
+        )?);
+        let (assets, metadata, recipient, _) = base.into_parts();
+        let public = OutputNote::Public(PublicOutputNote::new(Note::new(
+            assets.clone(),
+            PartialNoteMetadata::new(metadata.sender(), NoteType::Public),
+            recipient.clone(),
+        ))?);
+        let contents = Word::from([42u32; 4]);
+        let private = Note::with_attachments(
+            assets,
+            metadata.into_partial_metadata(),
+            recipient,
+            NoteAttachments::new(vec![NoteAttachment::new(
+                NoteAttachmentScheme::new(1)?,
+                NoteAttachmentContent::new(vec![contents])?,
+            )])?,
+        );
+        let private = OutputNote::Private(PrivateOutputNote::new(
+            private.header().clone(),
+            private.attachments().clone(),
+        )?);
+        let body = [&public, &private, &tail];
+        let mut visited = 0;
+        frame.block_outputs(
+            std::slice::from_ref(private.header()),
+            body.into_iter().inspect(|_| visited += 1),
+            81,
+        );
+        assert_eq!(
+            visited, 2,
+            "read beyond the transaction's last matching output"
+        );
+        assert!(
+            frame
+                .block_outputs(
+                    &[],
+                    body.into_iter()
+                        .inspect(|_| panic!("read an output for an empty header")),
+                    81
+                )
+                .is_empty()
+        );
+
+        let missing = Note::mock_noop(Word::from([2u32; 4]));
+        let headers = [
+            private.header().clone(),
+            missing.header().clone(),
+            public.header().clone(),
+        ];
+        let sides = frame.block_outputs(&headers, body.into_iter(), 81);
+        assert_eq!(
+            sides.iter().map(|side| side.id.clone()).collect::<Vec<_>>(),
+            headers.map(|header| Some(header.id().to_hex()))
+        );
+        assert_eq!(
+            sides.iter().map(|side| side.known).collect::<Vec<_>>(),
+            ["header", "header", "full"]
+        );
+        assert_eq!(
+            sides[0].attachments.as_ref().unwrap()[0].words,
+            Some(vec![contents.to_hex()])
+        );
+        assert!(sides[1].assets.is_none());
+        Ok(())
     }
 
     #[test]
