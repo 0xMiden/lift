@@ -615,7 +615,10 @@ for (const desk of [undefined, "authority", "originator"]) {
         for (const [layout, connection] of [["business", business], ["advanced", advanced]]) {
           const report = await page(`${path}?view=${layout}`);
           assert.equal(report.connection, connection, `${role} ${layout}`);
-          if (layout === "business") assert.deepEqual(offences(report.connection), []);
+          if (layout === "business") {
+            assert.deepEqual(offences(report.connection), []);
+            assert.doesNotMatch(report.connection, /\d/);
+          }
           assert.equal(report.alerts.length, sync.error ? 1 : 0);
           if (sync.error) {
             assert.doesNotMatch(report.alerts[0], /block [\d,]+/i);
@@ -647,31 +650,32 @@ for (const desk of [undefined, "authority", "originator"]) {
         await assertLayouts(first, "Out of date", "Out of date");
         authority.tracking.decrypting = false;
       }
+      await assertLayouts({ ...first, error: null }, "Connected", "Connected");
       await assertLayouts({ ...first, target: 3030, error: null }, "Catching up", "Catching up · target block 3,030");
       await assertLayouts(genesis, "Up to date", "Synced at block 0");
-      await assertLayouts(partial, "Catching up · 1,000 of 3,030", "Catching up · through block 1,000 of 3,030");
+      await assertLayouts(partial, "Catching up", "Catching up · through block 1,000 of 3,030");
       await assertPublicTip();
-      await assertLayouts({ ...partial, error }, "Out of date · 1,000 of 3,030", "Out of date · through block 1,000 of 3,030");
+      await assertLayouts({ ...partial, error }, "Out of date", "Out of date · through block 1,000 of 3,030");
       await assertPublicTip();
       await assertLayouts(complete, "Up to date", "Synced at block 3,030");
-      await assertLayouts({ ...complete, error }, "Out of date · last reported update 3,030", "Out of date · through block 3,030");
+      await assertLayouts({ ...complete, error }, "Out of date", "Out of date · through block 3,030");
 
       const legacy = { block: 3030, observed: true, error: null };
       const legacyOptions = { legacy: true };
       if (role === "authority") {
         Object.assign(authority.tracking, { readFrom: 1, readThrough: 1000, caughtUp: false });
-        await assertLayouts(legacy, "Catching up · 1,000 of 3,030", "Catching up · through block 1,000 of 3,030", legacyOptions);
-        await assertLayouts({ ...legacy, error }, "Out of date · 1,000 of 3,030", "Out of date · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts(legacy, "Catching up", "Catching up · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date", "Out of date · through block 1,000 of 3,030", legacyOptions);
         await assertLayouts(first, "Out of date", "Out of date", legacyOptions);
         Object.assign(authority.tracking, { readThrough: 3030, caughtUp: true });
         await assertLayouts(legacy, "Up to date", "Synced at block 3,030", legacyOptions);
       } else {
         const reports = {
-          business: "Connected · freshness unverified · last reported update 3,030",
+          business: "Connected · freshness unverified",
           advanced: "Connected · freshness unverified · last reported block 3,030",
         };
         await assertLayouts({ block: 3030 }, reports.business, reports.advanced, legacyOptions);
-        await assertLayouts({ ...legacy, error }, "Out of date · last reported update 3,030", "Out of date · last reported block 3,030", legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date", "Out of date · last reported block 3,030", legacyOptions);
         if (desk) {
           delete originator.sync;
           state.block = 3030;
