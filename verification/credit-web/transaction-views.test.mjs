@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { offences } from "../credit-roles/banned-terms.mjs";
+import { stopDecryptingIfActive } from "./supervision.mjs";
 
 // Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
 async function listen(server) {
@@ -486,6 +489,45 @@ function authorityView() {
     actions: ["mint", "remint", "decrypt", "stop-decrypting"].map((name) => ({ name, available: true })),
   };
 }
+
+test("the advanced authority walk stops only when the Accounts form offers it", async (t) => {
+  const require = createRequire(new URL("../../frontends/package.json", import.meta.url));
+  const { parse } = require("next/dist/compiled/node-html-parser");
+  for (const desk of [undefined, "authority"]) {
+    await t.test(desk ? "split authority" : "shared authority", async (t) => {
+      const authority = authorityView();
+      const sync = { block: 1000, observed: true, target: 3030, error: null };
+      Object.assign(authority.tracking, { readFrom: 1, readThrough: sync.block, caughtUp: false, opened: 0, notOurs: 0 });
+      const state = {
+        service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready",
+        roles: { authority }, roleSync: { authority: sync },
+      };
+      const page = await serve(t, state, desk);
+      const stop = authority.actions.find(({ name }) => name === "stop-decrypting");
+      for (const [decrypting, disabled] of [[false, false], [true, false], [true, true]]) {
+        authority.tracking.decrypting = decrypting;
+        Object.assign(stop, { available: !disabled, reason: disabled ? "A step is running." : null });
+        const { markup, connection } = await page(`${desk ? "/" : "/authority"}?view=advanced`);
+        assert.equal(connection, "Catching up · through block 1,000 of 3,030");
+
+        const document = parse(markup);
+        const accounts = document.querySelector('section[aria-label="Accounts"]');
+        assert.ok(accounts);
+        const controls = accounts.querySelectorAll('form input[type="hidden"][name="$action"]')
+          .filter((input) => ["decrypt", "stop-decrypting"].includes(input.getAttribute("value")));
+        assert.deepEqual(controls.map((input) => input.getAttribute("value")), [decrypting ? "stop-decrypting" : "decrypt"]);
+        const button = controls[0].closest("form").querySelector("button");
+        assert.equal(button.textContent.trim(), decrypting ? "Stop decrypting" : "Decrypt everything");
+        assert.equal(button.hasAttribute("disabled"), disabled);
+
+        const presses = [];
+        await stopDecryptingIfActive((expression) => runInNewContext(expression, { document }),
+          (label) => presses.push(label));
+        assert.deepEqual(presses, decrypting ? ["Stop decrypting"] : []);
+      }
+    });
+  }
+});
 
 for (const desk of [undefined, "authority"]) {
   test(`exact treasury amounts on the ${desk ? "split" : "shared"} authority desk`, async (t) => {

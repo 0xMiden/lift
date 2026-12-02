@@ -26,6 +26,7 @@ import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
 
 async function checkReceipts() {
   const frontends = new URL("../../frontends/", import.meta.url);
@@ -568,7 +569,7 @@ try {
 
   await open("authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
-  if (/Decrypting every block|Catching up/.test(await text())) await press("Stop decrypting");
+  await stopDecryptingIfActive(js, press);
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
   const hidden = await ledger();
   expect("no private account's balance is known before decrypting", hidden[names.borrower].text === "Not decrypted" && hidden[names.investor].text === "Not decrypted");

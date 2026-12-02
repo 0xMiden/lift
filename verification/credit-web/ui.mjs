@@ -6,6 +6,7 @@
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { stopDecryptingIfActive } from "./supervision.mjs";
 const [base, out] = process.argv.slice(2);
 const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -119,9 +120,7 @@ try {
 
   await open("/authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
-  if (/Decrypting every block|Catching up/.test(await text())) {
-    console.log(await press("Stop decrypting"));
-  }
+  await stopDecryptingIfActive(js, async (label) => console.log(await press(label)));
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
   expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
   console.log(await press("Decrypt everything"));
