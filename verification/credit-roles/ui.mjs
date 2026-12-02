@@ -66,13 +66,16 @@ async function checkReceipts() {
   const { Step } = require(ui + "controls.jsx");
   const creditor = { balance: 1000, actions: [], loans: [], unclaimed: [], sync: { block: 10 }, transactions: [] };
   const state = { service: "credit-demo", phase: "ready", roles: { creditor }, results: [], log: [] };
+  const exactRefusal = "The amount must be between 1 and 9007199254740993, not 9007199254740994.";
   let posts = 0;
   globalThis.fetch = async (url, { method }) => {
     if (method === "GET") return Response.json(state);
     assert.equal(url.pathname, "/actions/pay");
     posts++;
-    if (url.searchParams.get("amount") === "2") throw new Error("Missing fixture receipt");
-    return new Response("The amount must be between 1 and 1000, not 1001.", { status: 400 });
+    const amount = url.searchParams.get("amount");
+    if (amount === "2") throw new Error("Missing fixture receipt");
+    const refusal = amount === "9007199254740994" ? exactRefusal : "The amount must be between 1 and 1000, not 1001.";
+    return new Response(refusal, { status: 400 });
   };
 
   for (const view of ["business", "advanced"]) {
@@ -96,6 +99,11 @@ async function checkReceipts() {
       : "The amount must be between 1 and 1000, not 1001.");
     assert.match(inline(), /role="status" class="error">The amount must be between 1 and [\d,]+/);
 
+    form.set("amount", "9007199254740994");
+    result = await submit(null, form);
+    assert.equal(result.message, view === "business" ? "The amount must be between 1 and 9,007,199,254,740,993." : exactRefusal);
+    assert.ok(inline().includes(result.message));
+
     access = { mode: "signin" };
     result = await submit(null, form);
     assert.match(inline(), /role="status" class="error">Sign in at this desk first\./);
@@ -103,7 +111,7 @@ async function checkReceipts() {
     result = await submit(null, form);
     assert.match(inline(), /role="status" class="error">This desk is in use by Alice\./);
   }
-  assert.equal(posts, 4, "only the visitor with desk access submits to the backend");
+  assert.equal(posts, 6, "only the visitor with desk access submits to the backend");
   console.log("Receipt and refusal feedback passed in both views");
 }
 

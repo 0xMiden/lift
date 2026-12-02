@@ -19,7 +19,7 @@ function visible(html) {
 async function serve(t, state, desk) {
   const backend = createServer((_request, response) => {
     response.setHeader("Content-Type", "application/json");
-    response.end(JSON.stringify(state));
+    response.end(typeof state === "function" ? state() : JSON.stringify(state));
   });
   const apiUrl = await listen(backend);
   t.after(() => new Promise((resolve) => backend.close(resolve)));
@@ -63,6 +63,110 @@ function wallet() {
     account: "0x" + "1".repeat(30), balance: 7, autoClaim: false, sync: { block: 42 }, loans: [], unclaimed: [],
     actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
   };
+}
+
+// Put decimal text on the wire as an integer, without passing it through a Number.
+const exact = "9007199254740993";
+const grouped = "9,007,199,254,740,993";
+const integer = (decimal) => "fixture-integer:" + decimal;
+const exactState = (state) => () => JSON.stringify(state)
+  .replace(/"fixture-integer:(-?\d+)"/g, "$1")
+  .replace('"escapedBalance"', String.raw`"bal\u0061nce"`)
+  .replace('"escapedAmount"', String.raw`"amou\u006et"`);
+
+function section(markup, label) {
+  const content = markup.match(new RegExp(`<section[^>]* aria-label="${label}">([\\s\\S]*?)</section>`))?.[1];
+  assert.ok(content, `missing section ${label}`);
+  return content;
+}
+
+function amountField(markup) {
+  const input = markup.match(/<input\b[^>]*\bname="amount"[^>]*>/)?.[0];
+  assert.ok(input, "missing payment amount field");
+  return input.match(/\bvalue="([^"]*)"/)?.[1];
+}
+
+for (const desk of [undefined, "fund"]) {
+  test(`exact wallet amounts on the ${desk ? "split fund" : "shared"} desks`, async (t) => {
+    const creditor = {
+      ...wallet(), balance: integer(exact), unclaimed: [{ note: "0xprivate-note", escapedAmount: integer(exact) }],
+      loans: [{
+        id: "loan-exact", stage: "open", status: 'Quoted "amount":9007199254740993 in C:\\desk.',
+        principal: integer(exact), interestPercent: 5, interest: integer("9007199254740995"),
+        repayment: integer("18014398509481988"), sale: { price: integer("9007199254740997"), selling: true },
+        actions: ["offer-sale"],
+      }],
+    };
+    const holder = { ...wallet(), account: "0x" + "3".repeat(30), balance: integer(exact) };
+    const recovery = { ...wallet(), account: "0x" + "2".repeat(30), balance: integer("9007199254740995") };
+    const network = {
+      block: 42, stablecoinFaucet: { supply: integer(exact) }, nftFaucet: {},
+      publicAccounts: [
+        { role: "holder", account: holder.account, balance: holder.balance },
+        { role: "recovery", account: recovery.account, balance: recovery.balance },
+      ],
+      privateAccounts: [{ role: "creditor", account: creditor.account, balance: integer("9007199254740997") }],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk && "creditor", phase: "ready",
+      roles: { creditor, holder, recovery, network }, system: { actions: [{ name: "reset", available: true }] },
+      presets: [], messages: [],
+    };
+    const page = await serve(t, exactState(state), desk);
+    for (const layout of ["business", "advanced"]) {
+      const path = `${desk ? "/" : "/fund"}?view=${layout}`;
+      const { markup } = await page(path);
+      assert.match(visible(section(markup, "Overview")), /Stablecoin balance 9,007,199,254,740,993/);
+      const payments = section(markup, "Payments outside a loan");
+      assert.equal(amountField(payments), exact);
+      assert.match(visible(payments), layout === "business"
+        ? /1 payment\(s\), 9,007,199,254,740,993 stablecoins in all/
+        : /not yet claimed: 9,007,199,254,740,993 \( 0xprivate-note \)/);
+      const loans = section(markup, "Loans");
+      assert.match(visible(loans), /Principal 9,007,199,254,740,993 Interest \( *5 *%\) 9,007,199,254,740,995 Repayment 18,014,398,509,481,988 Offered for 9,007,199,254,740,997/);
+      assert.match(loans, /name="price"[^>]*value="9007199254740993"/);
+      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk."));
+
+      if (!desk) {
+        const holderPage = await page(`/holder?view=${layout}`);
+        const overview = visible(section(holderPage.markup, "Overview"));
+        assert.match(overview, /Company B's stablecoin balance 9,007,199,254,740,993/);
+        assert.match(overview, /Recovery balance 9,007,199,254,740,995/);
+        const networkPage = await page(`/network?view=${layout}`);
+        const publicFigures = visible(section(networkPage.markup, "Overview"));
+        assert.match(publicFigures, /Stablecoin supply 9,007,199,254,740,993/);
+        assert.match(publicFigures, /Company B \(account holder\) balance 9,007,199,254,740,993/);
+        assert.match(publicFigures, /Recovery account \(forced transfer\) balance 9,007,199,254,740,995/);
+        if (layout === "business") {
+          assert.doesNotMatch(networkPage.text, /9,007,199,254,740,997|0xprivate-note|Send a confidential payment/i);
+        }
+      }
+    }
+
+    creditor.unclaimed = [{ note: "0xfirst", amount: 9007199254740991 }, { note: "0xsecond", amount: 2 }];
+    const sum = await page(`${desk ? "/" : "/fund"}?view=business`);
+    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payment\(s\), 9,007,199,254,740,993 stablecoins in all/);
+
+    delete creditor.balance;
+    for (const [balance, available, displayed, value] of [
+      [integer("9007199254740997"), exact, "9,007,199,254,740,997", exact],
+      [integer("9007199254740997"), integer(exact), "9,007,199,254,740,997", exact],
+      [7, undefined, "7", "7"],
+      [0, undefined, "0", ""],
+      [7, 0, "7", ""],
+      [7, "0", "7", ""],
+      [7, null, "7", ""],
+      [null, undefined, "—", ""],
+      [undefined, undefined, "—", ""],
+    ]) {
+      Object.assign(creditor, { escapedBalance: balance, availableBalance: available });
+      for (const layout of ["business", "advanced"]) {
+        const { markup } = await page(`${desk ? "/" : "/fund"}?view=${layout}`);
+        assert.ok(visible(section(markup, "Overview")).includes(`Stablecoin balance ${displayed} `), layout);
+        assert.equal(amountField(section(markup, "Payments outside a loan")), value, `${layout}: ${balance}, ${available}`);
+      }
+    }
+  });
 }
 
 test("the shared credit desks render transaction history and sync status", async (t) => {
@@ -291,6 +395,68 @@ function authorityView() {
     customers: [], others: [], minted: [], movements: [], tracking: { readFrom: 0, readThrough: 0, privateNotes: 0 },
     actions: ["mint", "remint", "decrypt", "stop-decrypting"].map((name) => ({ name, available: true })),
   };
+}
+
+for (const desk of [undefined, "authority"]) {
+  test(`exact treasury amounts on the ${desk ? "split" : "shared"} authority desk`, async (t) => {
+    const customer = {
+      role: "holder", account: "0xholder", balance: null, publicBalance: integer(exact),
+      inTransit: integer("9007199254740995"), frozen: 2, confiscated: 1, actions: [],
+    };
+    const other = {
+      account: "0xother", balance: integer("-" + exact), inTransit: 0,
+      frozen: integer("9007199254740995"), confiscated: integer("9007199254740997"),
+    };
+    const totals = {
+      held: integer("-" + exact), inTransit: integer("18014398509481987"),
+      inTransitUnnamed: integer("9007199254740997"), confiscated: 1, matchesSupply: true,
+    };
+    const authority = {
+      ...authorityView(), supply: integer(exact), pendingRemint: integer(exact), customers: [customer], others: [other], totals,
+      sync: { block: 42, observed: true },
+      tracking: { decrypting: true, caughtUp: true, readFrom: 1, readThrough: 42, privateNotes: 2, opened: 1, notOurs: 1 },
+      minted: [{ account: customer.account, note: "0xmint", amount: integer("9007199254740995"), block: 41 }],
+      movements: [{
+        note: "0xmove", kind: "payment", amount: integer("9007199254740997"), minted: true, burned: false,
+        from: "0xfaucet", to: customer.account, private: true, block: 42,
+      }],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready", roles: { authority },
+    };
+    const page = await serve(t, exactState(state), desk);
+    async function checkTreasury() {
+      for (const layout of ["business", "advanced"]) {
+        const { markup } = await page(`${desk ? "/" : "/authority"}?view=${layout}`);
+        const overview = visible(section(markup, "Overview"));
+        assert.ok(overview.includes(`Stablecoins in circulation ${grouped} `));
+        assert.match(overview, /Confiscated, not re-(issued|minted) 9,007,199,254,740,993/);
+        const accounts = visible(section(markup, "Accounts"));
+        assert.match(accounts, /9,007,199,254,740,993 \(public account\) 9,007,199,254,740,995 2 1 9,007,199,254,740,990/);
+        assert.match(accounts, /-9,007,199,254,740,993 0 9,007,199,254,740,995 9,007,199,254,740,997 0/);
+        assert.match(accounts, /In (?:payments to recipients the issuer cannot name|notes that name no account the authority knows) 9,007,199,254,740,997/);
+        assert.match(accounts, /Balances -9,007,199,254,740,993 \+ in transit 18,014,398,509,481,987 − confiscated 1 = 9,007,199,254,740,993/);
+        const issuance = visible(section(markup, "Issuance"));
+        assert.match(issuance, /Re-(issue|mint) 9,007,199,254,740,993 to the recovery account/);
+        assert.match(issuance, /(Issued|Minted) so far: 9,007,199,254,740,995 to Company B/);
+        const movements = visible(section(markup, "Movements"));
+        assert.match(movements, /(Issued|Minted) 9,007,199,254,740,997 for Company B/);
+      }
+    }
+
+    await checkTreasury();
+    Object.assign(authority, { supply: 0, supplyAmount: exact });
+    Object.assign(customer, { publicBalance: 0, heldAmount: exact, inTransit: 0, inTransitAmount: "9007199254740995" });
+    Object.assign(other, {
+      balance: 0, heldAmount: "-" + exact, frozen: 0, frozenAmount: "9007199254740995",
+      confiscated: 0, confiscatedAmount: "9007199254740997",
+    });
+    Object.assign(totals, {
+      held: 0, heldAmount: "-" + exact, inTransit: 0, inTransitAmount: "18014398509481987",
+      inTransitUnnamed: 0, inTransitUnnamedAmount: "9007199254740997", confiscated: 0, confiscatedAmount: "1",
+    });
+    await checkTreasury();
+  });
 }
 
 test("the split authority distinguishes first failure, genesis and retained observations", async (t) => {

@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { revalidatePath } from "next/cache";
+import { parse as parseLossless } from "lossless-json";
 import {
   Activity,
   ArrowDownLeft,
@@ -1019,9 +1020,33 @@ function Network({ view, state, sync, submit }) {
   );
 }
 
+const stateAmounts = new Set([
+  "amount", "balance", "availableBalance", "publicBalance",
+  "principal", "interest", "repayment", "price",
+  "supply", "supplyAmount", "pendingRemint", "held", "heldAmount",
+  "inTransit", "inTransitAmount", "inTransitUnnamed", "inTransitUnnamedAmount",
+  "frozen", "frozenAmount", "confiscated", "confiscatedAmount", "minted", "burned",
+]);
+function decodeState(source) {
+  // Rust writes its integer amounts in decimal. At least 16 digits are needed to exceed
+  // Number's exact range. Ordinary polls can use the native JSON parser directly.
+  if (!/:\s*-?\d{16}/.test(source)) return JSON.parse(source);
+  return parseLossless(
+    source,
+    (key, value) => typeof value === "bigint" && !stateAmounts.has(key) ? Number(value) : value,
+    {
+      parseNumber(token) {
+        const number = Number(token);
+        return !Number.isSafeInteger(number) && /^-?\d+$/.test(token) ? BigInt(token) : number;
+      },
+      onDuplicateKey: ({ newValue }) => newValue,
+    },
+  );
+}
+
 async function load() {
   try {
-    const state = await (await participantApi("/state")).json();
+    const state = decodeState(await (await participantApi("/state")).text());
     const expected = split ? "credit-role" : "credit-demo";
     if (state.service !== expected) throw new Error("This app is connected to a different backend.");
     state.results ??= [];

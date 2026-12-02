@@ -166,7 +166,7 @@ export function reason(action) {
 // Its answer is prose, so only the cases a page can tell apart from the outside are worded.
 export function refusal(message) {
   const range = /must be between 1 and ([0-9]+)/.exec(message ?? "");
-  if (range) return `The amount must be between 1 and ${units(Number(range[1]))}.`;
+  if (range) return `The amount must be between 1 and ${units(BigInt(range[1]))}.`;
   if (/in use by|Sign in at this desk/.test(message ?? "")) return message;
   return "This could not be started. Check the amount and try again.";
 }

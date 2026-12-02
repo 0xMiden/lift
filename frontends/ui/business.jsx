@@ -262,7 +262,7 @@ function Payments({ view, role, submit, targets, title }) {
   const spendable = available(view);
   const automatic = view.autoClaim === true;
   const toggle = action(view, automatic ? "manual-claim" : "auto-claim");
-  const waiting = view.unclaimed.reduce((sum, payment) => sum + payment.amount, 0);
+  const waiting = view.unclaimed.reduce((sum, payment) => sum + BigInt(payment.amount ?? 0), 0n);
   return (
     <section aria-label={title}>
       <Heading>{title}</Heading>
