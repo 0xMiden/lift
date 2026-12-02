@@ -8,24 +8,35 @@ async function authorization() {
   return { Authorization: `Bearer ${(await readFile(file, "utf8")).trim()}` };
 }
 
+export class MissingReceiptError extends Error {}
+export class ParticipantConfigurationError extends Error {}
+
 export async function participantApi(path, method = "GET") {
   const base = process.env.PARTICIPANT_API_URL;
-  if (!base) throw new Error("Set PARTICIPANT_API_URL to connect this app to its backend.");
-  let response;
+  if (!base) throw new ParticipantConfigurationError("Set PARTICIPANT_API_URL to connect this app to its backend.");
+  let endpoint, options;
   try {
-    const endpoint = new URL(path.slice(1), base.endsWith("/") ? base : base + "/");
-    response = await fetch(endpoint, {
+    endpoint = new URL(path.slice(1), base.endsWith("/") ? base : base + "/");
+    if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+      throw new Error("Invalid participant API endpoint.");
+    }
+    options = {
       method,
-      headers: await authorization(),
+      headers: new Headers(await authorization()),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(method === "GET" ? 20_000 : 420_000),
-    });
+    };
   } catch {
-    throw new Error(
-      method === "GET"
-        ? "The participant API could not be reached."
-        : "The API did not return a receipt. Refresh to check the operation before retrying.",
+    throw new ParticipantConfigurationError("The participant API configuration is invalid.");
+  }
+  let response;
+  try {
+    response = await fetch(endpoint, options);
+  } catch {
+    if (method === "GET") throw new Error("The participant API could not be reached.");
+    throw new MissingReceiptError(
+      "The API did not return a receipt. Refresh to check the operation before retrying.",
     );
   }
   if (!response.ok) {

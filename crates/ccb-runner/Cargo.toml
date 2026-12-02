@@ -27,4 +27,6 @@ serde_json = "1"
 tokio.workspace = true
 
 [dev-dependencies]
+miden-protocol = { workspace = true, features = ["testing"] }
+miden-testing = { workspace = true, features = ["std"] }
 tempfile = "3"

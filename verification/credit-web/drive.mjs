@@ -158,6 +158,13 @@ async function originate(current, principal, percent) {
   await refused("fund-loan", { actor: "creditor", loan: loan.id }, "has not seen the issue note");
   current = await act("issue-bond", { loan: loan.id });
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "issued");
+  // Two transactions, the second by the network. Every role shares one process here, and each
+  // is still shown only the records it would have in a process of its own.
+  const issue = current.lastResult;
+  const ofStep = (role) => current.roles[role].transactions.filter((record) => record.step === issue.id).sort((one, other) => one.seq - other.seq);
+  check("issuing the bond took two transactions, the second by the network", [issue.code, issue.shape.transactions, issue.shape.second, issue.shape.kinds], ["issue-bond.confirmed", 2, "network", ["own", "network"]]);
+  check("the originator has both records, and derived the issue note", [ofStep("originator").map((record) => record.kind), ofStep("originator")[1].outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived])], [["own", "network"], [["full", true]]]);
+  check("no other role has a record of the step", ["creditor", "investor", "borrower", "authority", "holder", "recovery"].map((role) => ofStep(role).length), [0, 0, 0, 0, 0, 0]);
   await bondIs(loan.id, "issue-note");
   current = await hold(current, "creditor", principal);
   return [current, loan];
@@ -237,6 +244,10 @@ if (stages.includes("bond")) {
   current = await act("fund-loan", { actor: "creditor", ...id });
   check("creditor holds the bond", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, true);
   check("creditor paid the principal", balance(current, "creditor"), creditor - 1000);
+  const funding = current.lastResult;
+  check("funding the loan is one transaction of the fund's, which only the fund is shown",
+    [funding.shape.kinds, ...["creditor", "originator", "borrower"].map((role) => current.roles[role].transactions.filter((record) => record.step === funding.id).map((record) => record.kind))],
+    [["own"], ["own"], [], []]);
   await bondIs(loan.id, "held", "creditor");
   fundsBlind(current, "the loan funded");
   if (current.roles.authority.tracking.decrypting) {
@@ -348,6 +359,9 @@ if (stages.includes("confiscation")) {
     claimed = current.results.findLast((result) => result.action === "claim" && result.role === "investor" && result.label === "Claim received notes (automatic)");
   }
   check("the investor's account claimed the mint by itself", [claimed?.outcome, balance(current, "investor")], ["confirmed", before + 7]);
+  check("the automatic claim is a step of its own with its transaction record",
+    [claimed.facts.automatic, claimed.shape.kinds, current.roles.investor.transactions.filter((record) => record.step === claimed.id).map((record) => record.kind)],
+    [true, ["own"], ["own"]]);
   for (const role of ["creditor", "borrower", "holder", "recovery"]) current = await act("auto-claim", { actor: role });
   check("every account claims by itself again", ["creditor", "investor", "borrower", "holder", "recovery"].map((role) => current.roles[role].autoClaim), [true, true, true, true, true]);
 }

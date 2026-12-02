@@ -18,9 +18,233 @@
 //
 //   CREDIT_DESK_PASSWORD=… CREDIT_PRESENTER_PASSWORD=… \
 //     node ui.mjs 'https://{desk}.203-0-113-7.sslip.io' <directory>
+//   node ui.mjs --receipt  (local action and form fixture)
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import Module, { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
+
+async function checkReceipts() {
+  const frontends = new URL("../../frontends/", import.meta.url);
+  const ui = fileURLToPath(new URL("ui/", frontends));
+  const require = createRequire(new URL("package.json", frontends));
+  const babel = require("next/dist/compiled/babel/core");
+  const reactPreset = require("next/dist/compiled/babel/preset-react");
+  const commonjs = require("next/dist/compiled/babel/plugin-transform-modules-commonjs");
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  let access = { mode: "open" };
+  let result;
+  const actions = new Set();
+
+  // Load the desk and its form without a Next server. Supply the seat and the client's action state.
+  const load = Module._load;
+  Module._load = function (id, parent, isMain) {
+    if (id === "server-only") return {};
+    if (parent?.filename === ui + "credit.jsx" && id === "./seat") return { standing: () => access };
+    if (parent?.filename === ui + "controls.jsx") {
+      if (id === "next/navigation") return { useRouter: () => ({}) };
+      if (id === "react") {
+        return {
+          ...React,
+          useActionState: (submit) => {
+            actions.add(submit);
+            return [result, submit, false];
+          },
+        };
+      }
+    }
+    return load.call(this, id, parent, isMain);
+  };
+  const js = Module._extensions[".js"];
+  Module._extensions[".js"] = Module._extensions[".jsx"] = (mod, filename) => {
+    if (!filename.startsWith(ui)) return js(mod, filename);
+    const { code } = babel.transformSync(readFileSync(filename, "utf8"), {
+      filename, babelrc: false, configFile: false, presets: [[reactPreset, { runtime: "automatic" }]], plugins: [commonjs],
+    });
+    mod._compile(code, filename);
+  };
+  Module._extensions[".css"] = (mod) => { mod.exports = {}; };
+  Module._extensions[".png"] = (mod) => { mod.exports = { src: "/fixture.png", width: 72, height: 72 }; };
+
+  for (const key of Object.keys(process.env)) {
+    if (/^(CREDIT_|PARTICIPANT_API_)/.test(key)) delete process.env[key];
+  }
+  const baseUrl = "http://receipt.invalid";
+  process.env.PARTICIPANT_API_URL = baseUrl;
+  const CreditDesk = require(ui + "credit.jsx").default;
+  const Desk = require(ui + "page.jsx").default;
+  const { ParticipantConfigurationError, participantApi } = require(ui + "api.js");
+  const creditorActions = [{ name: "claim" }, { name: "pay", available: true }];
+  const creditor = { balance: 1000, actions: creditorActions, loans: [], unclaimed: [], sync: { block: 10 }, transactions: [] };
+  const state = { service: "credit-demo", phase: "ready", roles: { creditor }, results: [], log: [] };
+  const id = "0x" + "1".repeat(64);
+  const dashboard = { role: "fidc", balance: 1000, block: 1, account: "fixture", loans: [{ id, step: "reserve", principal: 1000, refundBlock: 20 }] };
+  const configuration = "The participant API configuration is invalid.";
+  const setup = "Set PARTICIPANT_API_URL to connect this app to its backend.";
+  const reserveRefusal = "The loan is already funded.";
+  const exactRefusal = "The amount must be between 1 and 9007199254740993, not 9007199254740994.";
+  let unreachable = false;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, ...options });
+    if (unreachable) throw new Error("Missing fixture response");
+    if (options.method === "GET") return Response.json(url.pathname === "/dashboard" ? dashboard : state);
+    if (url.pathname === `/loans/${id}/reserve`) return new Response(reserveRefusal, { status: 400 });
+    const amount = url.searchParams.get("amount");
+    const refusal = amount === "9007199254740994" ? exactRefusal : "The amount must be between 1 and 1000, not 1001.";
+    return new Response(refusal, { status: 400 });
+  };
+
+  function deskForm(page, field) {
+    const inline = () => {
+      const form = renderToStaticMarkup(page).match(/<form\b[^>]*>[\s\S]*?<\/form>/g)?.find((form) => form.includes(field));
+      assert.ok(form, `Expected a form with ${field}`);
+      return form;
+    };
+    actions.clear();
+    inline();
+    assert.equal(actions.size, 1);
+    const [submit] = actions;
+    return { submit, inline };
+  }
+
+  function checkRequest({ url, method, headers, cache, redirect, signal }, endpoint, verb, expectedHeaders = []) {
+    const expected = new URL(endpoint);
+    assert.equal(url.origin + url.pathname, expected.origin + expected.pathname);
+    assert.deepEqual(Object.fromEntries(url.searchParams), Object.fromEntries(expected.searchParams));
+    assert.equal(method, verb);
+    assert.deepEqual([...new Headers(headers)], expectedHeaders);
+    assert.equal(cache, "no-store");
+    assert.equal(redirect, "error");
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(signal.aborted, false);
+  }
+
+  const callers = [];
+  for (const view of ["business", "advanced"]) {
+    access = { mode: "open" };
+    const page = await CreditDesk({ desk: "fund", example: { view } });
+    const form = new FormData();
+    form.set("$action", "pay");
+    form.set("actor", "creditor");
+    form.set("amount", "2");
+    form.set("target", "investor");
+    const path = "/actions/pay?actor=creditor&amount=2&target=investor";
+    callers.push({ view, form, path, ...deskForm(page, 'name="$action" value="pay"') });
+  }
+  const reserve = new FormData();
+  reserve.set("loan", id);
+  reserve.set("command", "reserve");
+  const fidc = await Desk({ role: "fidc" });
+  callers.push({ view: "fidc", form: reserve, path: `/loans/${id}/reserve`, ...deskForm(fidc, 'name="command" value="reserve"') });
+
+  const tokenDir = mkdtempSync(join(tmpdir(), "credit-receipt-"));
+  const tokenFile = join(tokenDir, "token");
+  try {
+    writeFileSync(tokenFile, "fixture\ninvalid");
+    const failures = [
+      { url: baseUrl, file: join(tokenDir, "missing"), message: configuration },
+      { url: "broken endpoint fixture", message: configuration },
+      { url: "ftp://fixture.invalid/", message: configuration },
+      { url: "http://fixture-user@receipt.invalid/", message: configuration },
+      { url: baseUrl, file: tokenFile, message: configuration },
+      { message: setup },
+    ];
+    for (const { url, file, message } of failures) {
+      if (url) process.env.PARTICIPANT_API_URL = url;
+      else delete process.env.PARTICIPANT_API_URL;
+      if (file) process.env.PARTICIPANT_API_TOKEN_FILE = file;
+      else delete process.env.PARTICIPANT_API_TOKEN_FILE;
+
+      const before = requests.length;
+      for (const { view, submit, form, inline } of callers) {
+        result = await submit(null, form);
+        assert.equal(requests.length, before, `${view} must stop before dispatch`);
+        assert.deepEqual(result, { ok: false, message }, `${view} configuration feedback`);
+        assert.ok(inline().includes(`role="status" class="error">${message}</span>`), view);
+      }
+      await assert.rejects(participantApi("/dashboard"), { constructor: ParticipantConfigurationError, message });
+      assert.equal(requests.length, before);
+    }
+
+    process.env.PARTICIPANT_API_URL = "https://receipt.invalid/";
+    process.env.PARTICIPANT_API_TOKEN_FILE = tokenFile;
+    writeFileSync(tokenFile, "  fixture-token\n");
+    const before = requests.length;
+    await participantApi("/dashboard");
+    assert.equal(requests.length, before + 1);
+    checkRequest(requests.at(-1), "https://receipt.invalid/dashboard", "GET", [["authorization", "Bearer fixture-token"]]);
+  } finally {
+    delete process.env.PARTICIPANT_API_TOKEN_FILE;
+    rmSync(tokenDir, { recursive: true, force: true });
+  }
+
+  process.env.PARTICIPANT_API_URL = baseUrl;
+  unreachable = true;
+  const before = requests.length;
+  await assert.rejects(participantApi("/dashboard"), { message: "The participant API could not be reached." });
+  assert.equal(requests.length, before + 1);
+  checkRequest(requests.at(-1), baseUrl + "/dashboard", "GET");
+
+  for (const { view, form, path, submit, inline } of callers) {
+    const before = requests.length;
+    result = await submit(null, form);
+    assert.equal(requests.length, before + 1, `${view} dispatches once`);
+    checkRequest(requests.at(-1), baseUrl + path, "POST");
+    assert.equal(result.ok, false);
+    assert.match(result.message, /refresh to check the operation before retrying/i, `${view} missing receipt`);
+    if (view === "fidc") {
+      assert.equal(result.unconfirmed, undefined);
+      assert.match(inline(), /role="status" class="error">The API did not return a receipt\./);
+    } else {
+      assert.equal(result.unconfirmed, true);
+      assert.match(inline(), /role="status" class="hint">Submission unconfirmed\. Refresh to check the operation before retrying\./);
+    }
+  }
+
+  unreachable = false;
+  const beforeRefusals = requests.length;
+  for (const { view, form, submit, inline } of callers) {
+    if (view === "fidc") {
+      result = await submit(null, form);
+      assert.deepEqual(result, { ok: false, message: reserveRefusal });
+      assert.match(inline(), /role="status" class="error">The loan is already funded\./);
+      continue;
+    }
+    access = { mode: "open" };
+    form.set("amount", "1001");
+    result = await submit(null, form);
+    assert.equal(result.message, view === "business"
+      ? "The amount must be between 1 and 1,000."
+      : "The amount must be between 1 and 1000, not 1001.");
+    assert.match(inline(), /role="status" class="error">The amount must be between 1 and [\d,]+/);
+
+    form.set("amount", "9007199254740994");
+    result = await submit(null, form);
+    assert.equal(result.message, view === "business" ? "The amount must be between 1 and 9,007,199,254,740,993." : exactRefusal);
+    assert.ok(inline().includes(result.message));
+
+    access = { mode: "signin" };
+    result = await submit(null, form);
+    assert.match(inline(), /role="status" class="error">Sign in at this desk first\./);
+    access = { mode: "occupied", by: "Alice" };
+    result = await submit(null, form);
+    assert.match(inline(), /role="status" class="error">This desk is in use by Alice\./);
+  }
+  assert.equal(requests.length, beforeRefusals + 5, "only the visitor with desk access submits to the backend");
+  console.log("Configuration, receipt and refusal feedback passed for both credit views and FIDC");
+}
+
 const [base, out] = process.argv.slice(2);
+if (base === "--receipt") {
+  await checkReceipts();
+  process.exit(0);
+}
 const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
 const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -54,8 +278,10 @@ const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
 // Open a desk. Where a desk asks for it, sign in and take its seat. The walk keeps the seats it
 // took: its browser profile holds the cookies, and no desk gives a seat up by itself.
+// The walk reads the advanced view, which it pins in the address: a desk opens in the business
+// view by default, and business.mjs walks that.
 const open = async (desk, path = "/") => {
-  await send("Page.navigate", { url: address(desk) + path });
+  await send("Page.navigate", { url: address(desk) + path + "?view=advanced" });
   await sleep(2500);
   if (!password || !(await js(`Boolean(document.querySelector('input[name="password"]'))`))) return;
   const taken = /This desk is in use by/.test(await js("document.body.innerText"));
@@ -187,6 +413,29 @@ const untilCard = async (what, principal, pattern) => {
   throw new Error("timed out: " + what + "\n" + (await loanCard(principal)));
 };
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
+// The transaction cards of the newest finished step with this code, at the open desk: the
+// step's badge and, for each card, who executed it and whether it is framed as atomic.
+const cards = (code) => js(`(() => {
+  const group = [...document.querySelectorAll('.tx-group[data-code="${code}"]')].sort((one, other) => other.dataset.step - one.dataset.step)[0];
+  if (!group) return null;
+  return {
+    label: group.querySelector("h3")?.textContent.trim() ?? "",
+    badge: group.querySelector(".tx-shape")?.textContent.trim() ?? group.closest("details")?.querySelector("summary .pill")?.textContent.trim() ?? "",
+    cards: [...group.querySelectorAll(".tx-card")].map((card) => ({ kind: card.dataset.kind, atomic: Boolean(card.querySelector(".tx-atomic") && card.querySelector(".tx-frame")), consumed: card.querySelectorAll(".tx-consumed .tx-note").length, created: card.querySelectorAll(".tx-created .tx-note").length })),
+    connector: group.querySelector(".tx-connector")?.textContent.trim() ?? "",
+    linked: group.querySelectorAll(".tx-note.linked").length,
+    unknown: /unknown to this desk/.test(group.textContent),
+  };
+})()`);
+const untilCards = async (what, code, test) => {
+  let found;
+  for (let i = 0; i < 120; i++) {
+    found = await cards(code);
+    try { if (found && test(found)) { console.log("ok   " + what); return found; } } catch {}
+    await sleep(1000);
+  }
+  throw new Error("timed out: " + what + "\n" + JSON.stringify(found));
+};
 // The parties as the desks name them. The walk has its own copy of frontends/ui/parties.js, so
 // that a name that changes in one place only shows up here.
 const names = {
@@ -256,7 +505,8 @@ try {
   const borrowerAccount = await js(`document.querySelector(".account .identifier").innerText.trim()`);
   expect("the borrower desk shows its account", /^0x[0-9a-f]{30}$/.test(borrowerAccount));
   await until("an account claims by itself by default", /Automatic claiming: on/, 30);
-  expect("with automatic claiming there is no button to claim by hand", !/Claim received notes/.test(await text()));
+  // the desk's list of steps names the automatic claim, so it is the buttons that are read
+  expect("with automatic claiming there is no button to claim by hand", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Claim received notes"))`)));
   await press("Switch to claiming by hand");
   await until("the borrower switched to claiming by hand", /Automatic claiming: off/);
 
@@ -268,7 +518,8 @@ try {
   await until("originator desk shows the proposed loan", /Proposed\. Waiting for the borrower to accept/);
   const proposed = (await tabs()).counts;
   expect("one more loan in progress, among the proposed", proposed["In progress"] === before["In progress"] + 1 && proposed["Proposed"] === before["Proposed"] + 1);
-  expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
+  // read the buttons: the desk's list of earlier steps may name the issue of another bond
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Issue the bond") && !b.disabled)`)));
   await shot("originator");
 
   await open("fund");
@@ -302,17 +553,23 @@ try {
   await shot("fund-loan");
   await pressOn("120", "Fund the loan");
   await until("the second fund holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await untilCards("funding the loan is one transaction card, framed as atomic", "fund-loan.confirmed",
+    (step) => step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].atomic && step.cards[0].consumed === 1 && step.cards[0].created >= 2);
   await shot("investor");
 
   // nobody told the originator: it reads from the chain which account took the bond
   await open("originator");
   await untilCard("originator desk shows who holds the bond", "120", naming("Bond holder\\s*", names.investor));
+  await untilCards("issuing the bond is a group of two cards, the second executed by the network, joined by the note they share", "issue-bond.confirmed",
+    (step) => step.badge === "2 transactions · not atomic: the second is executed by the network" && step.cards.map((card) => card.kind).join() === "own,network" &&
+      /output of the first transaction and the input of the second/.test(step.connector) && step.linked === 2 && step.unknown);
+  await shot("originator-cards");
   const funded = (await tabs()).counts;
   expect("the loan moved from proposed to issued", funded["Proposed"] === before["Proposed"] && funded["Issued"] === before["Issued"] + 1);
 
   await open("authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
-  if (/Decrypting every block|Catching up/.test(await text())) await press("Stop decrypting");
+  await stopDecryptingIfActive(js, press);
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
   const hidden = await ledger();
   expect("no private account's balance is known before decrypting", hidden[names.borrower].text === "Not decrypted" && hidden[names.investor].text === "Not decrypted");
@@ -386,6 +643,8 @@ try {
   await open("fund");
   await untilAmount("the fund's account claimed the mint by itself", fundBefore + 77);
   await until("the fund desk says so", /Claim received notes \(automatic\): confirmed/);
+  await untilCards("the automatic claim is a step of its own, with its transaction card", "claim.confirmed",
+    (step) => /\(automatic\)/.test(step.label) && step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].consumed >= 1);
   await open("originator");
   await press("Send the terms", { principal: "77", interestPercent: "5", creditor: "creditor" });
   await untilCard("originator desk shows the second loan, not issued", "77", /Bond\s*Not issued/);
@@ -460,6 +719,10 @@ try {
   await open("holder");
   await press("Send in a private note", { amount: "40" });
   await until("the blocked holder's transfer is rejected", /Send stablecoins: rejected[\s\S]*account is blocked/);
+  await untilCards("the rejected transfer is a card that created nothing", "pay.rejected",
+    (step) => step.badge === "Rejected · nothing was submitted" && step.cards.length === 1 && step.cards[0].kind === "rejected" && !step.cards[0].atomic && step.cards[0].created === 0);
+  expect("the card gives the reason", /account is blocked\s*Nothing was submitted/.test(await text()));
+  await shot("holder-rejected");
   await open("authority");
   await press("Confiscate", { amount: "60" }, names.holder);
   await until("the confiscation is confirmed", /Confiscate: confirmed/);
@@ -494,7 +757,11 @@ try {
 
   await open("holder");
   const links = await js(`Array.from(document.links, (link) => ({ href: link.href, target: link.target, text: link.textContent.trim() }))`);
-  const account = links.find(({ href }) => new URL(href).pathname.startsWith("/account/"));
+  // the one that shows the whole ID: a transaction card links the account too, under a short one
+  const account = links.find(({ href, text }) => new URL(href).pathname.startsWith("/account/") && /^0x[0-9a-f]{30}$/.test(text));
+  expect("the holder's transaction cards link their transaction and its account to Midenscan too",
+    links.some(({ href, target }) => target === "_blank" && href.startsWith(`${explorerOrigin}/tx/0x`)) &&
+    links.some(({ href, text }) => href.startsWith(`${explorerOrigin}/account/0x`) && text.includes("…")));
   expect("the holder's account ID links to Midenscan",
     account?.target === "_blank" && account.href === `${explorerOrigin}/account/${account.text}`);
   if (!publicMode) {

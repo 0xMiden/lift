@@ -29,10 +29,20 @@ impl HttpClient {
         deadline: Duration,
     ) -> Result<(StatusCode, Bytes)> {
         const MAX_RESPONSE: usize = 64 * 1024;
+        self.send_limited(request, deadline, MAX_RESPONSE).await
+    }
+
+    /// Like [`Self::send`], for a caller that expects an answer of up to `limit` bytes.
+    pub async fn send_limited(
+        &self,
+        request: Request<Bytes>,
+        deadline: Duration,
+        limit: usize,
+    ) -> Result<(StatusCode, Bytes)> {
         timeout(deadline, async {
             let response = self.0.request(request.map(Full::new)).await?;
             let status = response.status();
-            let body = Limited::new(response.into_body(), MAX_RESPONSE)
+            let body = Limited::new(response.into_body(), limit)
                 .collect()
                 .await
                 .map_err(anyhow::Error::from_boxed)?

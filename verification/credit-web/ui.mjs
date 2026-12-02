@@ -6,6 +6,7 @@
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { stopDecryptingIfActive } from "./supervision.mjs";
 const [base, out] = process.argv.slice(2);
 const port = 9347;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -30,7 +31,9 @@ const js = async (expression) => {
   return r.result.result.value;
 };
 await send("Page.enable");
-const open = async (path) => { await send("Page.navigate", { url: base + path }); await sleep(2500); };
+// The walk reads the advanced view, which it pins in the address. credit-roles/business.mjs
+// walks the business view, which is what a desk opens in.
+const open = async (path) => { await send("Page.navigate", { url: base + path + "?view=advanced" }); await sleep(2500); };
 const text = () => js("document.body.innerText");
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
@@ -79,7 +82,8 @@ try {
   console.log(await press("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" }));
   await until("originator desk shows the proposed loan without a reload", /Proposed\. Waiting for the borrower to accept/);
   expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
-  expect("originator cannot issue before acceptance", !/Issue the bond/.test(await text()));
+  // read the buttons: the desk's list of earlier steps may name the issue of another bond
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Issue the bond") && !b.disabled)`)));
   await shot("originator");
 
   await open("/fund");
@@ -116,9 +120,7 @@ try {
 
   await open("/authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
-  if (/Decrypting every block|Catching up/.test(await text())) {
-    console.log(await press("Stop decrypting"));
-  }
+  await stopDecryptingIfActive(js, async (label) => console.log(await press(label)));
   await until("authority has decrypted nothing", /Nothing is decrypted yet/);
   expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
   console.log(await press("Decrypt everything"));

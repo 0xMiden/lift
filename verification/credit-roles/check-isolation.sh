@@ -208,6 +208,9 @@ if [ -n "$("$@" ps --quiet credit-caddy 2>/dev/null || true)" ]; then
             fi'
     done
     check_caddy=$(cat <<'SH'
+view_lock=$1
+view_default=$2
+shift 2
 test ! -e /var/run/docker.sock
 test ! -e /var/lib/lift
 test ! -e /run/credit-token
@@ -217,19 +220,40 @@ for host in "$@" sequencer explorer-database explorer-indexer; do
     if wget -q -T 4 -O /dev/null "http://$host:57331/state" 2>/dev/null; then echo "$host is reachable from Caddy" >&2; exit 1; fi
     if nslookup "$host" >/dev/null 2>&1; then echo "$host resolves from Caddy" >&2; exit 1; fi
 done
-# a desk answers Caddy, and an unsigned visitor gets the sign-in and no data
-page=$(wget -q -T 6 -O - http://credit-creditor-web:3000/)
-echo "$page" | grep -q 'name="password"'
-if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+# a desk answers Caddy, and an unsigned visitor gets the configured sign-in and no data
+for query in '' '?view=business' '?view=advanced'; do
+    view=$view_default
+    if [ "$view_lock" != 1 ] && [ -n "$query" ]; then view=${query#'?view='}; fi
+    page=$(wget -q -T 6 -O - "http://credit-creditor-web:3000/$query")
+    echo "$page" | grep -q 'name="password"'
+    if [ "$view" = advanced ]; then
+        layout='This desk has its own backend process'
+    else
+        layout='This desk runs on a system of its own'
+    fi
+    echo "$page" | grep -q "<footer>$layout"
+    if [ "$view_lock" = 1 ]; then
+        if echo "$page" | grep -q 'class="view-switch"'; then echo "a locked desk has a view switch" >&2; exit 1; fi
+    else
+        echo "$page" | grep -q 'class="view-switch"'
+        echo "$page" | grep -q -e "<button[^>]*value=\"$view\"[^>]*aria-pressed=\"true\"" \
+            -e "<button[^>]*aria-pressed=\"true\"[^>]*value=\"$view\""
+    fi
+    if echo "$page" | grep -q -e 'Stablecoin balance' -e '0x[0-9a-f]\{30\}'; then echo "an unsigned visitor got data" >&2; exit 1; fi
+done
 wget -q -T 6 -O /dev/null http://explorer-frontend:3000/
 wget -q -T 6 -O /dev/null --header='Content-Type: application/json' \
     --post-data='{"query":"{__typename}"}' http://explorer-backend:8199/graphql
 SH
     )
+    view_settings=$("$@" exec -T credit-creditor-web sh -ec '
+        case "${CREDIT_VIEW_LOCK:-}" in 1) lock=1 ;; *) lock=0 ;; esac
+        case "${CREDIT_VIEW_DEFAULT:-}" in advanced) view=advanced ;; *) view=business ;; esac
+        printf "%s %s\n" "$lock" "$view"')
     backends=
     for role in $parties; do backends="$backends credit-$role"; done
     # shellcheck disable=SC2086
-    "$@" exec -T credit-caddy sh -ec "$check_caddy" sh $backends
+    "$@" exec -T credit-caddy sh -ec "$check_caddy" sh $view_settings $backends
     published=$("$@" port credit-caddy 80; "$@" port credit-caddy 443)
     test "$(printf '%s\n' "$published" | wc -l | tr -d ' ')" = 2
     printf 'Front door isolation passed for the desks and Midenscan\n'

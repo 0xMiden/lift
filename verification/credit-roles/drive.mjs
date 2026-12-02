@@ -76,6 +76,17 @@ async function act(role, name, params = {}, expected = "confirmed") {
   current.lastResult = result;
   return current;
 }
+/// What a finished step reports of its transactions: its shape, and one record for each
+/// transaction, in the role's own state. `kinds` says who executed each, in order.
+function recorded(what, current, kinds) {
+  const step = current.lastResult;
+  const records = current.view.transactions.filter((record) => record.step === step.id).sort((one, other) => one.seq - other.seq);
+  check(`${what}: the step's code and shape`, [step.code, step.shape.transactions, step.shape.second ?? null, step.shape.kinds],
+    [`${step.action}.${step.outcome}`, kinds.length, kinds.join() === "own,network" ? "network" : null, kinds]);
+  check(`${what}: a record for each transaction`, records.map((record) => record.kind), kinds);
+  check(`${what}: the records name the step's transactions`, records.map((record) => record.id), step.facts.transactions);
+  return records;
+}
 /// A step the role's backend must refuse to start.
 async function refused(role, name, params, reason) {
   let [status, body] = [0, ""];
@@ -149,6 +160,11 @@ async function claim(role, expected) {
       (v, all) => v.balance === expected && v.unclaimed.length === 0 && !all.running);
     const last = (await state(role)).results.findLast((result) => result.action === "claim");
     check(`${role} claimed without being asked`, [last?.label, last?.outcome], ["Claim received notes (automatic)", "confirmed"]);
+    // the step nobody asked for has an id of its own, and its transaction is recorded with it
+    const own = arrived.transactions.filter((record) => record.step === last.id);
+    check(`${role}'s automatic claim is a step with its own transaction record`,
+      [last.id > 0, last.facts.automatic, last.shape.transactions, own.map((record) => record.kind), own[0]?.account.id],
+      [true, true, 1, ["own"], arrived.account]);
     return arrived;
   }
   await until(role, "a note addressed to it", (v) => v.unclaimed.length > 0);
@@ -220,6 +236,16 @@ async function originate(principal, percent) {
   check("the originator's ledger before the bond is issued", loanOf(await view("originator"), loan.id).bond.state, "not-issued");
   const issued = await act("originator", "issue-bond", id);
   check("bond in the faucet's public storage", loanOf(issued.view, loan.id).bondStatus, "issued");
+  // two transactions, not atomic: the originator's, and the faucet's, which the network executed
+  const [sent, minted] = recorded("issuing the bond", issued, ["own", "network"]);
+  const mintNote = sent.outputs.find((note) => note.script === "MINT");
+  check("the MINT note is an output of the first transaction and the input of the second",
+    [mintNote?.network, minted.inputs.map((note) => note.id)], [true, [mintNote?.id]]);
+  check("the network's transaction is known as the block shows it", [minted.source, minted.account.details, minted.account.vault], ["block", "commitments", null]);
+  // the block shows the private issue note as a header, and the originator derives the note
+  check("the originator filled the issue note in itself", minted.outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived, note.script, note.noteType]), [["full", true, "SWAP", "private"]]);
+  // the faucet's fee note is consumed in the block that creates it, which then holds no more of it than the transaction's header
+  check("the network's fee note is known by its header", minted.outputs.filter((note) => note.fee).map((note) => note.known), ["header"]);
   // the faucet minted it into a note without an attachment, which the originator derived
   await bondIs(loan.id, "issue-note");
   await until("creditor", "the issue note on-chain", (v) => loanOf(v, loan.id).issueNoteSeen);
@@ -307,6 +333,16 @@ for (const stage of stages) {
     const creditor = await balance("creditor");
     const funded = await act("creditor", "fund-loan", { loan: loan.id });
     check("creditor holds the bond", loanOf(funded.view, loan.id).holdsBond, true);
+    // one atomic transaction: it consumed the issue note, took the bond and paid the principal
+    const [filled] = recorded("funding the loan", funded, ["own"]);
+    check("the fund's transaction consumed the issue note and proved on its own desk",
+      [filled.inputs.map((note) => note.script), filled.proof.local, filled.account.details], [["SWAP"], true, "full"]);
+    check("its vault gave 1000 stablecoins and took the bond",
+      [filled.account.vault.find((change) => change.asset === "token")?.after, filled.account.vault.some((change) => change.asset === "nft" && change.before == null)],
+      [String(creditor - 1000), true]);
+    // it knows the note it paid into, whose target is behind a commitment, and not who that is
+    check("the loan note is a payment to a blinded target, with the issuer's attachment",
+      filled.outputs.filter((note) => !note.fee).map((note) => [note.known, note.script, note.noteType, note.attachments.length]), [["full", "BLINDED_PAYMENT", "private", 1]]);
     check("creditor paid the principal", funded.view.balance, creditor - 1000);
     await fundsBlind("the loan funded");
     // the originator was told nothing: it reads in the block which account took the issue note
@@ -433,6 +469,10 @@ for (const stage of stages) {
     check("holder is blocked", customer(authority, "holder").blocked, true);
     let rejected = await act("holder", "pay", { amount: left }, "rejected");
     check("rejection", rejected.lastResult.message.includes("account is blocked"), true);
+    check("the rejected step has a code, a reason code and a record of what was not submitted",
+      [rejected.lastResult.code, rejected.lastResult.facts.rejectionCode, rejected.lastResult.shape.transactions, rejected.lastResult.shape.rejected,
+        rejected.view.transactions.filter((record) => record.step === rejected.lastResult.id).map((record) => [record.kind, record.id, record.outputs.length])],
+      ["pay.rejected", "account-blocked", 0, 1, [["rejected", null, 0]]]);
     authority = (await act("authority", "confiscate", { ...on, amount: taken })).view;
     check("token supply after confiscation", authority.supply, supply - taken);
     // a confiscated amount stays in the holder's vault and leaves the supply

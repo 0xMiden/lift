@@ -307,6 +307,28 @@ A scenario starts with the two funds holding 1,000 stablecoins each, the borrowe
 
 **This is a demo. One backend process, `drex-credit-api`, plays every party and holds all of their keys, exactly as `drex-credit-e2e` does.** It has no authentication and no host port: only the web app reaches it, on the Compose network, and the app is published on loopback. The scenario lives in memory. A restart of the backend, like the reset at the network desk, provisions a fresh scenario on the same chain, which takes about twenty transactions and a few minutes. One step runs at a time: a single worker executes the steps and, between them, the syncs, so a sync never runs while a transaction of the same client is in flight.
 
+### Two views: business and advanced
+
+Every desk has a switch in its header, also on its sign-in page: **Business** and **Advanced**. A desk opens in the business view.
+
+The **business view** is for somebody who knows credit and not the ledger underneath. It names no note, block, faucet, transaction, vault or nullifier, shows no identifier and no block number, and a party's name is its identity. A loan has a reference such as `CCB-492527`, which is the same at every desk. It says "Accept incoming payments" for claiming notes, "Send a confidential payment" for a private note, "issue" and "re-issue" for mint and re-mint, a bond "is cancelled" where it is burned, "Open the supervisory view" for decrypting, "Up to date" for the block a desk is synced to, and "settling… usually under a minute" while a step runs. Block, freeze and confiscate keep their words, and so do "stablecoin" and "bond (CCB)". Atomicity is said in plain words under the outcome of a step: "Bond received and loan paid out in a single, indivisible operation" for funding a loan, "Requested; confirmed by the registry a moment later" for a step of two transactions of which the network executes the second, "Outgoing messages only. Nothing was registered publicly." for a message-only step. The words are in [`frontends/ui/terms.js`](frontends/ui/terms.js) and the pages in [`frontends/ui/business.jsx`](frontends/ui/business.jsx). None of them is made from a backend's prose: a loan's status comes from its `statusCode`, the outcome of a step from its `code`, `facts` and `shape`, and the reason a button is disabled from the action's `reasonCode`.
+
+The **advanced view** is the desks as described in this document, in the vocabulary of the protocol, and under each desk's status line the **transactions of its latest step** as cards, with its earlier steps collapsed below. A card reads from left to right: the notes the transaction consumed and the account before it, the transaction with its block and how long this desk took to prove it, the notes it created and the account after it, with the change of each asset in the vault. A frame around the card says that the transaction is atomic. A step's badge says what the step consisted of: "1 transaction · atomic", "2 transactions · not atomic: the second is executed by the network", with the note that is an output of the first and the input of the second marked on both cards, or "No transaction · 2 messages". The message count covers successful handoffs within one process or successful outbox writes when roles run separately. A transaction the chain's rules rejected is a card with what it would have consumed, the reason, and "Nothing was submitted". A card plays once when its step has just finished (the notes come in and are consumed, the transaction pulses, its frame closes, what it created comes out), "Replay" plays it again, and an earlier step plays when it is opened. The animation is CSS only, the card is complete without it, and it does not run for a visitor who asked for reduced motion.
+
+A card shows only what the desk's backend has, and says **"unknown to this desk"** for the rest:
+
+| On the card | Unknown to this desk | Why |
+| --- | --- | --- |
+| The account of a transaction the network executed (a faucet minting or burning a bond) | Nonce and what changed in the vault | The desk read the transaction from a block, which holds the account's commitments before and after and nothing else. |
+| A private note created by a transaction the network executed | Script, recipient and assets | A block holds a private note's header. The exception is the bond's issue note at the originator, which the originator derives from the terms: its card shows the note in full, marked "derived by this desk". |
+| A private note consumed by a transaction the network executed, other than the note this desk sent | Everything but the nullifier | A block shows the nullifier of a consumed private note. |
+| A note a transaction of this desk created for a recipient it holds only as a digest | The recipient's script | The desk never had the script. Its card shows the assets and "script unknown to this desk". The note a fund pays a loan's principal into is not such a note: the fund holds the whole recipient, a `BLINDED_PAYMENT` whose target is behind a commitment, so its card shows the note in full and still not who is paid. |
+| A note at a fund's desk that another account created | The sender | Not unknown, but not shown: the repayment note a fund consumes was created by the borrower's account, and a fund is not told who borrows. A fund's records name the sender of a note only where it is the fund itself. |
+
+**Which view a visitor gets** is decided in this order: `?view=business` or `?view=advanced` in the address, the visitor's cookie, `CREDIT_VIEW_DEFAULT` of the desk's container, `business`. The switch is a form that sets the cookie, so it works without scripts, needs no seat and survives the page's own updates. The cookie holds the view's name and when it was chosen, and nothing else. On one host the desks share their cookies whatever their ports, so one choice covers every desk. Behind the front door each desk is a hostname of its own, and the choice is kept in two cookies: one for the desk's hostname and one for `CREDIT_PUBLIC_DOMAIN`, which carries the choice to the other desks. The newer of the two counts. `CREDIT_VIEW_LOCK=1` makes a desk show its default to everybody and takes the switch away. The verification walks pin `?view=advanced` or `?view=business` in the address.
+
+For the views the API reports, next to what it reported before: on every finished step an `id`, a `code` (`fund-loan.confirmed`), `facts` (who, to whom, which loan, how much, the blocks and transactions, `automatic` for a step an account took by itself, `rejection` and `rejectionCode`) and a `shape` (`{"transactions": 2, "second": "network", "kinds": ["own", "network"]}`); in each role's state `transactions`, its newest 30 transaction records, each with the `step` it belongs to; on each loan a `statusCode` for its `status`, finer than the `stage` its tab reads; on each action a `reasonCode` for its `reason`. A step an account takes by itself, such as an automatic claim, is a step with an id of its own, so its transaction is recorded with it. The records are kept in memory.
+
 ### Roles and messages
 
 Each role is a struct in its own module that owns its wallet, its SDK store and what it knows. The desk that runs them reads no role's state. A role learns from a counterparty only through a message value handed from the sender to the recipient, and from the chain. These hand-overs are where the signed and encrypted peer messages of the LIFT roles go when each role runs in its own process. [Messages](crates/ccb-runner/src/credit/web/messages.rs) · [Desk and HTTP API](crates/ccb-runner/src/credit/web/mod.rs)
@@ -484,6 +506,20 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ```sh
 node verification/credit-roles/ui.mjs http://localhost <directory for screenshots>
+```
+
+The credit view regression tests render the production frontend against local state fixtures. Run them from the repository root.
+
+```sh
+npm --prefix frontends run build -w @lift/credit
+node --test verification/credit-web/transaction-views.test.mjs
+```
+
+The walk reads the advanced view. Beside what it checked before, it reads the transaction cards: one card framed as atomic after "Fund the loan", a group of two cards joined by the MINT note after a bond is issued, a card for an automatic claim, and a rejected transfer's card that created nothing. [`business.mjs`](verification/credit-roles/business.mjs) walks a whole loan in the business view: propose, accept, issue, fund, receive, repay, collect, and a blocked account's refused payment. After every step, and at every desk before the loan, once it is funded and once it is repaid, it reads the desk's text, its tooltips and its labels against the words in [`banned-terms.mjs`](verification/credit-roles/banned-terms.mjs), the one list of what the business view never shows. It works on both layouts:
+
+```sh
+node verification/credit-roles/business.mjs http://localhost <directory for screenshots>
+node verification/credit-roles/business.mjs http://localhost:3110 <directory for screenshots> single
 ```
 
 ## Network and verification

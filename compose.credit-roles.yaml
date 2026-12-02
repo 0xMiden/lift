@@ -52,6 +52,8 @@ x-credit-role: &credit-role
     retries: 3
     start_period: 2m
 
+# A desk opens in the business view. CREDIT_VIEW_DEFAULT=advanced makes it open in the advanced
+# one, and CREDIT_VIEW_LOCK=1 takes the switch between the two away.
 x-credit-desk: &credit-desk
   build: {context: ./frontends, args: {APP: credit}}
   image: ${COMPOSE_PROJECT_NAME}-credit-desk
@@ -86,6 +88,8 @@ services:
       PARTICIPANT_API_URL: http://credit-originator:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-originator]
     ports: ["127.0.0.1:3121:3000"]
     volumes:
@@ -115,6 +119,8 @@ services:
       PARTICIPANT_API_URL: http://credit-creditor:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-creditor]
     ports: ["127.0.0.1:3122:3000"]
     volumes:
@@ -144,6 +150,8 @@ services:
       PARTICIPANT_API_URL: http://credit-investor:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-investor]
     ports: ["127.0.0.1:3123:3000"]
     volumes:
@@ -173,6 +181,8 @@ services:
       PARTICIPANT_API_URL: http://credit-borrower:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-borrower]
     ports: ["127.0.0.1:3124:3000"]
     volumes:
@@ -202,6 +212,8 @@ services:
       PARTICIPANT_API_URL: http://credit-authority:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-authority]
     ports: ["127.0.0.1:3125:3000"]
     volumes:
@@ -231,6 +243,8 @@ services:
       PARTICIPANT_API_URL: http://credit-holder:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-holder]
     ports: ["127.0.0.1:3126:3000"]
     volumes:
@@ -260,6 +274,8 @@ services:
       PARTICIPANT_API_URL: http://credit-recovery:57331
       PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
       MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-recovery]
     ports: ["127.0.0.1:3128:3000"]
     volumes:

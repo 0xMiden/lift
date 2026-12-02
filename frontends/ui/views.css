@@ -1,0 +1,474 @@
+/* The switch between the business and the advanced view, in a desk's header. */
+.view-switch {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+.view-switch + .connection {
+  margin-left: 0;
+}
+.view-switch button {
+  border: 0;
+  background: var(--paper);
+  color: var(--muted);
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 560;
+}
+.view-switch button + button {
+  border-left: 1px solid var(--line);
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--green);
+  color: #fff;
+}
+.view-switch button:focus-visible {
+  outline-offset: -3px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.settled {
+  display: block;
+  margin-top: 2px;
+  font-weight: 560;
+}
+.outsider {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+.outsider .record strong {
+  display: block;
+  font-size: 26px;
+  letter-spacing: -0.04em;
+  font-weight: 580;
+}
+.outsider .record span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Transaction cards (ui/transactions.jsx) */
+.tx-section {
+  margin-bottom: 16px;
+}
+.tx-playback {
+  position: relative;
+}
+.tx-replay {
+  position: absolute;
+  right: 0;
+  top: -46px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.tx-group-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.tx-group .pill {
+  white-space: normal;
+}
+.tx-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px minmax(150px, 0.62fr) 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.tx-card.rejected {
+  border: 1px dashed #d99a8e;
+  background: #fffaf9;
+}
+.tx-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.tx-frame rect {
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 2;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.tx-side {
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  min-width: 0;
+}
+.tx-side h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tx-note {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.tx-note > summary {
+  padding: 0;
+  width: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 520;
+}
+/* a consumed note is spent: it stays readable and is drawn as gone */
+.tx-note summary svg {
+  transform: none !important;
+}
+.tx-note.consumed {
+  border-style: dashed;
+  background: #f6f8f6;
+}
+.tx-note.consumed .tx-what {
+  text-decoration: line-through;
+  text-decoration-color: #9fb1a8;
+}
+.tx-note.fee {
+  border-color: transparent;
+  background: transparent;
+  padding: 0 10px;
+}
+.tx-note.fee > summary {
+  color: var(--muted);
+  font-weight: 450;
+  font-size: 11px;
+}
+.tx-note.linked {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px var(--accent-tint);
+}
+.tx-badge {
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 640;
+  letter-spacing: 0.02em;
+  background: var(--accent-tint);
+  color: var(--green);
+}
+.tx-badge.private {
+  background: #e8ebf3;
+  color: #3d4868;
+}
+.tx-badge.public {
+  background: #fbf0d9;
+  color: #6f4f12;
+}
+.tx-badge.network {
+  background: #eaedf1;
+  color: #3d4b5e;
+}
+.tx-badge.unknown {
+  background: #eef1ee;
+  color: var(--muted);
+  font-weight: 560;
+}
+.tx-badge.fee {
+  background: #eef1ee;
+  color: var(--muted);
+}
+.tx-sealed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #3d4868;
+  font-size: 11px;
+}
+.tx-facts {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.tx-facts > div {
+  display: grid;
+  gap: 1px;
+}
+.tx-facts dt {
+  font-size: 11px;
+  color: var(--muted);
+}
+.tx-facts dd {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.tx-facts code,
+.tx-card code {
+  font-size: 11px;
+}
+.tx-account {
+  display: grid;
+  gap: 1px;
+  border-radius: 9px;
+  background: var(--accent-tint);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.tx-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--green);
+}
+.tx-unknown,
+.tx-none {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+.tx-arrow {
+  width: 40px;
+  height: 16px;
+}
+.tx-arrow path,
+.tx-connector path {
+  fill: none;
+  stroke: var(--accent-rule);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.tx-centre {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  text-align: center;
+  border-radius: 11px;
+  background: linear-gradient(140deg, var(--accent-deep), var(--accent-mid));
+  color: rgb(255 255 255 / 0.9);
+  padding: 13px 10px;
+  font-size: 11.5px;
+}
+.tx-centre code {
+  color: #fff;
+}
+.tx-card .explorer-link {
+  color: inherit;
+}
+.tx-kind {
+  font-size: 12.5px;
+  font-weight: 640;
+  color: #fff;
+}
+.tx-atomic {
+  margin-top: 4px;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: 100px;
+  padding: 0 9px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+.tx-card.network .tx-centre {
+  background: linear-gradient(140deg, #252e3b, #4a596e);
+}
+.tx-card.rejected .tx-centre {
+  background: #a3201d;
+}
+.tx-reason {
+  font-weight: 560;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.tx-connector {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 4px 22px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tx-connector svg {
+  width: 16px;
+  height: 30px;
+  flex: none;
+}
+.tx-earlier {
+  margin-top: 12px;
+  border-radius: 13px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 2px 20px 12px;
+}
+.tx-earlier .tx-past:first-child {
+  border-top: 0;
+}
+.tx-past > summary {
+  color: var(--ink);
+  flex-wrap: wrap;
+}
+.tx-past > summary .pill {
+  white-space: normal;
+}
+.tx-past[open] > summary {
+  margin-bottom: 12px;
+}
+.tx-past .tx-group-top {
+  display: none;
+}
+@media (max-width: 860px) {
+  .tx-card {
+    grid-template-columns: 1fr;
+  }
+  .tx-arrow {
+    transform: rotate(90deg);
+    justify-self: center;
+  }
+}
+
+/* The animation: the notes come in and are consumed, the arrow draws, the transaction pulses
+   and its atomic frame closes, and what it created comes out. About 2.4 s for a card. Every
+   keyframe names only where a part starts from, so the end of the animation is the card as it
+   stands without one. */
+.tx-play .tx-consumed > .tx-note,
+.tx-play .tx-consumed > .tx-account {
+  animation: tx-in 0.45s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) + var(--i, 0) * 0.09s);
+}
+.tx-play .tx-note.consumed .tx-what {
+  animation: tx-spend 0.3s ease-in both;
+  animation-delay: calc(var(--tx-start, 0s) + 0.75s);
+}
+.tx-play .tx-note.consumed {
+  animation:
+    tx-in 0.45s ease-out both,
+    tx-spent 0.3s ease-in both;
+  animation-delay:
+    calc(var(--tx-start, 0s) + var(--i, 0) * 0.09s),
+    calc(var(--tx-start, 0s) + 0.75s);
+}
+.tx-play .tx-arrow path {
+  animation: tx-draw 0.35s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) + 0.85s);
+}
+.tx-play .tx-centre {
+  animation: tx-pulse 0.55s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) + 1.1s);
+}
+.tx-play .tx-frame rect {
+  animation: tx-draw 0.7s ease-in-out both;
+  animation-delay: calc(var(--tx-start, 0s) + 1.2s);
+}
+.tx-play .tx-arrow.second path {
+  animation-delay: calc(var(--tx-start, 0s) + 1.6s);
+}
+.tx-play .tx-created > .tx-note,
+.tx-play .tx-created > .tx-account,
+.tx-play .tx-created > .tx-none {
+  animation: tx-out 0.45s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) + 1.9s + var(--i, 0) * 0.09s);
+}
+.tx-play .tx-connector {
+  animation: tx-fade 0.4s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) - 0.2s);
+}
+.tx-play .tx-connector path {
+  animation: tx-draw 0.4s ease-out both;
+  animation-delay: calc(var(--tx-start, 0s) - 0.2s);
+}
+.tx-play .tx-card {
+  animation: tx-fade 0.3s ease-out both;
+  animation-delay: var(--tx-start, 0s);
+}
+@keyframes tx-in {
+  from {
+    opacity: 0;
+    transform: translateX(-34px);
+  }
+}
+@keyframes tx-out {
+  from {
+    opacity: 0;
+    transform: translateX(-26px) scale(0.94);
+  }
+}
+@keyframes tx-spent {
+  from {
+    border-style: solid;
+    background: var(--paper);
+  }
+}
+@keyframes tx-spend {
+  from {
+    text-decoration-color: transparent;
+  }
+}
+@keyframes tx-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes tx-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes tx-pulse {
+  from {
+    opacity: 0.2;
+    transform: scale(0.9);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.07);
+    box-shadow: 0 0 0 7px var(--accent-tint);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx-play,
+  .tx-play * {
+    animation: none !important;
+  }
+}
+@media (max-width: 720px) {
+  /* the switch takes a line of its own in a narrow header */
+  .desk .bar {
+    flex-wrap: wrap;
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+  .view-switch {
+    margin-left: 0;
+  }
+  .tx-replay {
+    position: static;
+    margin-bottom: 8px;
+  }
+}

@@ -49,9 +49,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use super::{super::record, advanced};
 use super::{
     super::{Event, Net, Stablecoin, p2id},
-    Action, HOLDERS, Outcome, Params, Request, Running, SYNC_INTERVAL,
+    Action, HOLDERS, History, Outcome, Params, Request, Running, SYNC_INTERVAL, StateQuery,
+    StateSnapshot,
     authority::Authority,
     borrower::Borrower,
     fund::Fund,
@@ -256,9 +258,26 @@ impl Backend {
 
     /// Seal the role's outgoing messages into its outbox, from where they are delivered.
     pub fn send(&self, outbox: &[Envelope]) -> Result<()> {
-        outbox
-            .iter()
-            .try_for_each(|envelope| self.messenger.enqueue(envelope))
+        let (_, result) = self.send_counted(outbox);
+        result
+    }
+
+    /// Return how many messages were queued, even if a later enqueue failed.
+    fn send_counted(&self, outbox: &[Envelope]) -> (usize, Result<()>) {
+        Self::enqueue_messages(outbox, |envelope| self.messenger.enqueue(envelope))
+    }
+
+    fn enqueue_messages(
+        outbox: &[Envelope],
+        mut enqueue: impl FnMut(&Envelope) -> Result<()>,
+    ) -> (usize, Result<()>) {
+        let mut queued = 0;
+        let result = outbox.iter().try_for_each(|envelope| {
+            enqueue(envelope)?;
+            queued += 1;
+            Ok(())
+        });
+        (queued, result)
     }
 
     /// Take one step of this role.
@@ -409,7 +428,8 @@ impl Backend {
             let outbox = self
                 .apply(from, message, tip)
                 .map_err(MessageError::Rejected)?;
-            // If queuing an acceptance reply fails, reapplying the acceptance recreates it.
+            // Retry an enqueue failure before marking the message processed. Reapplying an
+            // acceptance recreates its reply.
             self.send(&outbox).map_err(MessageError::Retry)?;
             self.processed.insert(id);
             self.pending_message_save = true;
@@ -439,20 +459,22 @@ impl Backend {
         let role = self.role;
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
-        let read: Result<u32> = async {
+        let read: Result<SyncView> = async {
             let tip = self.net.tip().await?.as_u32();
             let net = &self.net;
             let wallet = async |wallet: &mut Wallet| -> Result<()> {
                 wallet.actor.client.sync_state().await?;
                 wallet.prune(net).await
             };
-            match &mut self.party {
+            let sync = match &mut self.party {
                 Party::Originator(originator) => {
                     originator.actor.client.sync_state().await?;
-                    originator.observe(net, tip).await?;
+                    let sync = originator.observe(net, tip).await?;
+                    let view = originator.view()?;
                     snapshot.nft_faucet = originator.nft_faucet.to_hex();
                     snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
-                    snapshot.parties.insert(role, originator.view()?);
+                    snapshot.parties.insert(role, view);
+                    sync
                 }
                 Party::Fund(fund) => {
                     wallet(&mut fund.wallet).await?;
@@ -460,6 +482,7 @@ impl Backend {
                     let faucet = net.public_account(fund.wallet.stablecoin).await.ok();
                     let view = fund.view(faucet.as_ref()).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 Party::Borrower(borrower) => {
                     wallet(&mut borrower.wallet).await?;
@@ -467,35 +490,28 @@ impl Backend {
                     let faucet = net.public_account(borrower.wallet.stablecoin).await.ok();
                     let view = borrower.view(faucet.as_ref()).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 Party::Holder(holder) => {
                     wallet(holder).await?;
                     let faucet = net.public_account(holder.stablecoin).await.ok();
                     let view = holder.view(faucet.as_ref(), vec![]).await?;
                     snapshot.parties.insert(role, view);
+                    SyncView::at_block(tip)
                 }
                 // The issuer reads the new blocks and decrypts nothing until it is asked to.
                 Party::Authority(authority) => {
                     authority.stablecoin.issuer.client.sync_state().await?;
-                    authority.observe(net, tip).await?;
+                    let sync = authority.observe(net, tip).await?;
                     let faucet = authority.stablecoin.faucet(net).await?;
                     snapshot.authority = authority.view(net, tip, &faucet).await?;
+                    sync
                 }
-            }
-            Ok(tip)
+            };
+            Ok(sync)
         }
         .await;
-        let sync = snapshot.sync.entry(role).or_default();
-        match read {
-            Ok(tip) => {
-                snapshot.tip = tip;
-                *sync = SyncView {
-                    block: tip,
-                    error: None,
-                };
-            }
-            Err(error) => sync.error = Some(format!("{error:#}")),
-        }
+        snapshot.refresh_role(role, read);
         self.last = snapshot.clone();
         snapshot
     }
@@ -537,6 +553,10 @@ struct Inner {
     running: Option<Running>,
     results: Vec<Outcome>,
     events: Arc<Mutex<Vec<Event>>>,
+    /// The transaction records of this role's chain access.
+    records: record::Log,
+    /// How many steps this process has started.
+    steps: u64,
 }
 
 struct Service {
@@ -612,21 +632,31 @@ impl Service {
             role: self.role.name(),
             label: super::auto_label(request.action),
             started_at: now(),
+            id: inner.steps + 1,
+            automatic: true,
+            facts: advanced::automatic(request),
         });
+        inner.steps += 1;
         true
     }
 
     /// Take one step and record how it ended. Returns whether it was confirmed.
     async fn perform(&self, backend: &mut Backend, request: &Request) -> bool {
         backend.net.scope = request.action.name().to_owned();
-        let done = match backend.run(request).await {
-            Ok((done, outbox)) => backend.send(&outbox).map(|()| done),
-            Err(error) => Err(error),
+        backend.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
+        let (messages, done) = match backend.run(request).await {
+            Ok((done, outbox)) => {
+                let (queued, result) = backend.send_counted(&outbox);
+                (queued, result.map(|()| done))
+            }
+            Err(error) => (0, Err(error)),
         };
         let saved = backend.save();
         // A failed step can still have a confirmed transaction, so read the state again
         // whatever happened.
         let snapshot = backend.refresh().await;
+        // what the worker does between steps belongs to no step
+        backend.net.records.step = 0;
         let (outcome, mut message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -641,6 +671,9 @@ impl Service {
         let mut inner = self.lock();
         inner.snapshot = snapshot;
         if let Some(running) = inner.running.take() {
+            let (id, action, facts) = (running.id, running.action, running.facts);
+            let info =
+                advanced::StepInfo::finish(id, action, outcome, facts, &inner.records, messages);
             inner.results.push(Outcome {
                 action: running.action,
                 role: running.role,
@@ -649,6 +682,7 @@ impl Service {
                 message,
                 started_at: running.started_at,
                 finished_at: now(),
+                info,
             });
         }
         outcome == "confirmed"
@@ -676,12 +710,14 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
                 }
             };
             let events = backend.net.events.clone();
+            let records = backend.net.records.log();
             let snapshot = backend.refresh().await;
             let service = Arc::new(Service {
                 role,
                 inner: Mutex::new(Inner {
                     snapshot,
                     events,
+                    records,
                     ..Inner::default()
                 }),
                 commands,
@@ -720,29 +756,82 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
     Ok(())
 }
 
-async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
-    let inner = service.lock();
-    let role = service.role;
-    let busy = inner.running.is_some();
-    let log = inner
-        .events
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    Json(json!({
-        "service": "credit-role",
-        "role": role,
-        "phase": inner.snapshot.phase,
-        "error": Value::Null,
-        "block": inner.snapshot.tip,
-        "running": inner.running,
-        "lastResult": inner.results.last(),
-        "results": inner.results,
-        "roles": {role.name(): role_json(&inner.snapshot, role, busy)},
-        // this role's own messages that a recipient has not acknowledged yet
-        "undelivered": service.messenger.pending(),
-        "log": log,
-    }))
+async fn view(
+    State(service): State<Arc<Service>>,
+    Query(query): Query<StateQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let captured = service.capture_state(query.selection()?)?;
+    Ok(Json(captured.response()))
+}
+
+impl Service {
+    fn capture_state(&self, history: History) -> Result<RoleState> {
+        let show_history = history.for_split(self.role)?;
+        let undelivered = self.messenger.pending();
+        Ok(RoleState::capture(
+            &self.lock(),
+            self.role,
+            undelivered,
+            show_history,
+        ))
+    }
+}
+
+struct RoleState {
+    role: Role,
+    undelivered: usize,
+    state: StateSnapshot,
+    transactions: Option<Vec<record::TxRecord>>,
+}
+
+impl RoleState {
+    fn capture(inner: &Inner, role: Role, undelivered: usize, show_history: bool) -> Self {
+        Self {
+            role,
+            undelivered,
+            state: StateSnapshot::capture(
+                &inner.snapshot,
+                &inner.running,
+                &inner.results,
+                &inner.events,
+            ),
+            transactions: (show_history
+                && (role == Role::Authority || inner.snapshot.party(role).is_some()))
+            .then(|| advanced::newest(&inner.records)),
+        }
+    }
+
+    fn response(self) -> Value {
+        let StateSnapshot {
+            snapshot,
+            running,
+            results,
+            log,
+        } = self.state;
+        let role = self.role;
+        let mut state = role_json(&snapshot, role, running.is_some());
+        let sync = snapshot.sync.get(&role);
+        if let Some(records) = self.transactions {
+            let account = state["account"].as_str().unwrap_or_default();
+            let shown = advanced::shown_to(role, account, records);
+            advanced::attach(&mut state, shown);
+        }
+        json!({
+            "service": "credit-role",
+            "role": role,
+            "phase": snapshot.phase,
+            "error": Value::Null,
+            "block": sync.map_or(0, |sync| sync.block),
+            "running": running,
+            "lastResult": results.last(),
+            "results": results,
+            "roles": {role.name(): state},
+            "roleSync": {role.name(): sync},
+            // this role's own messages that a recipient has not acknowledged yet
+            "undelivered": self.undelivered,
+            "log": log,
+        })
+    }
 }
 
 async fn act(
@@ -780,16 +869,21 @@ async fn act(
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });
+    let facts = advanced::facts(&request);
     service
         .commands
         .send(Command::Act(request))
         .ok()
         .context("the worker stopped")?;
+    inner.steps += 1;
     inner.running = Some(Running {
         action: action.name(),
         role: role.name(),
         label: action.label(),
         started_at: now(),
+        id: inner.steps,
+        automatic: false,
+        facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
@@ -939,8 +1033,11 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
         .uri(format!("http://127.0.0.1:57331{path}"))
         .header("authorization", format!("Bearer {}", token.trim()))
         .body(Bytes::new())?;
+    // A role's state holds its transaction records and every step so far, which is more than
+    // the client reads from a peer by default.
+    const MAX_ANSWER: usize = 8 * 1024 * 1024;
     let (status, body) = drex_participant::http::HttpClient::default()
-        .send(request, Duration::from_secs(20))
+        .send_limited(request, Duration::from_secs(20), MAX_ANSWER)
         .await?;
     println!("{}", String::from_utf8_lossy(&body));
     ensure!(status.is_success(), "the API answered {status}");
@@ -951,6 +1048,236 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
 mod tests {
     use super::super::transport::tests::enrolled;
     use super::*;
+
+    fn role_response(inner: &Inner, role: Role, undelivered: usize) -> Value {
+        RoleState::capture(inner, role, undelivered, true).response()
+    }
+
+    #[tokio::test]
+    async fn split_state_selects_only_its_own_history() -> Result<()> {
+        use super::super::super::record::tests::sample;
+        use axum::response::IntoResponse;
+
+        let work = tempfile::tempdir()?;
+        let role = Role::Creditor;
+        let messenger = Arc::new(enrolled(work.path())?.remove(role as usize));
+        let mut inner = Inner::default();
+        inner.snapshot.phase = Phase::Ready;
+        inner.snapshot.parties.entry(role).or_default().account = "0xfund".into();
+        let mut first = sample(3, "own", "0xfund");
+        first.inputs[0].sender = Some("0xborrower".into());
+        inner.records.push(first);
+        inner.records.push(sample(3, "network", "0xfaucet"));
+        inner.results.push(Outcome {
+            action: "pay",
+            role: role.name(),
+            label: "Pay",
+            outcome: "confirmed",
+            message: "Paid".into(),
+            started_at: 1,
+            finished_at: 2,
+            info: advanced::StepInfo::finish(3, "pay", "confirmed", json!({}), &inner.records, 0),
+        });
+        let (commands, _) = unbounded_channel();
+        let service = Arc::new(Service {
+            role,
+            inner: Mutex::new(inner),
+            commands,
+            messenger,
+        });
+        let captured = service.capture_state(History::Role(role))?;
+        let own = {
+            let guard = service.inner.try_lock().unwrap();
+            let response = captured.response();
+            drop(guard);
+            response
+        };
+        let read = |url: &str| {
+            let uri = url.parse().unwrap();
+            view(State(service.clone()), Query::try_from_uri(&uri).unwrap())
+        };
+        let bare = match read("/state").await {
+            Ok(Json(state)) => state,
+            Err(error) => bail!("bare state failed: {}", error.into_response().status()),
+        };
+        assert_eq!(bare, own);
+        let cards = own["roles"]["creditor"]["transactions"].as_array().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["kind"], "network");
+        assert_eq!(cards[1]["kind"], "own");
+        assert_eq!(cards[1]["inputs"][0]["sender"], Value::Null);
+        assert_eq!(cards[1]["outputs"][0]["sender"], "0xfund");
+        assert_eq!(own["results"][0]["shape"]["transactions"], 2);
+
+        let skipped = service.capture_state(History::None)?;
+        assert!(skipped.transactions.is_none());
+        let mut expected = own.clone();
+        expected["roles"]["creditor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("transactions");
+        assert_eq!(skipped.response(), expected);
+        for (url, expected) in [
+            ("/state?history=creditor", own),
+            ("/state?history=none", expected),
+        ] {
+            match read(url).await {
+                Ok(Json(state)) => assert_eq!(state, expected),
+                Err(error) => bail!("{url} failed: {}", error.into_response().status()),
+            }
+        }
+        for selection in ["borrower", "network", "holder-recovery", "fund"] {
+            let response = read(&format!("/state?history={selection}"))
+                .await
+                .into_response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{selection}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sync_status_is_available_on_the_split_desk_before_its_first_wallet() {
+        let role = Role::Creditor;
+        let mut inner = Inner::default();
+        inner.snapshot.phase = Phase::Ready;
+        inner
+            .snapshot
+            .refresh_role(role, Err(anyhow::anyhow!("Wallet unavailable")));
+        let first = role_response(&inner, role, 0);
+        assert_eq!(first["roles"]["creditor"], Value::Null);
+        assert_eq!(
+            first["roleSync"],
+            json!({"creditor": {"block": 0, "observed": false, "error": "Wallet unavailable"}})
+        );
+        assert_eq!(first["block"], 0);
+
+        inner.snapshot.parties.entry(role).or_default().balance = Some(7);
+        inner
+            .snapshot
+            .refresh_role(role, Ok(SyncView::at_block(19)));
+        let recovered = role_response(&inner, role, 0);
+        assert_eq!(recovered["block"], 19);
+        assert_eq!(recovered["roles"]["creditor"]["balance"], 7);
+        assert_eq!(
+            recovered["roleSync"]["creditor"],
+            json!({"block": 19, "observed": true, "error": null})
+        );
+    }
+
+    #[test]
+    fn sync_split_scanners_keep_progress_separate_from_failures() -> Result<()> {
+        use super::super::codec::{from_hex, to_hex};
+        use drex_credit::tracker::Tracker;
+        use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        for role in [Role::Originator, Role::Authority] {
+            let mut inner = Inner::default();
+            inner.snapshot.phase = Phase::Ready;
+            let publish = |inner: &mut Inner, read: Result<SyncView>, expected: Value| {
+                if role == Role::Originator && read.is_ok() {
+                    inner.snapshot.parties.entry(role).or_default();
+                }
+                inner.snapshot.refresh_role(role, read);
+                let state = role_response(inner, role, 0);
+                assert_eq!(state["roleSync"][role.name()], expected);
+                if role == Role::Originator && expected["target"].is_null() {
+                    assert_eq!(state["roles"][role.name()], Value::Null);
+                } else {
+                    assert_eq!(state["roles"][role.name()]["sync"], expected);
+                }
+                assert_eq!(state["block"], expected["block"]);
+            };
+            let fail = || Err(anyhow::anyhow!("scan failed"));
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 0, "observed": false, "error": "scan failed"}),
+            );
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(0, 1, 0)),
+                json!({"block": 0, "observed": true, "target": 0, "error": null}),
+            );
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(1, 1001, 3030)),
+                json!({"block": 1000, "observed": true, "target": 3030, "error": null}),
+            );
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 1000, "observed": true, "target": 3030, "error": "scan failed"}),
+            );
+
+            // A restored cursor can already cover the target without reading another block.
+            let restored: Tracker = from_hex(&to_hex(&Tracker::new(faucet, 3031)))?;
+            let next = if role == Role::Authority {
+                Authority::scan_cursor(1001, Some(&restored))
+            } else {
+                restored.next_block()
+            };
+            publish(
+                &mut inner,
+                Ok(SyncView::scanned(1, next, 3030)),
+                json!({"block": 3030, "observed": true, "target": 3030, "error": null}),
+            );
+            publish(
+                &mut inner,
+                fail(),
+                json!({"block": 3030, "observed": true, "target": 3030, "error": "scan failed"}),
+            );
+
+            // Opening decryption starts the active cursor over, even with a complete count.
+            if role == Role::Authority {
+                let ledger = Tracker::new(faucet, 1);
+                let next = Authority::scan_cursor(3031, Some(&ledger));
+                publish(
+                    &mut inner,
+                    Ok(SyncView::scanned(1, next, 3030)),
+                    json!({"block": 0, "observed": false, "target": 3030, "error": null}),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn split_step_counts_only_the_successfully_queued_prefix() {
+        let outbox: Vec<_> = (0..3u32)
+            .map(|index| Envelope {
+                from: Role::Borrower,
+                to: Role::Originator,
+                message: Message::Acceptance {
+                    loan: Word::from([index, 0, 0, 0]),
+                },
+            })
+            .collect();
+
+        for successful in [0, 1, outbox.len()] {
+            let mut attempts = 0;
+            let (queued, result) = Backend::enqueue_messages(&outbox, |_| {
+                attempts += 1;
+                ensure!(attempts <= successful, "outbox write failed");
+                Ok(())
+            });
+            let failed = successful < outbox.len();
+            assert_eq!(attempts, successful + usize::from(failed));
+            assert_eq!(result.is_err(), failed);
+            assert_eq!(queued, successful);
+
+            let outcome = if failed { "failed" } else { "confirmed" };
+            let info = advanced::StepInfo::finish(
+                1,
+                "accept-terms",
+                outcome,
+                json!({}),
+                &record::Log::default(),
+                queued,
+            );
+            assert_eq!(info.shape.messages, successful);
+        }
+    }
 
     #[tokio::test]
     async fn a_legacy_empty_wallet_inbox_reports_the_upgrade_requirement() -> Result<()> {

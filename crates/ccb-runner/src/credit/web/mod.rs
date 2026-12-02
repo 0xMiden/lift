@@ -19,6 +19,7 @@
 //! The state is in memory. After a restart the service provisions a fresh scenario on the same
 //! chain, as it does on `reset`.
 
+mod advanced;
 mod authority;
 mod borrower;
 mod codec;
@@ -73,6 +74,7 @@ pub use self::{
     enroll::{bootstrap, provision},
     role::{call, check_forgery, serve},
 };
+use super::record;
 use super::{Event, Net, Stablecoin};
 use crate::files::private_dir;
 
@@ -704,15 +706,19 @@ impl Desk {
         let holder = net.wallet("holder", AccountType::Public).await?;
         let recovery = net.wallet("recovery", AccountType::Public).await?;
         let outside = create_wallet(rand::random(), private, None)?.account().id();
-        let wallets = [
-            issuer.id,
-            originator.id,
-            creditor.id,
-            investor.id,
-            borrower.id,
-            holder.id,
-            recovery.id,
+        let role_accounts = [
+            (Role::Authority, issuer.id),
+            (Role::Originator, originator.id),
+            (Role::Creditor, creditor.id),
+            (Role::Investor, investor.id),
+            (Role::Borrower, borrower.id),
+            (Role::Holder, holder.id),
+            (Role::Recovery, recovery.id),
         ];
+        net.records
+            .log()
+            .register_roles(role_accounts.map(|(role, id)| (role.name(), id.to_hex())));
+        let wallets = role_accounts.map(|(_, id)| id);
         let fees = net.fund(&wallets).await?;
         let [issuer_fees, originator_fees, holder_fees @ ..] = fees.as_slice() else {
             bail!("the distributor must fund every wallet");
@@ -845,26 +851,9 @@ impl Desk {
     /// recipient's answer is delivered the same way.
     async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
         let tip = self.net.tip().await?.as_u32();
-        let mut outbox = std::collections::VecDeque::from(outbox);
-        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
-            anyhow::ensure!(
-                Message::allowed(message.kind(), from, to),
-                "{} may not send a {} message to {}",
-                from.label(),
-                message.kind(),
-                to.label()
-            );
-            self.delivered.push(Delivered {
-                from,
-                to,
-                kind: message.kind(),
-                subject: message.subject(),
-                block: tip,
-            });
+        Self::dispatch_messages(outbox, tip, &mut self.delivered, |from, to, message| {
             match (to, message) {
-                (Role::Originator, message) => {
-                    outbox.extend(self.originator.receive(from, message)?);
-                }
+                (Role::Originator, message) => return self.originator.receive(from, message),
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
                 (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
                 (Role::Investor, message) => self.investor.receive(from, message, tip)?,
@@ -878,6 +867,35 @@ impl Desk {
                     )
                 }
             }
+            Ok(vec![])
+        })
+    }
+
+    fn dispatch_messages(
+        outbox: Vec<Envelope>,
+        tip: u32,
+        delivered: &mut Vec<Delivered>,
+        mut receive: impl FnMut(Role, Role, Message) -> Result<Vec<Envelope>>,
+    ) -> Result<()> {
+        let mut outbox = std::collections::VecDeque::from(outbox);
+        while let Some(Envelope { from, to, message }) = outbox.pop_front() {
+            anyhow::ensure!(
+                Message::allowed(message.kind(), from, to),
+                "{} may not send a {} message to {}",
+                from.label(),
+                message.kind(),
+                to.label()
+            );
+            let delivery = Delivered {
+                from,
+                to,
+                kind: message.kind(),
+                subject: message.subject(),
+                block: tip,
+            };
+            let replies = receive(from, to, message)?;
+            delivered.push(delivery);
+            outbox.extend(replies);
         }
         Ok(())
     }
@@ -983,6 +1001,39 @@ impl Desk {
         Ok(done)
     }
 
+    fn refresh_tip(snapshot: &mut Snapshot, read: Result<u32>) -> Option<u32> {
+        match read {
+            Ok(tip) => {
+                snapshot.network_sync.observe(tip);
+                Some(tip)
+            }
+            Err(error) => {
+                snapshot.network_sync.error = Some("The node could not be reached.".into());
+                for role in Role::ALL {
+                    snapshot.sync.entry(role).or_default().error =
+                        Some(format!("The node could not be reached: {error:#}"));
+                }
+                None
+            }
+        }
+    }
+
+    fn refresh_party(snapshot: &mut Snapshot, role: Role, read: Result<(PartyView, SyncView)>) {
+        let read = read.map(|(view, sync)| {
+            snapshot.parties.insert(role, view);
+            sync
+        });
+        snapshot.refresh_role(role, read);
+    }
+
+    fn refresh_authority(snapshot: &mut Snapshot, read: Result<(AuthorityView, SyncView)>) {
+        let read = read.map(|(view, sync)| {
+            snapshot.authority = view;
+            sync
+        });
+        snapshot.refresh_role(Role::Authority, read);
+    }
+
     /// Bring every role up to date and collect what each one knows: sync its SDK client, let it
     /// look at the chain, and read its view. A role that fails keeps its last view and shows
     /// the error.
@@ -990,38 +1041,19 @@ impl Desk {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
-        let tip = match self.net.tip().await {
-            Ok(tip) => tip.as_u32(),
-            Err(error) => {
-                for role in Role::ALL {
-                    snapshot.sync.entry(role).or_default().error =
-                        Some(format!("The node could not be reached: {error:#}"));
-                }
-                self.last = snapshot.clone();
-                return snapshot;
-            }
+        let Some(tip) =
+            Self::refresh_tip(&mut snapshot, self.net.tip().await.map(|tip| tip.as_u32()))
+        else {
+            self.last = snapshot.clone();
+            return snapshot;
         };
-        snapshot.tip = tip;
-        fn party(snapshot: &mut Snapshot, role: Role, tip: u32, view: Result<PartyView>) {
-            let sync = snapshot.sync.entry(role).or_default();
-            match view {
-                Ok(view) => {
-                    *sync = SyncView {
-                        block: tip,
-                        error: None,
-                    };
-                    snapshot.parties.insert(role, view);
-                }
-                Err(error) => sync.error = Some(format!("{error:#}")),
-            }
-        }
 
         let view = async {
             self.originator.actor.client.sync_state().await?;
-            self.originator.observe(&self.net, tip).await?;
-            self.originator.view()
+            let sync = self.originator.observe(&self.net, tip).await?;
+            Ok((self.originator.view()?, sync))
         };
-        party(&mut snapshot, Role::Originator, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Originator, view.await);
 
         // A wallet shows what it holds also when the faucet cannot be read: its restrictions are
         // then unknown. The authority's view is of the faucet and fails without it.
@@ -1036,43 +1068,37 @@ impl Desk {
             let view = async {
                 fund.wallet.actor.client.sync_state().await?;
                 fund.observe(&self.net, tip).await?;
-                fund.view(stablecoin.as_ref().ok()).await
+                let view = fund.view(stablecoin.as_ref().ok()).await?;
+                Ok((view, SyncView::at_block(tip)))
             };
-            party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, view.await);
         }
         let view = async {
             self.borrower.wallet.actor.client.sync_state().await?;
             self.borrower.observe(&self.net, tip).await?;
-            self.borrower.view(stablecoin.as_ref().ok()).await
+            let view = self.borrower.view(stablecoin.as_ref().ok()).await?;
+            Ok((view, SyncView::at_block(tip)))
         };
-        party(&mut snapshot, Role::Borrower, tip, view.await);
+        Self::refresh_party(&mut snapshot, Role::Borrower, view.await);
         for wallet in [&mut self.holder, &mut self.recovery] {
             let role = wallet.role;
             let view = async {
                 wallet.actor.client.sync_state().await?;
-                wallet.view(stablecoin.as_ref().ok(), vec![]).await
+                let view = wallet.view(stablecoin.as_ref().ok(), vec![]).await?;
+                Ok((view, SyncView::at_block(tip)))
             };
-            party(&mut snapshot, role, tip, view.await);
+            Self::refresh_party(&mut snapshot, role, view.await);
         }
 
         // The issuer reads the new blocks and decrypts nothing until it is asked to.
-        let view: Result<AuthorityView> = async {
+        let view: Result<(AuthorityView, SyncView)> = async {
             self.authority.stablecoin.issuer.client.sync_state().await?;
-            self.authority.observe(&self.net, tip).await?;
-            self.authority.view(&self.net, tip, faucet()?).await
+            let sync = self.authority.observe(&self.net, tip).await?;
+            let view = self.authority.view(&self.net, tip, faucet()?).await?;
+            Ok((view, sync))
         }
         .await;
-        let sync = snapshot.sync.entry(Role::Authority).or_default();
-        match view {
-            Ok(view) => {
-                *sync = SyncView {
-                    block: tip,
-                    error: None,
-                };
-                snapshot.authority = view;
-            }
-            Err(error) => sync.error = Some(format!("{error:#}")),
-        }
+        Self::refresh_authority(&mut snapshot, view);
         self.last = snapshot.clone();
         snapshot
     }
@@ -1088,6 +1114,14 @@ struct Running {
     role: &'static str,
     label: &'static str,
     started_at: u64,
+    /// Numbers the steps of this process. The step's outcome, transaction records and events
+    /// carry it.
+    id: u64,
+    /// Whether an account took the step by itself, with nobody asking.
+    automatic: bool,
+    /// The values the step's message will name, from its request.
+    #[serde(skip)]
+    facts: Value,
 }
 
 /// How an action ended.
@@ -1102,6 +1136,10 @@ struct Outcome {
     message: String,
     started_at: u64,
     finished_at: u64,
+    /// The step's `id`, a `code` for the action and how it ended, the `facts` its message
+    /// names, and its `shape`: how many transactions it took and who executed them.
+    #[serde(flatten)]
+    info: advanced::StepInfo,
 }
 
 #[derive(Default)]
@@ -1112,6 +1150,10 @@ struct Inner {
     results: Vec<Outcome>,
     delivered: Vec<Delivered>,
     events: Arc<Mutex<Vec<Event>>>,
+    /// The transaction records of the scenario's chain access, which every role shares.
+    records: record::Log,
+    /// How many steps this process has started.
+    steps: u64,
 }
 
 pub struct Service {
@@ -1150,11 +1192,16 @@ impl Service {
 
     fn finish(&self, outcome: &'static str, message: String, desk: Option<(Snapshot, &Desk)>) {
         let mut inner = self.lock();
+        let delivered = inner.delivered.len();
         if let Some((snapshot, desk)) = desk {
             inner.snapshot = snapshot;
             inner.delivered = desk.delivered.clone();
         }
         if let Some(running) = inner.running.take() {
+            let messages = inner.delivered.len().saturating_sub(delivered);
+            let (id, action, facts) = (running.id, running.action, running.facts);
+            let info =
+                advanced::StepInfo::finish(id, action, outcome, facts, &inner.records, messages);
             inner.results.push(Outcome {
                 action: running.action,
                 role: running.role,
@@ -1163,6 +1210,7 @@ impl Service {
                 message,
                 started_at: running.started_at,
                 finished_at: now(),
+                info,
             });
         }
     }
@@ -1170,8 +1218,12 @@ impl Service {
     async fn work(self: Arc<Self>, config: Config, mut requests: UnboundedReceiver<Request>) {
         loop {
             let events = Arc::<Mutex<Vec<Event>>>::default();
+            let mut records = record::Records::default();
             {
                 let mut inner = self.lock();
+                inner.steps += 1;
+                records.step = inner.steps;
+                inner.records = records.log();
                 inner.scenario += 1;
                 inner.snapshot = Snapshot::default();
                 inner.results.clear();
@@ -1182,9 +1234,12 @@ impl Service {
                     role: "system",
                     label: "Provision the demo accounts",
                     started_at: now(),
+                    id: inner.steps,
+                    automatic: false,
+                    facts: json!({}),
                 });
             }
-            let mut desk = match provision_desk(&config, events).await {
+            let mut desk = match provision_desk(&config, events, records).await {
                 Ok((desk, snapshot)) => {
                     self.finish(
                         "confirmed",
@@ -1250,17 +1305,24 @@ impl Service {
             role: request.actor.name(),
             label: auto_label(request.action),
             started_at: now(),
+            id: inner.steps + 1,
+            automatic: true,
+            facts: advanced::automatic(request),
         });
+        inner.steps += 1;
         true
     }
 
     /// Execute one step and record how it ended. Returns whether it was confirmed.
     async fn perform(&self, desk: &mut Desk, request: &Request) -> bool {
         desk.net.scope = request.action.name().to_owned();
+        record_step(&mut desk.net.records, self.lock().running.as_ref());
         let done = desk.run(request).await;
         // A failed action can still have confirmed transactions, so read the state again
         // whatever happened.
         let snapshot = desk.refresh().await;
+        // what the worker does between steps belongs to no step
+        record_step(&mut desk.net.records, None);
         let (outcome, message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -1284,6 +1346,7 @@ impl Service {
 async fn provision_desk(
     config: &Config,
     events: Arc<Mutex<Vec<Event>>>,
+    records: record::Records,
 ) -> Result<(Desk, Snapshot)> {
     private_dir(&config.state)?;
     // Scenarios of earlier runs cannot be resumed. Their accounts stay on the chain.
@@ -1297,20 +1360,75 @@ async fn provision_desk(
     private_dir(&dir)?;
     let mut net = Net::connect(&config.rpc, &dir, &config.funding_account).await?;
     net.events = events;
+    net.records = records;
     net.scope = "provision".into();
     let mut desk = Desk::provision(net, config.starting).await?;
+    desk.net.records.step = 0;
     let snapshot = desk.refresh().await;
     Ok((desk, snapshot))
 }
 
-async fn state(State(service): State<Arc<Service>>) -> Json<Value> {
-    let inner = service.lock();
-    let log = inner
-        .events
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    Json(view(&inner, &log))
+#[derive(Deserialize)]
+struct StateQuery {
+    history: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum History {
+    All,
+    None,
+    Network,
+    Role(Role),
+    HolderRecovery,
+}
+
+impl StateQuery {
+    fn selection(&self) -> Result<History> {
+        Ok(match self.history.as_deref() {
+            None => History::All,
+            Some("none") => History::None,
+            Some("network") => History::Network,
+            Some("holder-recovery") => History::HolderRecovery,
+            Some(name) => History::Role(
+                Role::parse(name)
+                    .with_context(|| format!("Unknown history selection `{name}`."))?,
+            ),
+        })
+    }
+}
+
+impl History {
+    fn roles(&self) -> &[Role] {
+        match self {
+            Self::All => &Role::ALL,
+            Self::Role(role) => std::slice::from_ref(role),
+            Self::HolderRecovery => &[Role::Holder, Role::Recovery],
+            Self::None | Self::Network => &[],
+        }
+    }
+
+    fn for_split(self, role: Role) -> Result<bool> {
+        match self {
+            Self::All => Ok(true),
+            Self::None => Ok(false),
+            Self::Role(selected) if selected == role => Ok(true),
+            _ => bail!("This backend only serves the {}'s history.", role.name()),
+        }
+    }
+}
+
+async fn state(
+    State(service): State<Arc<Service>>,
+    Query(query): Query<StateQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let captured = service.capture_state(query.selection()?);
+    Ok(Json(captured.response()))
+}
+
+impl Service {
+    fn capture_state(&self, history: History) -> SharedState {
+        SharedState::capture(&self.lock(), history)
+    }
 }
 
 async fn act(
@@ -1344,15 +1462,20 @@ async fn act(
         Action::Reset => "system",
         _ => request.actor.name(),
     };
+    let facts = advanced::facts(&request);
     service
         .commands
         .send(request)
         .context("the worker stopped")?;
+    inner.steps += 1;
     inner.running = Some(Running {
         action: action.name(),
         role,
         label: action.label(),
         started_at: now(),
+        id: inner.steps,
+        automatic: false,
+        facts,
     });
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
@@ -1442,13 +1565,7 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                     ..defaults.clone()
                 };
                 let reason = allowed(action, &params).err();
-                json!({
-                    "name": action.name(),
-                    "label": action.label(),
-                    "summary": action.summary(),
-                    "available": reason.is_none(),
-                    "reason": reason,
-                })
+                advanced::action_json(action.name(), action.label(), action.summary(), reason)
             })
             .collect()
     };
@@ -1596,12 +1713,133 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
     value
 }
 
-/// The state as each role knows it.
-fn view(inner: &Inner, log: &[Event]) -> Value {
-    let snapshot = &inner.snapshot;
-    let busy = inner.running.is_some();
+/// Attribute network records to the participant running the step, if it has one.
+fn record_step(records: &mut record::Records, running: Option<&Running>) {
+    let (step, actor) = running.map_or((0, None), |step| (step.id, Some(step.role)));
+    records.set_step(step, actor);
+}
+
+/// The ordinary state and step history shared by both response formats.
+struct StateSnapshot {
+    snapshot: Snapshot,
+    running: Option<Running>,
+    results: Vec<Outcome>,
+    log: Vec<Event>,
+}
+
+impl StateSnapshot {
+    fn capture(
+        snapshot: &Snapshot,
+        running: &Option<Running>,
+        results: &[Outcome],
+        events: &Mutex<Vec<Event>>,
+    ) -> Self {
+        Self {
+            snapshot: snapshot.clone(),
+            running: running.clone(),
+            results: results.to_vec(),
+            log: events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        }
+    }
+}
+
+struct SharedState {
+    scenario: u32,
+    state: StateSnapshot,
+    delivered: Vec<Delivered>,
+    network: Option<Vec<record::TxRecord>>,
+    transactions: Vec<(Role, Vec<record::TxRecord>)>,
+}
+
+impl SharedState {
+    fn capture(inner: &Inner, history: History) -> Self {
+        let state = StateSnapshot::capture(
+            &inner.snapshot,
+            &inner.running,
+            &inner.results,
+            &inner.events,
+        );
+        let mut captured = Self {
+            scenario: inner.scenario,
+            state,
+            delivered: inner.delivered.clone(),
+            network: None,
+            transactions: Vec::new(),
+        };
+        let snapshot = &inner.snapshot;
+        if snapshot.phase == Phase::Ready && !matches!(history, History::None) {
+            // Each role sees the records it would have in its own process. The network
+            // sees only what the chain holds.
+            inner.records.with_records(|records| {
+                if matches!(history, History::All | History::Network) {
+                    captured.network = Some(records.public());
+                }
+                for &role in history.roles() {
+                    let account = match role {
+                        Role::Authority => Some(&snapshot.authority.account),
+                        _ => snapshot.party(role).map(|party| &party.account),
+                    };
+                    if let Some(account) = account {
+                        let shown = records.for_role(role.name(), account);
+                        captured.transactions.push((role, shown));
+                    }
+                }
+            });
+        }
+        captured
+    }
+
+    fn response(self) -> Value {
+        let StateSnapshot {
+            snapshot,
+            running,
+            results,
+            log,
+        } = self.state;
+        let busy = running.is_some();
+        let mut roles = shared_roles(&snapshot, busy);
+        if let Some(network) = self.network {
+            advanced::attach(&mut roles["network"], network);
+        }
+        for (role, records) in self.transactions {
+            let view = &mut roles[role.name()];
+            let account = view["account"].as_str().unwrap_or_default();
+            let shown = advanced::shown_to(role, account, records);
+            advanced::attach(view, shown);
+        }
+        let reset = busy.then(|| "A step is running.".to_owned());
+        json!({
+            "service": "credit-demo",
+            "scenario": self.scenario,
+            "phase": snapshot.phase,
+            "error": snapshot.error,
+            "block": snapshot.network_sync.block,
+            "running": running,
+            "lastResult": results.last(),
+            "results": results,
+            "presets": presets(),
+            "system": {"actions": [advanced::action_json(
+                Action::Reset.name(),
+                Action::Reset.label(),
+                Action::Reset.summary(),
+                reset,
+            )]},
+            "roles": roles,
+            // A role can have a failed refresh before it has an account view.
+            "roleSync": snapshot.sync,
+            // off-chain messages between roles: who told whom about what, not the content
+            "messages": self.delivered,
+            "log": log,
+        })
+    }
+}
+
+fn shared_roles(snapshot: &Snapshot, busy: bool) -> Value {
     let authority = &snapshot.authority;
-    let roles = if snapshot.phase == Phase::Ready {
+    if snapshot.phase == Phase::Ready {
         let accounts = |roles: &[Role]| -> Vec<Value> {
             roles
                 .iter()
@@ -1615,7 +1853,8 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         let mut roles = json!({
             // what anyone reads from the chain
             "network": {
-                "block": snapshot.tip,
+                "block": snapshot.network_sync.block,
+                "sync": snapshot.network_sync,
                 "stablecoinFaucet": {"account": authority.faucet, "supply": authority.supply},
                 "nftFaucet": {"account": snapshot.nft_faucet},
                 "publicAccounts": accounts(&[Role::Holder, Role::Recovery]),
@@ -1633,30 +1872,7 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
         roles
     } else {
         Value::Null
-    };
-    let reset = busy.then(|| "A step is running.".to_owned());
-    json!({
-        "service": "credit-demo",
-        "scenario": inner.scenario,
-        "phase": snapshot.phase,
-        "error": snapshot.error,
-        "block": snapshot.tip,
-        "running": inner.running,
-        "lastResult": inner.results.last(),
-        "results": inner.results,
-        "presets": presets(),
-        "system": {"actions": [{
-            "name": Action::Reset.name(),
-            "label": Action::Reset.label(),
-            "summary": Action::Reset.summary(),
-            "available": reset.is_none(),
-            "reason": reset,
-        }]},
-        "roles": roles,
-        // off-chain messages between roles: who told whom about what, not the content
-        "messages": inner.delivered,
-        "log": log,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1669,6 +1885,10 @@ mod tests {
     };
 
     const LOAN: &str = "0x0100000000000000000000000000000000000000000000000000000000000000";
+
+    fn view(inner: &Inner) -> Value {
+        SharedState::capture(inner, History::All).response()
+    }
 
     fn loan() -> LoanView {
         LoanView {
@@ -1726,6 +1946,572 @@ mod tests {
             ..AuthorityView::default()
         };
         snapshot
+    }
+
+    #[test]
+    fn sync_party_reports_observation_before_and_after_a_failed_refresh() {
+        let role = Role::Creditor;
+        let mut inner = Inner {
+            snapshot: Snapshot {
+                phase: Phase::Ready,
+                ..Snapshot::default()
+            },
+            ..Inner::default()
+        };
+        let refresh_party = |inner: &mut Inner, tip, result: Result<PartyView>| {
+            assert_eq!(Desk::refresh_tip(&mut inner.snapshot, Ok(tip)), Some(tip));
+            let read = result.map(|view| (view, SyncView::at_block(tip)));
+            Desk::refresh_party(&mut inner.snapshot, role, read);
+            view(inner)
+        };
+        let fail = || Err(anyhow::anyhow!("private wallet error"));
+        let party = || {
+            Ok(PartyView {
+                balance: Some(5),
+                ..PartyView::default()
+            })
+        };
+
+        let first = refresh_party(&mut inner, 0, fail());
+        assert_eq!(first["roles"]["creditor"], Value::Null);
+        assert_eq!(
+            first["roleSync"]["creditor"],
+            json!({"block": 0, "observed": false, "error": "private wallet error"})
+        );
+        assert_eq!(
+            first["roles"]["network"]["sync"],
+            json!({"block": 0, "observed": true, "error": null})
+        );
+
+        let genesis = refresh_party(&mut inner, 0, party());
+        assert_eq!(
+            genesis["roles"]["creditor"]["sync"],
+            json!({"block": 0, "observed": true, "error": null})
+        );
+        let stale_genesis = refresh_party(&mut inner, 1, fail());
+        assert_eq!(
+            stale_genesis["roles"]["creditor"]["sync"],
+            json!({"block": 0, "observed": true, "error": "private wallet error"})
+        );
+
+        refresh_party(&mut inner, 41, party());
+        let stale = refresh_party(&mut inner, 42, fail());
+        assert_eq!(
+            stale["roles"]["creditor"]["sync"],
+            json!({"block": 41, "observed": true, "error": "private wallet error"})
+        );
+        assert_eq!(stale["roles"]["creditor"]["balance"], 5);
+        assert_eq!(stale["block"], 42);
+        assert_eq!(stale["roles"]["network"]["block"], 42);
+        assert_eq!(
+            stale["roles"]["network"]["sync"],
+            json!({"block": 42, "observed": true, "error": null})
+        );
+    }
+
+    #[test]
+    fn sync_scanners_publish_cursor_coverage_and_keep_it_on_failure() -> Result<()> {
+        use drex_credit::tracker::Tracker;
+        use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
+
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let waiting = Authority::tracking(20, 20, 0, 0, None);
+        assert_eq!(
+            (waiting.read_from, waiting.read_through, waiting.caught_up),
+            (20, 19, false)
+        );
+        let genesis = Authority::tracking(0, 1, 0, 0, None);
+        assert_eq!((genesis.read_through, genesis.caught_up), (0, true));
+        for (role, decrypting) in [
+            (Role::Authority, false),
+            (Role::Authority, true),
+            (Role::Originator, true),
+        ] {
+            let mut inner = Inner {
+                snapshot: Snapshot {
+                    phase: Phase::Ready,
+                    ..Snapshot::default()
+                },
+                ..Inner::default()
+            };
+            let refresh = |inner: &mut Inner, tip, cursor: Result<(u32, u32)>, account: &str| {
+                let snapshot = &mut inner.snapshot;
+                Desk::refresh_tip(snapshot, Ok(tip));
+                let read = cursor.map(|(first, next)| {
+                    let ledger = decrypting.then(|| Tracker::new(faucet, next));
+                    let next = match role {
+                        Role::Authority => Authority::scan_cursor(
+                            if decrypting { tip + 1 } else { next },
+                            ledger.as_ref(),
+                        ),
+                        _ => ledger.unwrap().next_block(),
+                    };
+                    SyncView::scanned(first, next, tip)
+                });
+                if role == Role::Authority {
+                    Desk::refresh_authority(
+                        snapshot,
+                        read.map(|sync| {
+                            (
+                                AuthorityView {
+                                    account: account.into(),
+                                    ..AuthorityView::default()
+                                },
+                                sync,
+                            )
+                        }),
+                    );
+                } else {
+                    Desk::refresh_party(
+                        snapshot,
+                        role,
+                        read.map(|sync| {
+                            (
+                                PartyView {
+                                    account: account.into(),
+                                    ..PartyView::default()
+                                },
+                                sync,
+                            )
+                        }),
+                    );
+                }
+                view(inner)
+            };
+            let fail = || Err(anyhow::anyhow!("scan failed"));
+            let first = refresh(&mut inner, 0, fail(), "");
+            assert_eq!(
+                first["roleSync"][role.name()],
+                json!({"block": 0, "observed": false, "error": "scan failed"})
+            );
+            let untouched = refresh(&mut inner, 0, Ok((20, 20)), "waiting");
+            assert_eq!(
+                untouched["roleSync"][role.name()],
+                json!({"block": 0, "observed": false, "target": 0, "error": null})
+            );
+            let genesis = refresh(&mut inner, 0, Ok((0, 1)), "genesis");
+            assert_eq!(
+                genesis["roleSync"][role.name()],
+                json!({"block": 0, "observed": true, "target": 0, "error": null})
+            );
+            let partial = refresh(&mut inner, 3030, Ok((1, 1001)), "partial");
+            assert_eq!(
+                partial["roleSync"][role.name()],
+                json!({"block": 1000, "observed": true, "target": 3030, "error": null})
+            );
+            assert_eq!(partial["roles"][role.name()]["account"], "partial");
+            let failed = refresh(&mut inner, 3030, fail(), "unpublished");
+            assert_eq!(
+                failed["roleSync"][role.name()],
+                json!({"block": 1000, "observed": true, "target": 3030, "error": "scan failed"})
+            );
+            assert_eq!(failed["roles"][role.name()]["account"], "partial");
+            let current = refresh(&mut inner, 3030, Ok((1, 3031)), "current");
+            assert_eq!(
+                current["roleSync"][role.name()],
+                json!({"block": 3030, "observed": true, "target": 3030, "error": null})
+            );
+            let failed = refresh(&mut inner, 3032, fail(), "unpublished");
+            assert_eq!(
+                failed["roleSync"][role.name()],
+                json!({"block": 3030, "observed": true, "target": 3030, "error": "scan failed"})
+            );
+            assert_eq!(failed["roles"][role.name()]["account"], "current");
+            assert_eq!(
+                failed["roles"]["network"]["sync"],
+                json!({"block": 3032, "observed": true, "error": null})
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sync_public_tip_retains_its_last_observation_with_a_generic_error() {
+        let mut inner = Inner {
+            snapshot: ready(),
+            ..Inner::default()
+        };
+        let refresh_tip = |inner: &mut Inner, result| {
+            Desk::refresh_tip(&mut inner.snapshot, result);
+            view(inner)
+        };
+        let fail = || Err(anyhow::anyhow!("private RPC diagnostic"));
+        let first = refresh_tip(&mut inner, fail());
+        assert_eq!(first["roles"]["network"]["block"], 0);
+        assert_eq!(
+            first["roles"]["network"]["sync"],
+            json!({"block": 0, "observed": false, "error": "The node could not be reached."})
+        );
+        assert_eq!(
+            first["roles"]["authority"]["sync"],
+            json!({"block": 0, "observed": false, "error": "The node could not be reached: private RPC diagnostic"})
+        );
+        refresh_tip(&mut inner, Ok(42));
+        let stale = refresh_tip(&mut inner, fail());
+        assert_eq!(stale["block"], 42);
+        assert_eq!(stale["roles"]["network"]["block"], 42);
+        assert_eq!(
+            stale["roles"]["network"]["sync"],
+            json!({"block": 42, "observed": true, "error": "The node could not be reached."})
+        );
+        let recovered = refresh_tip(&mut inner, Ok(43));
+        assert_eq!(
+            recovered["roles"]["network"]["sync"],
+            json!({"block": 43, "observed": true, "error": null})
+        );
+    }
+
+    #[test]
+    fn dispatch_counts_only_successful_messages_and_replies() -> Result<()> {
+        use drex_credit::terms::CreditTerms;
+        use miden_protocol::testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_SENDER};
+
+        let account = AccountId::try_from(ACCOUNT_ID_SENDER)?;
+        let faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let terms = CreditTerms {
+            originator_id: account,
+            nft_faucet_id: faucet,
+            stablecoin_faucet_id: faucet,
+            borrower_id: account,
+            creditor_id: account,
+            principal: AssetAmount::new(1000)?,
+            interest_percent: 5,
+            salt: Word::empty(),
+        }
+        .bond_terms();
+        let loan = terms.bond_commitment;
+        let expected = [
+            (Role::Borrower, Role::Originator, "acceptance"),
+            (Role::Originator, Role::Creditor, "funding"),
+        ];
+        for fail_reply in [false, true] {
+            let mut delivered = vec![];
+            let mut attempts = vec![];
+            let result = Desk::dispatch_messages(
+                vec![Envelope {
+                    from: Role::Borrower,
+                    to: Role::Originator,
+                    message: Message::Acceptance { loan },
+                }],
+                42,
+                &mut delivered,
+                |from, to, message| {
+                    attempts.push((from, to, message.kind()));
+                    match message {
+                        Message::Acceptance { .. } => Ok(vec![Envelope {
+                            from: Role::Originator,
+                            to: Role::Creditor,
+                            message: Message::Funding { terms },
+                        }]),
+                        Message::Funding { .. } if !fail_reply => Ok(vec![]),
+                        _ => bail!("recipient declined"),
+                    }
+                },
+            );
+            assert_eq!(result.is_err(), fail_reply);
+            assert_eq!(attempts, expected);
+            let actual: Vec<_> = delivered.iter().map(|d| (d.from, d.to, d.kind)).collect();
+            let delivered_count = if fail_reply { 1 } else { 2 };
+            assert_eq!(actual, expected[..delivered_count]);
+        }
+        Ok(())
+    }
+
+    fn card_steps(state: &Value, role: &str) -> Vec<u64> {
+        state["roles"][role]["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["step"].as_u64().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn unrelated_activity_preserves_a_quiet_desks_latest_card() {
+        use super::super::record::tests::{register_sample_roles, sample};
+
+        let mut inner = Inner {
+            snapshot: ready(),
+            ..Inner::default()
+        };
+        for role in [Role::Borrower, Role::Creditor] {
+            inner.snapshot.parties.get_mut(&role).unwrap().account = format!("0x{}", role.name());
+        }
+        register_sample_roles(&inner.records);
+        inner.records.push(sample(7, "own", "0xborrower"));
+        assert_eq!(card_steps(&view(&inner), "borrower"), [7]);
+        for id in 8..=208 {
+            inner.records.push(sample(id, "own", "0xcreditor"));
+        }
+        let bare = view(&inner);
+        for (role, expected) in [
+            (Role::Borrower, vec![7]),
+            (Role::Creditor, (179..=208).rev().collect()),
+        ] {
+            let selected = SharedState::capture(&inner, History::Role(role)).response();
+            assert_eq!(card_steps(&bare, role.name()), expected);
+            assert_eq!(card_steps(&selected, role.name()), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_records_follow_step_owners_across_history_and_scenarios() {
+        use super::super::record::tests::{register_sample_roles, sample};
+        use axum::response::IntoResponse;
+
+        let mut snapshot = ready();
+        for (role, account) in [
+            (Role::Creditor, "0xcreditor"),
+            (Role::Holder, "0xholder"),
+            (Role::Recovery, "0xrecovery"),
+            (Role::Originator, "0xoriginator"),
+            (Role::Borrower, "0xborrower"),
+            (Role::Investor, "0xinvestor"),
+        ] {
+            snapshot.parties.get_mut(&role).unwrap().account = account.into();
+        }
+        let result = |id, role, log: &record::Log| Outcome {
+            action: "pay",
+            role,
+            label: "Pay",
+            outcome: "confirmed",
+            message: format!("Payment {id} confirmed."),
+            started_at: 1,
+            finished_at: 2,
+            info: advanced::StepInfo::finish(id, "pay", "confirmed", json!({}), log, 0),
+        };
+        let mut records = record::Records::default();
+        let mut inner = Inner {
+            scenario: 1,
+            snapshot,
+            steps: 120,
+            records: records.log(),
+            running: Some(Running {
+                action: "pay",
+                role: "creditor",
+                label: "Pay",
+                started_at: 3,
+                id: 120,
+                automatic: false,
+                facts: json!({}),
+            }),
+            ..Inner::default()
+        };
+        register_sample_roles(&inner.records);
+        let mut fund_record = sample(3, "own", "0xcreditor");
+        fund_record.inputs[0].sender = Some("0xborrower".into());
+        for (actor, tx) in [
+            (None, sample(0, "network", "0xfaucet")),
+            (None, sample(0, "own", "0xholder")),
+            (Some("creditor"), sample(3, "network", "0xfaucet")),
+            (Some("creditor"), sample(3, "own", "0xoriginator")),
+            (Some("creditor"), fund_record),
+            (None, sample(4, "rejected", "0xborrower")),
+            (None, sample(5, "network", "0xfaucet")),
+            (None, sample(6, "own", "0xrecovery")),
+            (Some("holder"), sample(7, "network", "0xfaucet")),
+        ] {
+            records.set_step(tx.step, actor);
+            inner.records.push(tx);
+        }
+        record_step(&mut records, inner.running.as_ref());
+        inner.records.push(sample(120, "network", "0xfaucet"));
+        inner.results.extend([
+            result(3, "creditor", &inner.records),
+            result(7, "holder", &inner.records),
+        ]);
+        inner.events.lock().unwrap().push(Event {
+            step: 4,
+            step_id: 3,
+            scope: "pay".into(),
+            label: "Payment recorded".into(),
+            kind: "transaction",
+            account: "0xcreditor".into(),
+            transaction: Some("0xtx".into()),
+            block: Some(12),
+            detail: None,
+        });
+        let (commands, _) = unbounded_channel();
+        let service = Arc::new(Service {
+            inner: Mutex::new(inner),
+            commands,
+        });
+        let read = |history, network, roles: &[Role]| {
+            let captured = service.capture_state(history);
+            assert_eq!(captured.network.is_some(), network);
+            assert_eq!(
+                captured
+                    .transactions
+                    .iter()
+                    .map(|(role, _)| *role)
+                    .collect::<Vec<_>>(),
+                roles
+            );
+            let guard = service.inner.try_lock().unwrap();
+            let response = captured.response();
+            drop(guard);
+            response
+        };
+        let state = read(History::All, true, &Role::ALL);
+        assert_eq!(card_steps(&state, "creditor"), [120, 3, 3]);
+        assert_eq!(card_steps(&state, "holder"), [7, 0]);
+        assert_eq!(card_steps(&state, "recovery"), [6]);
+        assert_eq!(card_steps(&state, "originator"), [3]);
+        assert_eq!(card_steps(&state, "network"), [120, 7, 6, 5, 3, 3, 3, 0, 0]);
+        let fund = &state["roles"]["creditor"]["transactions"][1];
+        assert_eq!(fund["kind"], "own");
+        assert_eq!(
+            state["roles"]["creditor"]["transactions"][2]["kind"],
+            "network"
+        );
+        assert_eq!(fund["inputs"][0]["sender"], Value::Null);
+        assert_eq!(fund["outputs"][0]["sender"], "0xcreditor");
+        let public = &state["roles"]["network"]["transactions"][4];
+        assert_eq!(public["account"]["details"], "commitments");
+        assert_eq!(public["inputs"][0]["known"], "nullifier");
+        assert_eq!(public["outputs"][0]["known"], "header");
+        assert_eq!(public["outputs"][0]["assets"], Value::Null);
+        assert_eq!(state["results"][0]["shape"]["transactions"], 3);
+        assert_eq!(state["running"]["id"], 120);
+        assert_eq!(state["log"][0]["stepId"], 3);
+
+        let no_cards = read(History::None, false, &[]);
+        assert!(
+            no_cards["roles"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|role| role.get("transactions").is_none())
+        );
+        let check = |history, network: bool, roles: &[Role]| {
+            let selected = read(history, network, roles);
+            let mut expected = no_cards.clone();
+            for name in roles
+                .iter()
+                .copied()
+                .map(Role::name)
+                .chain(network.then_some("network"))
+            {
+                expected["roles"][name]["transactions"] =
+                    state["roles"][name]["transactions"].clone();
+            }
+            assert_eq!(selected, expected);
+        };
+        check(History::All, true, &Role::ALL);
+        check(History::Network, true, &[]);
+        check(
+            History::HolderRecovery,
+            false,
+            &[Role::Holder, Role::Recovery],
+        );
+        for role in Role::ALL {
+            check(History::Role(role), false, &[role]);
+        }
+        let read_http = |url: &str| {
+            let uri = url.parse().unwrap();
+            super::state(State(service.clone()), Query::try_from_uri(&uri).unwrap())
+        };
+        for (url, expected) in [("/state", &state), ("/state?history=none", &no_cards)] {
+            let response = read_http(url).await.ok().unwrap().0;
+            assert_eq!(&response, expected);
+        }
+        let unknown = read_http("/state?history=fund").await.into_response();
+        assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+
+        let mut inner = service.lock();
+        inner
+            .results
+            .extend((8..120).map(|id| result(id, "borrower", &record::Log::default())));
+        let history = json!(inner.results);
+        let with_history = view(&inner);
+        assert_eq!(with_history["roles"], state["roles"]);
+        assert_eq!(with_history["results"], history);
+        assert_eq!(with_history["lastResult"], json!(inner.results.last()));
+        drop(inner);
+
+        record_step(&mut records, None);
+        service.finish("confirmed", "Payment confirmed.".into(), None);
+        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Borrower)));
+        record_step(&mut records, service.lock().running.as_ref());
+        assert_eq!(records.step, 121);
+        let log = records.log();
+        log.push(sample(121, "network", "0xfaucet"));
+        for id in 122..=322 {
+            log.push(sample(id, "rejected", "0xcreditor"));
+        }
+        log.push(sample(121, "network", "0xborrower"));
+        log.push(sample(0, "network", "0xfaucet"));
+        log.push(sample(119, "network", "0xfaucet"));
+
+        let running = read(History::All, true, &Role::ALL);
+        assert_eq!(running["running"]["automatic"], true);
+        assert_eq!(running["running"]["role"], "borrower");
+        assert_eq!(card_steps(&running, "borrower"), [121, 121, 4]);
+        let borrower = &running["roles"]["borrower"]["transactions"];
+        assert_eq!(borrower[0]["account"]["id"], "0xborrower");
+        assert_eq!(borrower[1]["account"]["id"], "0xfaucet");
+        assert_eq!(card_steps(&running, "network")[..4], [119, 0, 121, 121]);
+        for role in Role::ALL.into_iter().filter(|&role| role != Role::Borrower) {
+            assert!(!card_steps(&running, role.name()).contains(&121));
+        }
+
+        record_step(&mut records, None);
+        assert_eq!(records.step, 0);
+        service.finish("confirmed", "Notes claimed.".into(), None);
+        // Even a late record for the automatic step must have no actor after it finishes.
+        log.push(sample(121, "network", "0xfaucet"));
+        let completed = read(History::All, true, &Role::ALL);
+        assert_eq!(card_steps(&completed, "borrower"), [121, 121, 4]);
+        assert_eq!(
+            card_steps(&completed, "network")[..5],
+            [121, 119, 0, 121, 121]
+        );
+        assert_eq!(completed["lastResult"]["shape"]["transactions"], 1);
+        assert_eq!(completed["lastResult"]["facts"]["blocks"], json!([12]));
+
+        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Investor)));
+        record_step(&mut records, service.lock().running.as_ref());
+        log.push(sample(records.step, "network", "0xfaucet"));
+        assert_eq!(
+            card_steps(
+                &read(History::Role(Role::Investor), false, &[Role::Investor]),
+                "investor"
+            ),
+            [122]
+        );
+        service.lock().snapshot.parties.remove(&Role::Investor);
+        let missing = read(History::Role(Role::Investor), false, &[]);
+        assert!(missing["roles"]["investor"].is_null());
+
+        let mut inner = service.lock();
+        inner.snapshot.phase = Phase::Failed;
+        let unavailable = SharedState::capture(&inner, History::All);
+        assert!(unavailable.transactions.is_empty() && unavailable.network.is_none());
+        inner.snapshot.phase = Phase::Ready;
+        inner.scenario = 2;
+        inner.running = None;
+        inner.results.clear();
+        inner.records = record::Log::default();
+        inner
+            .records
+            .register_roles(Role::ALL.map(|role| (role.name(), format!("0xnew-{}", role.name()))));
+        inner
+            .snapshot
+            .parties
+            .get_mut(&Role::Holder)
+            .unwrap()
+            .account = "0xnew-holder".into();
+        inner.records.push(sample(123, "own", "0xholder"));
+        inner.records.push(sample(123, "own", "0xnew-holder"));
+        inner.records.push(sample(123, "network", "0xfaucet"));
+        let outcome = result(123, "system", &inner.records);
+        inner.results.push(outcome);
+        let reset = view(&inner);
+        assert_eq!(card_steps(&reset, "holder"), [123]);
+        assert_eq!(card_steps(&reset, "network"), [123, 123, 123]);
+        assert!(card_steps(&reset, "borrower").is_empty());
+        assert!(card_steps(&reset, "creditor").is_empty());
+        assert_eq!(reset["results"], json!(inner.results));
     }
 
     fn on_loan(actor: &str) -> Params {

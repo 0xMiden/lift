@@ -6,6 +6,7 @@
 mod bond;
 mod bond_tracking;
 mod confiscation;
+mod record;
 mod tracking;
 pub mod web;
 
@@ -137,6 +138,9 @@ pub async fn run(
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Event {
     pub step: u32,
+    /// The `id` of the outcome of the step the event belongs to. Zero outside a step.
+    #[serde(rename = "stepId")]
+    pub step_id: u64,
     /// What the step belongs to, such as the action a user started.
     pub scope: String,
     pub label: String,
@@ -165,6 +169,8 @@ pub(crate) struct Net {
     /// Every step so far, in order. Shared so that an observer can follow a run.
     pub events: Arc<Mutex<Vec<Event>>>,
     pub scope: String,
+    /// What every transaction of the run consumed, changed and created.
+    pub records: record::Records,
     blocks: Mutex<BTreeMap<u32, SignedBlock>>,
 }
 
@@ -190,6 +196,7 @@ impl Net {
             step: 0,
             events: Arc::default(),
             scope: String::new(),
+            records: record::Records::default(),
             blocks: Mutex::default(),
         })
     }
@@ -208,6 +215,7 @@ impl Net {
             step: 0,
             events: Arc::default(),
             scope: String::new(),
+            records: record::Records::default(),
             blocks: Mutex::default(),
         };
         Ok((net, actor))
@@ -226,11 +234,15 @@ impl Net {
         block: Option<BlockNumber>,
         detail: Option<String>,
     ) {
+        if let ("rejected", Some(reason)) = (kind, &detail) {
+            self.records.explain(label, reason);
+        }
         self.events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(Event {
                 step: self.step,
+                step_id: self.records.step,
                 scope: self.scope.clone(),
                 label: label.to_owned(),
                 kind,
@@ -239,6 +251,21 @@ impl Net {
                 block: block.map(|block| block.as_u32()),
                 detail,
             });
+    }
+
+    fn frame<'a>(&'a self, label: &'a str) -> record::Frame<'a> {
+        record::Frame {
+            seq: self.step,
+            action: &self.scope,
+            label,
+            fee_faucet: self.fee_faucet,
+        }
+    }
+
+    /// Fill in, in the records, a private note the network created and this party derives
+    /// itself. A block holds only the note's header.
+    pub fn reveal(&self, note: &Note) {
+        self.records.reveal(note, self.fee_faucet);
     }
 
     pub async fn tip(&self) -> Result<BlockNumber> {
@@ -318,11 +345,26 @@ impl Net {
         let step = format!("{:02}-{label}", self.step);
         party.client.sync_state().await?;
         let started = Instant::now();
+        let pending = record::Pending::of(&request);
         let result = match party.client.execute_transaction(party.id, request).await {
             Ok(result) => result,
-            Err(error) => return Ok(Err(error.into())),
+            Err(error) => {
+                let error = anyhow::Error::from(error);
+                let account = party.account().await.ok();
+                let reason = format!("{error:#}");
+                self.records.rejected(
+                    self.frame(label),
+                    party.id,
+                    account.as_ref(),
+                    &pending,
+                    &reason,
+                );
+                return Ok(Err(error));
+            }
         };
+        let proving = Instant::now();
         let proof = party.client.prove_transaction(&result).await?;
+        let proving = proving.elapsed();
         // Record the transaction before the node admits it.
         save(
             &self.dir.join(format!("{step}.transaction")),
@@ -374,6 +416,13 @@ impl Net {
             Some(block),
             None,
         );
+        self.records.own(
+            self.frame(label),
+            &pending,
+            &result,
+            block.as_u32(),
+            proving,
+        );
         Ok(Ok(Receipt { result, block }))
     }
 
@@ -388,6 +437,7 @@ impl Net {
     ) -> Result<()> {
         self.step += 1;
         party.client.sync_state().await?;
+        let pending = record::Pending::of(&request);
         let error = match party.client.execute_transaction(party.id, request).await {
             Ok(result) => bail!(
                 "{label}: transaction {} executed, expected the rejection `{expected}`",
@@ -412,6 +462,14 @@ impl Net {
             None,
             None,
             Some(expected.to_owned()),
+        );
+        let account = party.account().await.ok();
+        self.records.rejected(
+            self.frame(label),
+            party.id,
+            account.as_ref(),
+            &pending,
+            expected,
         );
         Ok(())
     }
@@ -585,6 +643,8 @@ impl Net {
             Some(block),
             None,
         );
+        self.records
+            .network(self.frame(label), &body, transaction, note);
         Ok((transaction, block))
     }
 

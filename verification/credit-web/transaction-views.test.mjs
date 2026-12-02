@@ -1,0 +1,764 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { offences } from "../credit-roles/banned-terms.mjs";
+import { stopDecryptingIfActive } from "./supervision.mjs";
+
+// Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+function visible(html) {
+  return html.replace(/<[^>]+>/g, " ").replaceAll("&#x27;", "'").replace(/\s+/g, " ");
+}
+
+async function serve(t, state, desk) {
+  const backend = createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(typeof state === "function" ? state(request.url) : JSON.stringify(state));
+  });
+  const apiUrl = await listen(backend);
+  t.after(() => new Promise((resolve) => backend.close(resolve)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CREDIT_|PARTICIPANT_API_)/.test(key)));
+  env.PARTICIPANT_API_URL = apiUrl;
+  if (desk) env.CREDIT_DESK = desk;
+  const app = fork(new URL("./serve-test-app.mjs", import.meta.url), [], {
+    env,
+    execArgv: [],
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
+  let output = "";
+  app.stderr.on("data", (chunk) => { output = (output + chunk).slice(-4096); });
+  const closed = new Promise((resolve) => app.once("close", resolve));
+  t.after(async () => {
+    app.kill();
+    await closed;
+  });
+  let timer;
+  const base = await new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Next did not start:\n${output}`)), 15_000);
+    app.once("message", resolve);
+    app.once("error", reject);
+    closed.then((code) => reject(new Error(`Next exited with code ${code}:\n${output}`)));
+  }).finally(() => clearTimeout(timer));
+
+  return async function page(path = "/fund?view=advanced") {
+    const response = await fetch(base + path, { signal: AbortSignal.timeout(15_000) });
+    const markup = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+    assert.equal(response.status, 200, `${path}\n${output}`);
+    const settlement = markup.match(/<span class="settled">([^<]*)<\/span>/)?.[1];
+    const connection = visible(markup.match(/<span class="connection[^"]*">([\s\S]*?)<\/span>/)?.[1] ?? "").trim();
+    const alerts = Array.from(markup.matchAll(/<div class="notice failed" role="alert">([\s\S]*?)<\/div>/g),
+      ([, content]) => visible(content).trim());
+    return { markup, text: visible(markup), hasBadge: markup.includes('class="pill tx-shape '), settlement, connection, alerts };
+  };
+}
+
+function wallet() {
+  return {
+    account: "0x" + "1".repeat(30), balance: 7, autoClaim: false, sync: { block: 42 }, loans: [], unclaimed: [],
+    actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
+  };
+}
+
+// Put decimal text on the wire as an integer, without passing it through a Number.
+const exact = "9007199254740993";
+const grouped = "9,007,199,254,740,993";
+const integer = (decimal) => "fixture-integer:" + decimal;
+const exactState = (state) => () => JSON.stringify(state)
+  .replace(/"fixture-integer:(-?\d+)"/g, "$1")
+  .replace('"escapedBalance"', String.raw`"bal\u0061nce"`)
+  .replace('"escapedAmount"', String.raw`"amou\u006et"`);
+
+function section(markup, label) {
+  const content = markup.match(new RegExp(`<section[^>]* aria-label="${label}"[^>]*>([\\s\\S]*?)</section>`))?.[1];
+  assert.ok(content, `missing section ${label}`);
+  return content;
+}
+
+function amountField(markup) {
+  const input = markup.match(/<input\b[^>]*\bname="amount"[^>]*>/)?.[0];
+  assert.ok(input, "missing payment amount field");
+  return input.match(/\bvalue="([^"]*)"/)?.[1];
+}
+
+test("every desk polls for the transaction cards its layout uses", async (t) => {
+  const deskRoles = {
+    originator: "originator", fund: "creditor", investor: "investor", borrower: "borrower",
+    authority: "authority", holder: "holder", recovery: "recovery",
+  };
+  const results = Object.values(deskRoles).map((role, index) => ({
+    id: index + 1, code: "pay.confirmed", role, action: "pay", outcome: "confirmed",
+    label: `Recorded payment for ${role}`, message: "Payment recorded.", startedAt: 1, finishedAt: 2,
+    shape: { transactions: 1, kinds: ["own"] },
+  }));
+  const card = (step, account, id) => ({
+    seq: step.id, step: step.id, id, kind: "own", block: 42, inputs: [], outputs: [],
+    account: { id: account, details: "full", before: {}, after: {} },
+  });
+  const roles = Object.fromEntries(results.map((step) => {
+    const view = step.role === "authority" ? authorityView() : wallet();
+    if (step.role === "originator") view.actions.push({ name: "propose-loan", available: true });
+    return [step.role, { ...view, transactions: [card(step, view.account, `0x${step.role}-card`)] }];
+  }));
+  roles.network = {
+    block: 42, stablecoinFaucet: { supply: 820 }, nftFaucet: {}, publicAccounts: [], privateAccounts: [],
+    transactions: results.map((step) => {
+      const record = card(step, roles[step.role].account, `0xpublic-${step.role}-card`);
+      record.account.details = "commitments";
+      return record;
+    }).reverse(),
+  };
+  const sharedDesks = Object.keys(deskRoles).filter((desk) => desk !== "recovery").concat("network");
+
+  for (const desk of [undefined, ...Object.keys(deskRoles)]) {
+    await t.test(desk ? `split ${desk}` : "shared", async (t) => {
+      const own = deskRoles[desk];
+      const state = {
+        service: desk ? "credit-role" : "credit-demo", role: own, phase: "ready", log: [],
+        roles: desk ? { [own]: roles[own] } : roles,
+        results: desk ? results.filter((step) => step.role === own) : results,
+        system: { actions: [{ name: "reset", available: true }] }, presets: [], messages: [],
+      };
+      const requests = [];
+      let legacy = false;
+      const page = await serve(t, (url) => {
+        requests.push(url);
+        if (legacy) return JSON.stringify(state);
+        const history = new URLSearchParams(url.split("?")[1]).get("history");
+        const selected = history === "holder-recovery" ? ["holder", "recovery"] : [history];
+        const views = Object.fromEntries(Object.entries(state.roles).map(([role, view]) => {
+          const { transactions, ...ordinary } = view;
+          return [role, selected.includes(role) ? view : ordinary];
+        }));
+        return JSON.stringify({ ...state, roles: views });
+      }, desk);
+
+      const routes = desk ? [["/", own]] : [
+        ["/", "none"],
+        ...sharedDesks.map((name) => [`/${name}`, name === "holder" ? "holder-recovery" : deskRoles[name] ?? name]),
+      ];
+      for (const [route, advancedHistory] of routes) {
+        for (const layout of ["business", "advanced"]) {
+          const path = `${route}?view=${layout}`;
+          const history = layout === "business" ? "none" : advancedHistory;
+          const { markup, text } = await page(path);
+          assert.deepEqual(requests.splice(0), [`/state?history=${history}`], path);
+          if (history === "none") {
+            assert.doesNotMatch(markup, /aria-label="Transactions"/, path);
+            if (!desk && route === "/") assert.match(text, /Credit issuance demo/, path);
+            else section(markup, "Overview");
+            continue;
+          }
+          const cards = section(markup, "Transactions");
+          const expected = history === "holder-recovery" ? ["holder", "recovery"] : [history];
+          for (const [role, view] of Object.entries(roles)) {
+            for (const record of view.transactions) {
+              assert.equal(cards.includes(`title="${record.id}"`), expected.includes(role), path);
+            }
+          }
+          assert.equal((cards.match(/class="pill tx-shape ready">1 transaction · atomic/g) ?? []).length,
+            history === "network" ? results.length : expected.length, path);
+        }
+      }
+
+      if (!desk) {
+        legacy = true;
+        const { markup } = await page("/fund?view=advanced");
+        assert.deepEqual(requests, ["/state?history=creditor"]);
+        assert.match(section(markup, "Transactions"), /title="0xcreditor-card"/);
+      }
+    });
+  }
+});
+
+for (const desk of [undefined, "fund"]) {
+  test(`exact wallet amounts on the ${desk ? "split fund" : "shared"} desks`, async (t) => {
+    const creditor = {
+      ...wallet(), balance: integer(exact), unclaimed: [{ note: "0xprivate-note", escapedAmount: integer(exact) }],
+      loans: [{
+        id: "loan-exact", stage: "open", status: 'Quoted "amount":9007199254740993 in C:\\desk.',
+        principal: integer(exact), interestPercent: 5, interest: integer("9007199254740995"),
+        repayment: integer("18014398509481988"), sale: { price: integer("9007199254740997"), selling: true },
+        actions: ["offer-sale"],
+      }],
+    };
+    const holder = { ...wallet(), account: "0x" + "3".repeat(30), balance: integer(exact) };
+    const recovery = { ...wallet(), account: "0x" + "2".repeat(30), balance: integer("9007199254740995") };
+    const network = {
+      block: 42, stablecoinFaucet: { supply: integer(exact) }, nftFaucet: {},
+      publicAccounts: [
+        { role: "holder", account: holder.account, balance: holder.balance },
+        { role: "recovery", account: recovery.account, balance: recovery.balance },
+      ],
+      privateAccounts: [{ role: "creditor", account: creditor.account, balance: integer("9007199254740997") }],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk && "creditor", phase: "ready",
+      roles: { creditor, holder, recovery, network }, system: { actions: [{ name: "reset", available: true }] },
+      presets: [], messages: [],
+    };
+    const page = await serve(t, exactState(state), desk);
+    for (const layout of ["business", "advanced"]) {
+      const path = `${desk ? "/" : "/fund"}?view=${layout}`;
+      const { markup } = await page(path);
+      assert.match(visible(section(markup, "Overview")), /Stablecoin balance 9,007,199,254,740,993/);
+      const payments = section(markup, "Payments outside a loan");
+      assert.equal(amountField(payments), exact);
+      assert.match(visible(payments), layout === "business"
+        ? /1 payment\(s\), 9,007,199,254,740,993 stablecoins in all/
+        : /not yet claimed: 9,007,199,254,740,993 \( 0xprivate-note \)/);
+      const loans = section(markup, "Loans");
+      assert.match(visible(loans), /Principal 9,007,199,254,740,993 Interest \( *5 *%\) 9,007,199,254,740,995 Repayment 18,014,398,509,481,988 Offered for 9,007,199,254,740,997/);
+      assert.match(loans, /name="price"[^>]*value="9007199254740993"/);
+      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk."));
+
+      if (!desk) {
+        const holderPage = await page(`/holder?view=${layout}`);
+        const overview = visible(section(holderPage.markup, "Overview"));
+        assert.match(overview, /Company B's stablecoin balance 9,007,199,254,740,993/);
+        assert.match(overview, /Recovery balance 9,007,199,254,740,995/);
+        const networkPage = await page(`/network?view=${layout}`);
+        const publicFigures = visible(section(networkPage.markup, "Overview"));
+        assert.match(publicFigures, /Stablecoin supply 9,007,199,254,740,993/);
+        assert.match(publicFigures, /Company B \(account holder\) balance 9,007,199,254,740,993/);
+        assert.match(publicFigures, /Recovery account \(forced transfer\) balance 9,007,199,254,740,995/);
+        if (layout === "business") {
+          assert.doesNotMatch(networkPage.text, /9,007,199,254,740,997|0xprivate-note|Send a confidential payment/i);
+        }
+      }
+    }
+
+    creditor.unclaimed = [{ note: "0xfirst", amount: 9007199254740991 }, { note: "0xsecond", amount: 2 }];
+    const sum = await page(`${desk ? "/" : "/fund"}?view=business`);
+    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payment\(s\), 9,007,199,254,740,993 stablecoins in all/);
+
+    delete creditor.balance;
+    for (const [balance, available, displayed, value] of [
+      [integer("9007199254740997"), exact, "9,007,199,254,740,997", exact],
+      [integer("9007199254740997"), integer(exact), "9,007,199,254,740,997", exact],
+      [7, undefined, "7", "7"],
+      [0, undefined, "0", ""],
+      [7, 0, "7", ""],
+      [7, "0", "7", ""],
+      [7, null, "7", ""],
+      [null, undefined, "—", ""],
+      [undefined, undefined, "—", ""],
+    ]) {
+      Object.assign(creditor, { escapedBalance: balance, availableBalance: available });
+      for (const layout of ["business", "advanced"]) {
+        const { markup } = await page(`${desk ? "/" : "/fund"}?view=${layout}`);
+        assert.ok(visible(section(markup, "Overview")).includes(`Stablecoin balance ${displayed} `), layout);
+        assert.equal(amountField(section(markup, "Payments outside a loan")), value, `${layout}: ${balance}, ${available}`);
+      }
+    }
+  });
+}
+
+test("the shared credit desks render transaction history and sync status", async (t) => {
+  const payment = { role: "creditor", action: "pay", label: "Send stablecoins", message: "Payment accepted by the fund.", outcome: "confirmed", startedAt: 1, finishedAt: 2 };
+  const desk = wallet();
+  const state = { service: "credit-demo", phase: "ready", roles: { creditor: desk }, running: null, results: [payment], log: [] };
+  const page = await serve(t, state);
+  const legacy = await page();
+  assert.match(legacy.text, /Payment accepted by the fund/);
+  assert.equal(legacy.hasBadge, false, "older backend omitted the count");
+  Object.assign(payment, { id: 8, code: "pay.confirmed", facts: {}, shape: {} });
+  desk.transactions = [];
+  assert.equal((await page()).hasBadge, false, "newer snapshot omitted the count");
+
+  for (const [shape, expected] of [
+    [{ transactions: 0, kinds: [] }, /No transaction/],
+    [{ transactions: 0, kinds: [], rejected: 1 }, /nothing was submitted/i],
+    [{ transactions: 1, kinds: ["own"] }, /1 transaction · atomic/],
+    [{ transactions: 1, kinds: ["network"] }, /executed by the network/i],
+    [{ transactions: 2, kinds: ["own", "network"], second: "network" }, /2 transactions/i],
+  ]) {
+    payment.shape = shape;
+    assert.match((await page()).text, expected);
+  }
+
+  await t.test("a registry-only retry refers back to the earlier request", async () => {
+    state.roles.originator = { loans: [], actions: [{ name: "propose-loan", available: true }], sync: { block: 42 } };
+    for (const [action, role, path] of [
+      ["issue-bond", "originator", "/originator?view=business"],
+      ["accept-repayment", "creditor", "/fund?view=business"],
+    ]) {
+      state.results = [{ ...payment, role, action, code: action + ".confirmed", shape: { transactions: 1, kinds: ["network"] } }];
+      const { text, settlement } = await page(path);
+      assert.match(settlement, /earlier|previous|already/i, action);
+      assert.doesNotMatch(settlement, /indivisible/i);
+      assert.doesNotMatch(text, /Repayment collected, with interest\./);
+    }
+    state.results = [{ ...payment, action: "fund-loan", code: "fund-loan.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
+    assert.match((await page("/fund?view=business")).settlement, /single, indivisible operation/);
+  });
+
+  await t.test("a public desk shows network figures while the fund sees its own payment", async () => {
+    state.system = { actions: [{ name: "reset", available: true }] };
+    state.roles.network = { block: 42, stablecoinFaucet: { supply: 820 }, publicAccounts: [], privateAccounts: [] };
+    state.results = [{ ...payment, facts: { actor: "creditor", target: "investor", amount: 43127 } }];
+    const network = await page("/network?view=business");
+    assert.match(network.text, /Stablecoin supply/);
+    assert.match(network.text, /820/);
+    assert.doesNotMatch(network.text, /43,127|Send a confidential payment/i);
+    assert.match((await page("/fund?view=business")).text, /43,127 stablecoins/);
+  });
+
+  await t.test("transaction notes and vault changes keep every stablecoin unit", async () => {
+    const asset = { asset: "token", faucet: "0xfaucet" };
+    const lower = "9007199254740992";
+    const higher = "9007199254740993";
+    const vault = { ...asset, before: lower, after: higher };
+    const record = {
+      seq: 1, step: payment.id, kind: "own", id: "0xpayment", block: 42, inputs: [],
+      account: { id: desk.account, details: "full", before: {}, after: {}, vault: [vault] },
+      outputs: [{ id: "0xnote", noteType: "public", known: "full", assets: [{ ...asset, amount: higher }] }],
+    };
+    state.results = [payment];
+    desk.transactions = [record];
+    let { text } = await page();
+    assert.match(text, /9,007,199,254,740,993 stablecoins/);
+    assert.match(text, /stablecoins: 9,007,199,254,740,993 \(\+1\)/);
+    Object.assign(vault, { before: higher, after: lower });
+    assert.match((await page()).text, /stablecoins: 9,007,199,254,740,992 \([−-]1\)/);
+    const facts = { actor: "creditor", target: "investor", amount: Number(higher), amountExact: higher };
+    state.results = [{ ...payment, facts }];
+    assert.match((await page("/fund?view=business")).text, /9,007,199,254,740,993 stablecoins sent/);
+  });
+
+  await t.test("a failed refresh preserves the last block and shows that the desk is stale", async () => {
+    desk.sync = { block: 42, error: "The latest refresh is pending." };
+    const business = await page("/fund?view=business");
+    assert.doesNotMatch(business.text, /Up to date/i);
+    assert.match(business.text, /out of date|stale|last (?:synced|updated)|catching up/i);
+    const advanced = await page();
+    assert.doesNotMatch(advanced.text, /Synced at block 42/i);
+    assert.match(advanced.text, /last (?:synced|updated)[^.!]{0,40}42|42[^.!]{0,40}(?:stale|out of date)/i);
+    desk.sync = { error: "Waiting for the first block." };
+    const noBlock = await page();
+    assert.match(noBlock.text, /Out of date/i);
+    assert.doesNotMatch(noBlock.text, /block NaN/i);
+    desk.sync = { block: 42 };
+    assert.match((await page("/fund?view=business")).text, /Up to date/i);
+  });
+
+  await t.test("a rejected record distinguishes omitted inputs from an empty input list", async () => {
+    state.results = [{ ...payment, code: "pay.rejected", outcome: "rejected", shape: { transactions: 0, rejected: 1, kinds: [] } }];
+    const record = {
+      seq: 1, step: payment.id, kind: "rejected", rejection: "Example declined before execution.",
+      account: { id: desk.account, details: "full" }, inputs: [], outputs: [], omittedInputs: 2,
+    };
+    desk.transactions = [record];
+    const card = async () => {
+      const { markup } = await page();
+      const summary = markup.match(/<p class="sr-only">([\s\S]*?)<\/p>/)?.[1];
+      const inputs = markup.match(/class="tx-side tx-consumed"([\s\S]*?)class="tx-account"/)?.[1];
+      return [summary, inputs].map((section) => visible(section));
+    };
+    for (const section of await card()) {
+      assert.match(section, /2 input notes omitted/i);
+      assert.doesNotMatch(section, /no note/i);
+    }
+    delete record.omittedInputs;
+    for (const section of await card()) assert.match(section, /no note/i);
+  });
+
+  await t.test("message-only steps describe what the sender did", async () => {
+    desk.transactions = [];
+    state.results = [{ ...payment, action: "propose-loan", code: "propose-loan.confirmed", shape: { transactions: 0, messages: 1, kinds: [] } }];
+    const business = await page("/fund?view=business");
+    assert.match(business.settlement, /message/i);
+    assert.doesNotMatch(business.settlement, /signed|encrypted/i);
+    const advanced = await page();
+    assert.match(advanced.text, /No transaction · 1 message/);
+    assert.match(advanced.text, /outgoing messages for other desks/i);
+    assert.doesNotMatch(advanced.text, /signed and encrypted|signed messages/i);
+  });
+
+  await t.test("the index and network report public freshness independently of the participant", async () => {
+    const privateError = "Private participant refresh marker";
+    desk.sync = { block: 42, error: privateError };
+    const network = {
+      block: 42, stablecoinFaucet: { account: "0xfaucet", supply: 820 },
+      nftFaucet: { account: "0xbond" }, publicAccounts: [], privateAccounts: [],
+    };
+    state.roles.network = network;
+    state.messages = [];
+    state.presets = [];
+    state.results = [];
+    state.log = [{ step: 7, label: "creditor-pays", kind: "network", scope: "public", block: 38, account: desk.account }];
+
+    for (const [sync, business, advanced, stale, tip] of [
+      [undefined, "Connected · freshness unverified", "Connected · freshness unverified · last reported block 42", false, /Last reported chain tip 42/],
+      [{ block: 42, observed: true, error: "The node could not be reached." }, "Out of date", "Out of date · last updated at block 42", true, /Last known chain tip 42/],
+      [{ block: 43, observed: true, error: null }, "Up to date", "Synced at block 43", false, /Chain tip 43/],
+      [{ block: 0, observed: false, error: "The node could not be reached." }, "Out of date", "Out of date", true, /Chain tip —/],
+    ]) {
+      network.sync = sync;
+      network.block = sync?.block ?? 42;
+      for (const route of ["/", "/network"]) {
+        for (const [layout, connection] of [["business", business], ["advanced", advanced]]) {
+          const path = `${route}?view=${layout}`;
+          const report = await page(path);
+          assert.equal(report.connection, connection, path);
+          assert.equal(report.alerts.length, stale ? 1 : 0, path);
+          assert.doesNotMatch(report.text, /Private participant refresh marker/);
+          if (route === "/network") {
+            assert.match(report.text, /Stablecoin supply 820/);
+            if (layout === "advanced") {
+              assert.match(report.text, tip);
+              assert.match(report.text, /Timeline.*FIDC 1 \(first fund\): pays.*Block 38/);
+            }
+          }
+        }
+      }
+      if (sync?.observed && !sync.error) {
+        const participant = await page();
+        assert.equal(participant.connection, "Out of date · last updated at block 42");
+        assert.deepEqual(participant.alerts, [`This desk could not sync with the chain. ${privateError}`]);
+        assert.equal((await page("/fund?view=business")).connection, "Out of date");
+      }
+    }
+  });
+
+  await t.test("participant pages show their first refresh failure before a wallet is available", async () => {
+    for (const role of ["originator", "investor", "borrower"]) {
+      state.roles[role] = null;
+      state.roleSync = { [role]: { block: 0, observed: false, error: "Wallet refresh failed." } };
+      for (const layout of ["business", "advanced"]) {
+        const first = await page(`/${role}?view=${layout}`);
+        assert.equal(first.connection, "Out of date");
+        assert.equal(first.alerts.length, 1);
+        assert.doesNotMatch(first.alerts[0], /block \d+/i);
+      }
+    }
+  });
+
+  await t.test("either half of the shared holder desk can recover independently", async () => {
+    const roleViews = {
+      holder: { ...wallet(), balance: 13, sync: { block: 42, observed: true } },
+      recovery: { ...wallet(), balance: 19, sync: { block: 42, observed: true } },
+    };
+    for (const [available, missing] of [["holder", "recovery"], ["recovery", "holder"]]) {
+      state.roles[available] = roleViews[available];
+      state.roles[missing] = null;
+      state.roleSync = { [missing]: { block: 0, observed: false, error: "Wallet refresh failed." } };
+      for (const layout of ["business", "advanced"]) {
+        const path = `/holder?view=${layout}`;
+        const titles = {
+          holder: layout === "business" ? "Company B's payments" : "Company B's wallet",
+          recovery: layout === "business" ? "Recovery account's payments" : "Recovery account's wallet",
+        };
+        const partial = await page(path);
+        assert.equal(partial.connection, "Out of date");
+        assert.equal(partial.alerts.length, 1);
+        assert.doesNotMatch(partial.alerts[0], /block \d+/i);
+        const balance = available === "holder" ? /Company B's stablecoin balance 13/ : /Recovery balance 19/;
+        assert.match(partial.text, balance);
+        assert.ok(partial.text.includes(titles[available]));
+        assert.ok(!partial.text.includes(titles[missing]));
+        assert.match(partial.markup, new RegExp(`name="actor" value="${available}"`));
+      }
+
+      state.roles[missing] = roleViews[missing];
+      state.roleSync[missing] = roleViews[missing].sync;
+      for (const layout of ["business", "advanced"]) {
+        const recovered = await page(`/holder?view=${layout}`);
+        assert.equal(recovered.connection, layout === "business" ? "Up to date" : "Synced at block 42");
+        assert.deepEqual(recovered.alerts, []);
+        assert.match(recovered.text, /Company B's stablecoin balance 13.*Recovery balance 19/);
+        assert.match(recovered.markup, /name="actor" value="holder"/);
+        assert.match(recovered.markup, /name="actor" value="recovery"/);
+      }
+    }
+  });
+});
+
+function authorityView() {
+  return {
+    account: "0xissuer", faucet: "0xfaucet", supply: 0, pendingRemint: 0,
+    customers: [], others: [], minted: [], movements: [], tracking: { readFrom: 0, readThrough: 0, privateNotes: 0 },
+    actions: ["mint", "remint", "decrypt", "stop-decrypting"].map((name) => ({ name, available: true })),
+  };
+}
+
+test("the advanced authority walk stops only when the Accounts form offers it", async (t) => {
+  const require = createRequire(new URL("../../frontends/package.json", import.meta.url));
+  const { parse } = require("next/dist/compiled/node-html-parser");
+  for (const desk of [undefined, "authority"]) {
+    await t.test(desk ? "split authority" : "shared authority", async (t) => {
+      const authority = authorityView();
+      const sync = { block: 1000, observed: true, target: 3030, error: null };
+      Object.assign(authority.tracking, { readFrom: 1, readThrough: sync.block, caughtUp: false, opened: 0, notOurs: 0 });
+      const state = {
+        service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready",
+        roles: { authority }, roleSync: { authority: sync },
+      };
+      const page = await serve(t, state, desk);
+      const stop = authority.actions.find(({ name }) => name === "stop-decrypting");
+      for (const [decrypting, disabled] of [[false, false], [true, false], [true, true]]) {
+        authority.tracking.decrypting = decrypting;
+        Object.assign(stop, { available: !disabled, reason: disabled ? "A step is running." : null });
+        const { markup, connection } = await page(`${desk ? "/" : "/authority"}?view=advanced`);
+        assert.equal(connection, "Catching up · through block 1,000 of 3,030");
+
+        const document = parse(markup);
+        const accounts = document.querySelector('section[aria-label="Accounts"]');
+        assert.ok(accounts);
+        const controls = accounts.querySelectorAll('form input[type="hidden"][name="$action"]')
+          .filter((input) => ["decrypt", "stop-decrypting"].includes(input.getAttribute("value")));
+        assert.deepEqual(controls.map((input) => input.getAttribute("value")), [decrypting ? "stop-decrypting" : "decrypt"]);
+        const button = controls[0].closest("form").querySelector("button");
+        assert.equal(button.textContent.trim(), decrypting ? "Stop decrypting" : "Decrypt everything");
+        assert.equal(button.hasAttribute("disabled"), disabled);
+
+        const presses = [];
+        await stopDecryptingIfActive((expression) => runInNewContext(expression, { document }),
+          (label) => presses.push(label));
+        assert.deepEqual(presses, decrypting ? ["Stop decrypting"] : []);
+      }
+    });
+  }
+});
+
+for (const desk of [undefined, "authority"]) {
+  test(`exact treasury amounts on the ${desk ? "split" : "shared"} authority desk`, async (t) => {
+    const customer = {
+      role: "holder", account: "0xholder", balance: null, publicBalance: integer(exact),
+      inTransit: integer("9007199254740995"), frozen: 2, confiscated: 1, actions: [],
+    };
+    const other = {
+      account: "0xother", balance: integer("-" + exact), inTransit: 0,
+      frozen: integer("9007199254740995"), confiscated: integer("9007199254740997"),
+    };
+    const totals = {
+      held: integer("-" + exact), inTransit: integer("18014398509481987"),
+      inTransitUnnamed: integer("9007199254740997"), confiscated: 1, matchesSupply: true,
+    };
+    const authority = {
+      ...authorityView(), supply: integer(exact), pendingRemint: integer(exact), customers: [customer], others: [other], totals,
+      sync: { block: 42, observed: true },
+      tracking: { decrypting: true, caughtUp: true, readFrom: 1, readThrough: 42, privateNotes: 2, opened: 1, notOurs: 1 },
+      minted: [{ account: customer.account, note: "0xmint", amount: integer("9007199254740995"), block: 41 }],
+      movements: [{
+        note: "0xmove", kind: "payment", amount: integer("9007199254740997"), minted: true, burned: false,
+        from: "0xfaucet", to: customer.account, private: true, block: 42,
+      }],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready", roles: { authority },
+    };
+    const page = await serve(t, exactState(state), desk);
+    async function checkTreasury() {
+      for (const layout of ["business", "advanced"]) {
+        const { markup } = await page(`${desk ? "/" : "/authority"}?view=${layout}`);
+        const overview = visible(section(markup, "Overview"));
+        assert.ok(overview.includes(`Stablecoins in circulation ${grouped} `));
+        assert.match(overview, /Confiscated, not re-(issued|minted) 9,007,199,254,740,993/);
+        const accounts = visible(section(markup, "Accounts"));
+        assert.match(accounts, /9,007,199,254,740,993 \(public account\) 9,007,199,254,740,995 2 1 9,007,199,254,740,990/);
+        assert.match(accounts, /-9,007,199,254,740,993 0 9,007,199,254,740,995 9,007,199,254,740,997 0/);
+        assert.match(accounts, /In (?:payments to recipients the issuer cannot name|notes that name no account the authority knows) 9,007,199,254,740,997/);
+        assert.match(accounts, /Balances -9,007,199,254,740,993 \+ in transit 18,014,398,509,481,987 − confiscated 1 = 9,007,199,254,740,993/);
+        const issuance = visible(section(markup, "Issuance"));
+        assert.match(issuance, /Re-(issue|mint) 9,007,199,254,740,993 to the recovery account/);
+        assert.match(issuance, /(Issued|Minted) so far: 9,007,199,254,740,995 to Company B/);
+        const movements = visible(section(markup, "Movements"));
+        assert.match(movements, /(Issued|Minted) 9,007,199,254,740,997 for Company B/);
+      }
+    }
+
+    await checkTreasury();
+    Object.assign(authority, { supply: 0, supplyAmount: exact });
+    Object.assign(customer, { publicBalance: 0, heldAmount: exact, inTransit: 0, inTransitAmount: "9007199254740995" });
+    Object.assign(other, {
+      balance: 0, heldAmount: "-" + exact, frozen: 0, frozenAmount: "9007199254740995",
+      confiscated: 0, confiscatedAmount: "9007199254740997",
+    });
+    Object.assign(totals, {
+      held: 0, heldAmount: "-" + exact, inTransit: 0, inTransitAmount: "18014398509481987",
+      inTransitUnnamed: 0, inTransitUnnamedAmount: "9007199254740997", confiscated: 0, confiscatedAmount: "1",
+    });
+    await checkTreasury();
+  });
+}
+
+test("the split authority distinguishes first failure, genesis and retained observations", async (t) => {
+  const authority = authorityView();
+  const state = { service: "credit-role", role: "authority", phase: "ready", roles: { authority } };
+  const page = await serve(t, state, "authority");
+  const error = "Authority refresh failed.";
+  for (const [sync, block] of [
+    [{ block: 0, error }, null],
+    [{ block: 0, observed: false, error }, null],
+    [{ block: 0, error: null }, 0],
+    [{ block: 0, observed: true, error: null }, 0],
+    [{ block: 0, observed: true, error }, 0],
+    [{ block: 17, observed: true, error }, 17],
+  ]) {
+    authority.sync = sync;
+    state.block = sync.block;
+    if (sync.observed === undefined) delete state.roleSync;
+    else state.roleSync = { authority: sync };
+    for (const layout of ["business", "advanced"]) {
+      const { connection, alerts } = await page(`/?view=${layout}`);
+      if (sync.error) {
+        assert.equal(connection, layout === "business" || block == null ? "Out of date" : `Out of date · last updated at block ${block}`);
+        assert.equal(alerts.length, 1);
+        if (layout === "advanced") {
+          assert.match(alerts[0], /Authority refresh failed/);
+          assert.doesNotMatch(alerts[0], /block \d+/i);
+        }
+      } else {
+        assert.equal(connection, layout === "business" ? "Up to date" : `Synced at block ${block}`);
+        assert.deepEqual(alerts, []);
+      }
+    }
+  }
+});
+
+for (const desk of [undefined, "authority", "originator"]) {
+  test(`scan progress on the ${desk ? `split ${desk}` : "shared"} desks`, async (t) => {
+    const authority = authorityView();
+    const originator = { account: "0xoriginator", loans: [], actions: [{ name: "propose-loan", available: true }] };
+    const network = {
+      block: 3030, sync: { block: 3030, observed: true, error: null },
+      stablecoinFaucet: { account: "0xfaucet", supply: 0 }, nftFaucet: { account: "0xbond" },
+      publicAccounts: [], privateAccounts: [],
+    };
+    const state = {
+      service: desk ? "credit-role" : "credit-demo", role: desk, phase: "ready",
+      roles: { authority, originator, network },
+      results: [], messages: [], presets: [], system: { actions: [{ name: "reset", available: true }] },
+    };
+    const page = await serve(t, state, desk);
+    const error = "Private scanner diagnostic.";
+    const first = { block: 0, observed: false, error };
+    const genesis = { block: 0, observed: true, target: 0, error: null };
+    const partial = { block: 1000, observed: true, target: 3030, error: null };
+    const complete = { block: 3030, observed: true, target: 3030, error: null };
+
+    for (const role of desk ? [desk] : ["authority", "originator"]) {
+      const path = desk ? "/" : `/${role}`;
+      const assertLayouts = async (sync, business, advanced, { legacy = false } = {}) => {
+        state.roleSync = legacy ? undefined : { [role]: sync };
+        state.roles[role].sync = sync;
+        if (role === "authority" && sync.target !== undefined) {
+          Object.assign(authority.tracking, { readThrough: sync.block, caughtUp: sync.observed && sync.block >= sync.target });
+        }
+        for (const [layout, connection] of [["business", business], ["advanced", advanced]]) {
+          const report = await page(`${path}?view=${layout}`);
+          assert.equal(report.connection, connection, `${role} ${layout}`);
+          if (layout === "business") {
+            assert.deepEqual(offences(report.connection), []);
+            assert.doesNotMatch(report.connection, /\d/);
+          }
+          assert.equal(report.alerts.length, sync.error ? 1 : 0);
+          if (sync.error) {
+            assert.doesNotMatch(report.alerts[0], /block [\d,]+/i);
+            if (layout === "advanced") assert.match(report.alerts[0], /Private scanner diagnostic/);
+          }
+          if (sync.observed === false && role === "authority" && layout === "advanced") {
+            assert.match(report.text, /Waiting to read the first block/);
+          }
+        }
+      };
+
+      const assertPublicTip = async () => {
+        if (desk) return;
+        for (const path of ["/", "/network"]) {
+          const business = await page(`${path}?view=business`);
+          const advanced = await page(`${path}?view=advanced`);
+          assert.equal(business.connection, "Up to date");
+          assert.equal(advanced.connection, "Synced at block 3,030");
+          for (const report of [business, advanced]) {
+            assert.deepEqual(report.alerts, []);
+            assert.doesNotMatch(report.text, /Private scanner diagnostic/);
+          }
+        }
+      };
+
+      await assertLayouts(first, "Out of date", "Out of date");
+      if (role === "authority") {
+        authority.tracking.decrypting = true;
+        await assertLayouts(first, "Out of date", "Out of date");
+        authority.tracking.decrypting = false;
+      }
+      await assertLayouts({ ...first, error: null }, "Connected", "Connected");
+      await assertLayouts({ ...first, target: 3030, error: null }, "Catching up", "Catching up · target block 3,030");
+      await assertLayouts(genesis, "Up to date", "Synced at block 0");
+      await assertLayouts(partial, "Catching up", "Catching up · through block 1,000 of 3,030");
+      await assertPublicTip();
+      await assertLayouts({ ...partial, error }, "Out of date", "Out of date · through block 1,000 of 3,030");
+      await assertPublicTip();
+      await assertLayouts(complete, "Up to date", "Synced at block 3,030");
+      await assertLayouts({ ...complete, error }, "Out of date", "Out of date · through block 3,030");
+
+      const legacy = { block: 3030, observed: true, error: null };
+      const legacyOptions = { legacy: true };
+      if (role === "authority") {
+        Object.assign(authority.tracking, { readFrom: 1, readThrough: 1000, caughtUp: false });
+        await assertLayouts(legacy, "Catching up", "Catching up · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date", "Out of date · through block 1,000 of 3,030", legacyOptions);
+        await assertLayouts(first, "Out of date", "Out of date", legacyOptions);
+        Object.assign(authority.tracking, { readThrough: 3030, caughtUp: true });
+        await assertLayouts(legacy, "Up to date", "Synced at block 3,030", legacyOptions);
+      } else {
+        const reports = {
+          business: "Connected · freshness unverified",
+          advanced: "Connected · freshness unverified · last reported block 3,030",
+        };
+        await assertLayouts({ block: 3030 }, reports.business, reports.advanced, legacyOptions);
+        await assertLayouts({ ...legacy, error }, "Out of date", "Out of date · last reported block 3,030", legacyOptions);
+        if (desk) {
+          delete originator.sync;
+          state.block = 3030;
+          for (const layout of ["business", "advanced"]) {
+            assert.equal((await page(`/?view=${layout}`)).connection, reports[layout]);
+          }
+        }
+      }
+    }
+  });
+}
+
+for (const [desk, role] of [["fund", "creditor"], ["holder", "holder"]]) {
+  test(`the split ${desk} renders before its first account refresh and after recovery`, async (t) => {
+    const state = { service: "credit-role", role, phase: "ready", block: 0, roles: { [role]: null } };
+    const page = await serve(t, state, desk);
+    for (const layout of ["business", "advanced"]) {
+      const path = `/?view=${layout}`;
+      assert.equal((await page(path)).connection, "Connected", "legacy null party");
+      delete state.roles[role];
+      assert.equal((await page(path)).connection, "Connected", "legacy missing party");
+      state.roles[role] = null;
+    }
+    state.roleSync = { [role]: { block: 0, observed: false, error: "Wallet refresh failed." } };
+    for (const layout of ["business", "advanced"]) {
+      const first = await page(`/?view=${layout}`);
+      assert.equal(first.connection, "Out of date");
+      assert.equal(first.alerts.length, 1);
+      assert.doesNotMatch(first.alerts[0], /block \d+/i);
+      assert.doesNotMatch(first.text, /Stablecoin balance/);
+      if (layout === "advanced") assert.match(first.alerts[0], /Wallet refresh failed/);
+    }
+    state.block = 19;
+    state.roleSync[role] = { block: 19, observed: true, error: null };
+    state.roles[role] = { ...wallet(), sync: state.roleSync[role] };
+    for (const layout of ["business", "advanced"]) {
+      const recovered = await page(`/?view=${layout}`);
+      assert.equal(recovered.connection, layout === "business" ? "Up to date" : "Synced at block 19");
+      assert.deepEqual(recovered.alerts, []);
+      assert.match(recovered.text, /Stablecoin balance 7/);
+      assert.match(recovered.markup, /name="\$action" value="pay"/);
+    }
+  });
+}

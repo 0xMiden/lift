@@ -56,6 +56,9 @@ pub(super) struct LoanView {
     pub borrower: Option<String>,
     pub creditor: String,
     pub status: String,
+    /// A code for the state `status` describes, for a program to read. Each role has its own
+    /// set, chosen where it chooses the status. It is finer than `stage`.
+    pub status_code: &'static str,
     /// Whether the borrower accepted the terms, for the two parties that know: the originator
     /// and the borrower. A fund learns of a loan only once it is accepted.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,12 +251,39 @@ pub(super) enum Phase {
     Failed,
 }
 
-/// How current a role's state is: the block its client last synced to, and why the last sync
-/// failed if it did.
+/// The last observed block, if any, and why the latest refresh failed if it did.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct SyncView {
     pub block: u32,
+    pub observed: bool,
     pub error: Option<String>,
+    /// The tip the scanner was trying to cover in its last successful refresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<u32>,
+}
+
+impl SyncView {
+    pub fn at_block(block: u32) -> Self {
+        Self {
+            block,
+            observed: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn scanned(first: u32, next: u32, target: u32) -> Self {
+        let observed = next > first;
+        Self {
+            block: if observed { next - 1 } else { 0 },
+            observed,
+            target: Some(target),
+            ..Self::default()
+        }
+    }
+
+    pub fn observe(&mut self, block: u32) {
+        *self = Self::at_block(block);
+    }
 }
 
 /// Everything the service shows, read by the background sync and after each action.
@@ -261,7 +291,7 @@ pub(super) struct SyncView {
 pub(super) struct Snapshot {
     pub phase: Phase,
     pub error: Option<String>,
-    pub tip: u32,
+    pub network_sync: SyncView,
     pub nft_faucet: String,
     pub parties: BTreeMap<Role, PartyView>,
     pub sync: BTreeMap<Role, SyncView>,
@@ -271,5 +301,13 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub fn party(&self, role: Role) -> Option<&PartyView> {
         self.parties.get(&role)
+    }
+
+    pub fn refresh_role(&mut self, role: Role, read: anyhow::Result<SyncView>) {
+        let sync = self.sync.entry(role).or_default();
+        match read {
+            Ok(read) => *sync = read,
+            Err(error) => sync.error = Some(format!("{error:#}")),
+        }
     }
 }
