@@ -21,8 +21,10 @@
 //   node ui.mjs --receipt  (local action and form fixture)
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 async function checkReceipts() {
@@ -36,14 +38,24 @@ async function checkReceipts() {
   const { renderToStaticMarkup } = require("react-dom/server");
   let access = { mode: "open" };
   let result;
+  const actions = new Set();
 
   // Load the desk and its form without a Next server. Supply the seat and the client's action state.
   const load = Module._load;
   Module._load = function (id, parent, isMain) {
     if (id === "server-only") return {};
     if (parent?.filename === ui + "credit.jsx" && id === "./seat") return { standing: () => access };
-    if (parent?.filename === ui + "controls.jsx" && id === "react") {
-      return { ...React, useActionState: (submit) => [result, submit, false] };
+    if (parent?.filename === ui + "controls.jsx") {
+      if (id === "next/navigation") return { useRouter: () => ({}) };
+      if (id === "react") {
+        return {
+          ...React,
+          useActionState: (submit) => {
+            actions.add(submit);
+            return [result, submit, false];
+          },
+        };
+      }
     }
     return load.call(this, id, parent, isMain);
   };
@@ -61,37 +73,149 @@ async function checkReceipts() {
   for (const key of Object.keys(process.env)) {
     if (/^(CREDIT_|PARTICIPANT_API_)/.test(key)) delete process.env[key];
   }
-  process.env.PARTICIPANT_API_URL = "http://receipt.invalid";
+  const baseUrl = "http://receipt.invalid";
+  process.env.PARTICIPANT_API_URL = baseUrl;
   const CreditDesk = require(ui + "credit.jsx").default;
-  const { Step } = require(ui + "controls.jsx");
-  const creditor = { balance: 1000, actions: [], loans: [], unclaimed: [], sync: { block: 10 }, transactions: [] };
+  const Desk = require(ui + "page.jsx").default;
+  const { ParticipantConfigurationError, participantApi } = require(ui + "api.js");
+  const creditorActions = [{ name: "claim" }, { name: "pay", available: true }];
+  const creditor = { balance: 1000, actions: creditorActions, loans: [], unclaimed: [], sync: { block: 10 }, transactions: [] };
   const state = { service: "credit-demo", phase: "ready", roles: { creditor }, results: [], log: [] };
+  const id = "0x" + "1".repeat(64);
+  const dashboard = { role: "fidc", balance: 1000, block: 1, account: "fixture", loans: [{ id, step: "reserve", principal: 1000, refundBlock: 20 }] };
+  const configuration = "The participant API configuration is invalid.";
+  const setup = "Set PARTICIPANT_API_URL to connect this app to its backend.";
+  const reserveRefusal = "The loan is already funded.";
   const exactRefusal = "The amount must be between 1 and 9007199254740993, not 9007199254740994.";
-  let posts = 0;
-  globalThis.fetch = async (url, { method }) => {
-    if (method === "GET") return Response.json(state);
-    assert.equal(url.pathname, "/actions/pay");
-    posts++;
+  let unreachable = false;
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, ...options });
+    if (unreachable) throw new Error("Missing fixture response");
+    if (options.method === "GET") return Response.json(url.pathname === "/dashboard" ? dashboard : state);
+    if (url.pathname === `/loans/${id}/reserve`) return new Response(reserveRefusal, { status: 400 });
     const amount = url.searchParams.get("amount");
-    if (amount === "2") throw new Error("Missing fixture receipt");
     const refusal = amount === "9007199254740994" ? exactRefusal : "The amount must be between 1 and 1000, not 1001.";
     return new Response(refusal, { status: 400 });
   };
 
+  function deskForm(page, field) {
+    const inline = () => {
+      const form = renderToStaticMarkup(page).match(/<form\b[^>]*>[\s\S]*?<\/form>/g)?.find((form) => form.includes(field));
+      assert.ok(form, `Expected a form with ${field}`);
+      return form;
+    };
+    actions.clear();
+    inline();
+    assert.equal(actions.size, 1);
+    const [submit] = actions;
+    return { submit, inline };
+  }
+
+  function checkRequest({ url, method, headers, cache, redirect, signal }, endpoint, verb, expectedHeaders = []) {
+    const expected = new URL(endpoint);
+    assert.equal(url.origin + url.pathname, expected.origin + expected.pathname);
+    assert.deepEqual(Object.fromEntries(url.searchParams), Object.fromEntries(expected.searchParams));
+    assert.equal(method, verb);
+    assert.deepEqual([...new Headers(headers)], expectedHeaders);
+    assert.equal(cache, "no-store");
+    assert.equal(redirect, "error");
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(signal.aborted, false);
+  }
+
+  const callers = [];
   for (const view of ["business", "advanced"]) {
     access = { mode: "open" };
     const page = await CreditDesk({ desk: "fund", example: { view } });
-    const submit = page.props.children.find((child) => child?.props?.submit).props.submit;
     const form = new FormData();
     form.set("$action", "pay");
-    const inline = () => renderToStaticMarkup(React.createElement(Step, { submit, name: "pay", label: "Send" }));
-
+    form.set("actor", "creditor");
     form.set("amount", "2");
-    result = await submit(null, form);
-    assert.match(result.message, /refresh to check the operation before retrying/i, `${view} missing receipt`);
-    assert.equal(result.unconfirmed, true);
-    assert.match(inline(), /role="status" class="hint">Submission unconfirmed\. Refresh to check the operation before retrying\./);
+    form.set("target", "investor");
+    const path = "/actions/pay?actor=creditor&amount=2&target=investor";
+    callers.push({ view, form, path, ...deskForm(page, 'name="$action" value="pay"') });
+  }
+  const reserve = new FormData();
+  reserve.set("loan", id);
+  reserve.set("command", "reserve");
+  const fidc = await Desk({ role: "fidc" });
+  callers.push({ view: "fidc", form: reserve, path: `/loans/${id}/reserve`, ...deskForm(fidc, 'name="command" value="reserve"') });
 
+  const tokenDir = mkdtempSync(join(tmpdir(), "credit-receipt-"));
+  const tokenFile = join(tokenDir, "token");
+  try {
+    writeFileSync(tokenFile, "fixture\ninvalid");
+    const failures = [
+      { url: baseUrl, file: join(tokenDir, "missing"), message: configuration },
+      { url: "broken endpoint fixture", message: configuration },
+      { url: "ftp://fixture.invalid/", message: configuration },
+      { url: "http://fixture-user@receipt.invalid/", message: configuration },
+      { url: baseUrl, file: tokenFile, message: configuration },
+      { message: setup },
+    ];
+    for (const { url, file, message } of failures) {
+      if (url) process.env.PARTICIPANT_API_URL = url;
+      else delete process.env.PARTICIPANT_API_URL;
+      if (file) process.env.PARTICIPANT_API_TOKEN_FILE = file;
+      else delete process.env.PARTICIPANT_API_TOKEN_FILE;
+
+      const before = requests.length;
+      for (const { view, submit, form, inline } of callers) {
+        result = await submit(null, form);
+        assert.equal(requests.length, before, `${view} must stop before dispatch`);
+        assert.deepEqual(result, { ok: false, message }, `${view} configuration feedback`);
+        assert.ok(inline().includes(`role="status" class="error">${message}</span>`), view);
+      }
+      await assert.rejects(participantApi("/dashboard"), { constructor: ParticipantConfigurationError, message });
+      assert.equal(requests.length, before);
+    }
+
+    process.env.PARTICIPANT_API_URL = "https://receipt.invalid/";
+    process.env.PARTICIPANT_API_TOKEN_FILE = tokenFile;
+    writeFileSync(tokenFile, "  fixture-token\n");
+    const before = requests.length;
+    await participantApi("/dashboard");
+    assert.equal(requests.length, before + 1);
+    checkRequest(requests.at(-1), "https://receipt.invalid/dashboard", "GET", [["authorization", "Bearer fixture-token"]]);
+  } finally {
+    delete process.env.PARTICIPANT_API_TOKEN_FILE;
+    rmSync(tokenDir, { recursive: true, force: true });
+  }
+
+  process.env.PARTICIPANT_API_URL = baseUrl;
+  unreachable = true;
+  const before = requests.length;
+  await assert.rejects(participantApi("/dashboard"), { message: "The participant API could not be reached." });
+  assert.equal(requests.length, before + 1);
+  checkRequest(requests.at(-1), baseUrl + "/dashboard", "GET");
+
+  for (const { view, form, path, submit, inline } of callers) {
+    const before = requests.length;
+    result = await submit(null, form);
+    assert.equal(requests.length, before + 1, `${view} dispatches once`);
+    checkRequest(requests.at(-1), baseUrl + path, "POST");
+    assert.equal(result.ok, false);
+    assert.match(result.message, /refresh to check the operation before retrying/i, `${view} missing receipt`);
+    if (view === "fidc") {
+      assert.equal(result.unconfirmed, undefined);
+      assert.match(inline(), /role="status" class="error">The API did not return a receipt\./);
+    } else {
+      assert.equal(result.unconfirmed, true);
+      assert.match(inline(), /role="status" class="hint">Submission unconfirmed\. Refresh to check the operation before retrying\./);
+    }
+  }
+
+  unreachable = false;
+  const beforeRefusals = requests.length;
+  for (const { view, form, submit, inline } of callers) {
+    if (view === "fidc") {
+      result = await submit(null, form);
+      assert.deepEqual(result, { ok: false, message: reserveRefusal });
+      assert.match(inline(), /role="status" class="error">The loan is already funded\./);
+      continue;
+    }
+    access = { mode: "open" };
     form.set("amount", "1001");
     result = await submit(null, form);
     assert.equal(result.message, view === "business"
@@ -111,8 +235,8 @@ async function checkReceipts() {
     result = await submit(null, form);
     assert.match(inline(), /role="status" class="error">This desk is in use by Alice\./);
   }
-  assert.equal(posts, 6, "only the visitor with desk access submits to the backend");
-  console.log("Receipt and refusal feedback passed in both views");
+  assert.equal(requests.length, beforeRefusals + 5, "only the visitor with desk access submits to the backend");
+  console.log("Configuration, receipt and refusal feedback passed for both credit views and FIDC");
 }
 
 const [base, out] = process.argv.slice(2);
