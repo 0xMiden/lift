@@ -3,21 +3,16 @@
 //! code, the values its message names and its shape, which says whether the step was one
 //! atomic transaction, two of which the network executed the second, or no transaction at all.
 
-use std::collections::VecDeque;
-
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use drex_credit::faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE};
 
 use super::{
-    super::record::{Log, TxRecord},
+    super::record::{Log, SHOWN, TxRecord},
     Action, FUNDS, Request,
     messages::Role,
 };
-
-/// How many transactions a role's state shows.
-pub(super) const SHOWN: usize = 30;
 
 /// What a step consisted of, counted from its transaction records and outgoing messages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -212,36 +207,6 @@ impl StepInfo {
     }
 }
 
-/// The records one role may see where several roles share a process, newest first: the
-/// transactions of its own account, and those the network executed in a step the role started.
-pub(super) fn for_role(
-    records: &VecDeque<TxRecord>,
-    account: &str,
-    mut owns_step: impl FnMut(u64) -> bool,
-) -> Vec<TxRecord> {
-    records
-        .iter()
-        .rev()
-        .filter(|record| {
-            record.account.id == account
-                || (record.kind == "network" && record.step != 0 && owns_step(record.step))
-        })
-        .take(SHOWN)
-        .cloned()
-        .collect()
-}
-
-/// Every record as anyone reads it from the chain, newest first.
-pub(super) fn public(records: &VecDeque<TxRecord>) -> Vec<TxRecord> {
-    records
-        .iter()
-        .rev()
-        .filter(|record| record.kind != "rejected")
-        .take(SHOWN)
-        .filter_map(TxRecord::public)
-        .collect()
-}
-
 /// The newest records of a process that holds one role only.
 pub(super) fn newest(log: &Log) -> Vec<TxRecord> {
     log.with_records(|records| records.iter().rev().take(SHOWN).cloned().collect())
@@ -277,7 +242,13 @@ mod tests {
         Params,
         views::{CustomerView, Phase, Snapshot},
     };
-    use super::{super::super::record::tests::sample, *};
+    use super::{
+        super::super::record::{
+            Records,
+            tests::{register_sample_roles, sample},
+        },
+        *,
+    };
 
     #[test]
     fn a_confirmed_freeze_preserves_amounts_beyond_javascript_safe_integers() {
@@ -331,33 +302,35 @@ mod tests {
     /// another role's transaction.
     #[test]
     fn a_role_sees_its_own_account_and_the_network_transactions_of_its_own_steps() {
-        let records = VecDeque::from([
+        let mut records = Records::default();
+        let log = records.log();
+        register_sample_roles(&log);
+        for (actor, tx) in [
             // provisioning, which no role started
-            sample(1, "own", "0xdistributor"),
-            sample(1, "own", "0xcreditor"),
-            sample(1, "network", "0xstablecoin"),
+            (None, sample(1, "own", "0xdistributor")),
+            (None, sample(1, "own", "0xcreditor")),
+            (None, sample(1, "network", "0xstablecoin")),
             // the originator issues the bond: its own transaction and the faucet's
-            sample(2, "own", "0xoriginator"),
-            sample(2, "network", "0xbond-faucet"),
+            (Some("originator"), sample(2, "own", "0xoriginator")),
+            (Some("originator"), sample(2, "network", "0xbond-faucet")),
             // the creditor fills the issue note and later the repayment note
-            sample(3, "own", "0xcreditor"),
-            sample(4, "rejected", "0xborrower"),
-            sample(5, "own", "0xcreditor"),
-            sample(5, "network", "0xbond-faucet"),
+            (Some("borrower"), sample(3, "own", "0xcreditor")),
+            (Some("borrower"), sample(4, "rejected", "0xborrower")),
+            (Some("creditor"), sample(5, "own", "0xcreditor")),
+            (Some("creditor"), sample(5, "network", "0xbond-faucet")),
             // outside any step
-            sample(0, "network", "0xbond-faucet"),
-        ]);
-        let mut looked_up = Vec::new();
-        let originator = for_role(&records, "0xoriginator", |step| {
-            looked_up.push(step);
-            step == 2
-        });
+            (Some("investor"), sample(0, "network", "0xbond-faucet")),
+        ] {
+            records.set_step(tx.step, actor);
+            log.push(tx);
+        }
+        let shown = |role| log.with_records(|records| records.for_role(role, &format!("0x{role}")));
+        let originator = shown("originator");
         assert_eq!(
             ids(&originator),
             [(2, "network", "0xbond-faucet"), (2, "own", "0xoriginator")]
         );
-        assert_eq!(looked_up, [5, 2, 1]);
-        let creditor = for_role(&records, "0xcreditor", |step| [3, 5].contains(&step));
+        let creditor = shown("creditor");
         assert_eq!(
             ids(&creditor),
             [
@@ -368,20 +341,9 @@ mod tests {
             ]
         );
         // a role that started a step sees no other account's own transaction in it
-        let borrower = for_role(&records, "0xborrower", |step| (1..=5).contains(&step));
-        assert!(
-            borrower
-                .iter()
-                .all(|record| record.account.id == "0xborrower" || record.kind == "network")
-        );
-        assert_eq!(
-            borrower.iter().filter(|tx| tx.kind == "rejected").count(),
-            1
-        );
-        // a role that started nothing sees nothing of the others
-        assert!(for_role(&records, "0xinvestor", |_| false).is_empty());
+        assert_eq!(ids(&shown("borrower")), [(4, "rejected", "0xborrower")]);
         // and a step id of zero is no step
-        assert!(for_role(&records, "0xinvestor", |step| step == 0).is_empty());
+        assert!(shown("investor").is_empty());
     }
 
     #[test]
@@ -418,6 +380,7 @@ mod tests {
     #[test]
     fn each_view_shows_only_its_newest_records() {
         let log = Log::default();
+        register_sample_roles(&log);
         for step in 1..=40 {
             log.push(sample(step, "own", "0xholder"));
         }
@@ -428,9 +391,9 @@ mod tests {
             |records: &[TxRecord]| records.iter().map(|record| record.step).collect::<Vec<_>>();
         assert_eq!(steps(&newest(&log)), (13..=42).rev().collect::<Vec<_>>());
         log.with_records(|records| {
-            let shown = for_role(records, "0xholder", |_| false);
+            let shown = records.for_role("holder", "0xholder");
             assert_eq!(steps(&shown), (11..=40).rev().collect::<Vec<_>>());
-            let chain = public(records);
+            let chain = records.public();
             assert_eq!(
                 steps(&chain),
                 std::iter::once(42)
@@ -444,11 +407,11 @@ mod tests {
     fn the_network_view_holds_what_the_chain_holds() {
         use super::super::super::record::{Attachment, NoteSide};
 
-        let records = VecDeque::from([
-            sample(1, "own", "0xcreditor"),
-            sample(2, "rejected", "0xholder"),
-        ]);
-        let shown = public(&records);
+        let log = Log::default();
+        register_sample_roles(&log);
+        log.push(sample(1, "own", "0xcreditor"));
+        log.push(sample(2, "rejected", "0xholder"));
+        let shown = log.with_records(|records| records.public());
         assert_eq!(ids(&shown), [(1, "own", "0xcreditor")]);
         assert_eq!(shown[0].account.details, "commitments");
         assert_eq!(

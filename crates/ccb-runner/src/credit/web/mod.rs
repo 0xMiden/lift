@@ -706,15 +706,19 @@ impl Desk {
         let holder = net.wallet("holder", AccountType::Public).await?;
         let recovery = net.wallet("recovery", AccountType::Public).await?;
         let outside = create_wallet(rand::random(), private, None)?.account().id();
-        let wallets = [
-            issuer.id,
-            originator.id,
-            creditor.id,
-            investor.id,
-            borrower.id,
-            holder.id,
-            recovery.id,
+        let role_accounts = [
+            (Role::Authority, issuer.id),
+            (Role::Originator, originator.id),
+            (Role::Creditor, creditor.id),
+            (Role::Investor, investor.id),
+            (Role::Borrower, borrower.id),
+            (Role::Holder, holder.id),
+            (Role::Recovery, recovery.id),
         ];
+        net.records
+            .log()
+            .register_roles(role_accounts.map(|(role, id)| (role.name(), id.to_hex())));
+        let wallets = role_accounts.map(|(_, id)| id);
         let fees = net.fund(&wallets).await?;
         let [issuer_fees, originator_fees, holder_fees @ ..] = fees.as_slice() else {
             bail!("the distributor must fund every wallet");
@@ -1312,13 +1316,13 @@ impl Service {
     /// Execute one step and record how it ended. Returns whether it was confirmed.
     async fn perform(&self, desk: &mut Desk, request: &Request) -> bool {
         desk.net.scope = request.action.name().to_owned();
-        desk.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
+        record_step(&mut desk.net.records, self.lock().running.as_ref());
         let done = desk.run(request).await;
         // A failed action can still have confirmed transactions, so read the state again
         // whatever happened.
         let snapshot = desk.refresh().await;
         // what the worker does between steps belongs to no step
-        desk.net.records.step = 0;
+        record_step(&mut desk.net.records, None);
         let (outcome, message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -1709,18 +1713,10 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
     value
 }
 
-/// Results are appended in step order, and a fresh scenario clears them without reusing ids.
-fn step_owner(inner: &Inner, id: u64) -> Option<&'static str> {
-    if let Some(running) = &inner.running
-        && running.id == id
-    {
-        return Some(running.role);
-    }
-    let index = inner
-        .results
-        .binary_search_by_key(&id, |result| result.info.id)
-        .ok()?;
-    Some(inner.results[index].role)
+/// Attribute network records to the participant running the step, if it has one.
+fn record_step(records: &mut record::Records, running: Option<&Running>) {
+    let (step, actor) = running.map_or((0, None), |step| (step.id, Some(step.role)));
+    records.set_step(step, actor);
 }
 
 /// The ordinary state and step history shared by both response formats.
@@ -1779,7 +1775,7 @@ impl SharedState {
             // sees only what the chain holds.
             inner.records.with_records(|records| {
                 if matches!(history, History::All | History::Network) {
-                    captured.network = Some(advanced::public(records));
+                    captured.network = Some(records.public());
                 }
                 for &role in history.roles() {
                     let account = match role {
@@ -1787,9 +1783,7 @@ impl SharedState {
                         _ => snapshot.party(role).map(|party| &party.account),
                     };
                     if let Some(account) = account {
-                        let shown = advanced::for_role(records, account, |id| {
-                            step_owner(inner, id) == Some(role.name())
-                        });
+                        let shown = records.for_role(role.name(), account);
                         captured.transactions.push((role, shown));
                     }
                 }
@@ -2223,9 +2217,46 @@ mod tests {
         Ok(())
     }
 
+    fn card_steps(state: &Value, role: &str) -> Vec<u64> {
+        state["roles"][role]["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["step"].as_u64().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn unrelated_activity_preserves_a_quiet_desks_latest_card() {
+        use super::super::record::tests::{register_sample_roles, sample};
+
+        let mut inner = Inner {
+            snapshot: ready(),
+            ..Inner::default()
+        };
+        for role in [Role::Borrower, Role::Creditor] {
+            inner.snapshot.parties.get_mut(&role).unwrap().account = format!("0x{}", role.name());
+        }
+        register_sample_roles(&inner.records);
+        inner.records.push(sample(7, "own", "0xborrower"));
+        assert_eq!(card_steps(&view(&inner), "borrower"), [7]);
+        for id in 8..=208 {
+            inner.records.push(sample(id, "own", "0xcreditor"));
+        }
+        let bare = view(&inner);
+        for (role, expected) in [
+            (Role::Borrower, vec![7]),
+            (Role::Creditor, (179..=208).rev().collect()),
+        ] {
+            let selected = SharedState::capture(&inner, History::Role(role)).response();
+            assert_eq!(card_steps(&bare, role.name()), expected);
+            assert_eq!(card_steps(&selected, role.name()), expected);
+        }
+    }
+
     #[tokio::test]
     async fn shared_records_follow_step_owners_across_history_and_scenarios() {
-        use super::super::record::tests::sample;
+        use super::super::record::tests::{register_sample_roles, sample};
         use axum::response::IntoResponse;
 
         let mut snapshot = ready();
@@ -2235,6 +2266,7 @@ mod tests {
             (Role::Recovery, "0xrecovery"),
             (Role::Originator, "0xoriginator"),
             (Role::Borrower, "0xborrower"),
+            (Role::Investor, "0xinvestor"),
         ] {
             snapshot.parties.get_mut(&role).unwrap().account = account.into();
         }
@@ -2248,9 +2280,12 @@ mod tests {
             finished_at: 2,
             info: advanced::StepInfo::finish(id, "pay", "confirmed", json!({}), log, 0),
         };
+        let mut records = record::Records::default();
         let mut inner = Inner {
             scenario: 1,
             snapshot,
+            steps: 120,
+            records: records.log(),
             running: Some(Running {
                 action: "pay",
                 role: "creditor",
@@ -2262,22 +2297,25 @@ mod tests {
             }),
             ..Inner::default()
         };
+        register_sample_roles(&inner.records);
         let mut fund_record = sample(3, "own", "0xcreditor");
         fund_record.inputs[0].sender = Some("0xborrower".into());
-        for tx in [
-            sample(0, "network", "0xfaucet"),
-            sample(0, "own", "0xholder"),
-            sample(3, "network", "0xfaucet"),
-            sample(3, "own", "0xoriginator"),
-            fund_record,
-            sample(4, "rejected", "0xborrower"),
-            sample(5, "network", "0xfaucet"),
-            sample(6, "own", "0xrecovery"),
-            sample(7, "network", "0xfaucet"),
-            sample(120, "network", "0xfaucet"),
+        for (actor, tx) in [
+            (None, sample(0, "network", "0xfaucet")),
+            (None, sample(0, "own", "0xholder")),
+            (Some("creditor"), sample(3, "network", "0xfaucet")),
+            (Some("creditor"), sample(3, "own", "0xoriginator")),
+            (Some("creditor"), fund_record),
+            (None, sample(4, "rejected", "0xborrower")),
+            (None, sample(5, "network", "0xfaucet")),
+            (None, sample(6, "own", "0xrecovery")),
+            (Some("holder"), sample(7, "network", "0xfaucet")),
         ] {
+            records.set_step(tx.step, actor);
             inner.records.push(tx);
         }
+        record_step(&mut records, inner.running.as_ref());
+        inner.records.push(sample(120, "network", "0xfaucet"));
         inner.results.extend([
             result(3, "creditor", &inner.records),
             result(7, "holder", &inner.records),
@@ -2293,14 +2331,6 @@ mod tests {
             block: Some(12),
             detail: None,
         });
-        let steps = |state: &Value, role: &str| {
-            state["roles"][role]["transactions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|record| record["step"].as_u64().unwrap())
-                .collect::<Vec<_>>()
-        };
         let (commands, _) = unbounded_channel();
         let service = Arc::new(Service {
             inner: Mutex::new(inner),
@@ -2323,12 +2353,17 @@ mod tests {
             response
         };
         let state = read(History::All, true, &Role::ALL);
-        assert_eq!(steps(&state, "creditor"), [120, 3, 3]);
-        assert_eq!(steps(&state, "holder"), [7, 0]);
-        assert_eq!(steps(&state, "recovery"), [6]);
-        assert_eq!(steps(&state, "originator"), [3]);
-        assert_eq!(steps(&state, "network"), [120, 7, 6, 5, 3, 3, 3, 0, 0]);
+        assert_eq!(card_steps(&state, "creditor"), [120, 3, 3]);
+        assert_eq!(card_steps(&state, "holder"), [7, 0]);
+        assert_eq!(card_steps(&state, "recovery"), [6]);
+        assert_eq!(card_steps(&state, "originator"), [3]);
+        assert_eq!(card_steps(&state, "network"), [120, 7, 6, 5, 3, 3, 3, 0, 0]);
         let fund = &state["roles"]["creditor"]["transactions"][1];
+        assert_eq!(fund["kind"], "own");
+        assert_eq!(
+            state["roles"]["creditor"]["transactions"][2]["kind"],
+            "network"
+        );
         assert_eq!(fund["inputs"][0]["sender"], Value::Null);
         assert_eq!(fund["outputs"][0]["sender"], "0xcreditor");
         let public = &state["roles"]["network"]["transactions"][4];
@@ -2392,18 +2427,90 @@ mod tests {
         assert_eq!(with_history["roles"], state["roles"]);
         assert_eq!(with_history["results"], history);
         assert_eq!(with_history["lastResult"], json!(inner.results.last()));
+        drop(inner);
 
+        record_step(&mut records, None);
+        service.finish("confirmed", "Payment confirmed.".into(), None);
+        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Borrower)));
+        record_step(&mut records, service.lock().running.as_ref());
+        assert_eq!(records.step, 121);
+        let log = records.log();
+        log.push(sample(121, "network", "0xfaucet"));
+        for id in 122..=322 {
+            log.push(sample(id, "rejected", "0xcreditor"));
+        }
+        log.push(sample(121, "network", "0xborrower"));
+        log.push(sample(0, "network", "0xfaucet"));
+        log.push(sample(119, "network", "0xfaucet"));
+
+        let running = read(History::All, true, &Role::ALL);
+        assert_eq!(running["running"]["automatic"], true);
+        assert_eq!(running["running"]["role"], "borrower");
+        assert_eq!(card_steps(&running, "borrower"), [121, 121, 4]);
+        let borrower = &running["roles"]["borrower"]["transactions"];
+        assert_eq!(borrower[0]["account"]["id"], "0xborrower");
+        assert_eq!(borrower[1]["account"]["id"], "0xfaucet");
+        assert_eq!(card_steps(&running, "network")[..4], [119, 0, 121, 121]);
+        for role in Role::ALL.into_iter().filter(|&role| role != Role::Borrower) {
+            assert!(!card_steps(&running, role.name()).contains(&121));
+        }
+
+        record_step(&mut records, None);
+        assert_eq!(records.step, 0);
+        service.finish("confirmed", "Notes claimed.".into(), None);
+        // Even a late record for the automatic step must have no actor after it finishes.
+        log.push(sample(121, "network", "0xfaucet"));
+        let completed = read(History::All, true, &Role::ALL);
+        assert_eq!(card_steps(&completed, "borrower"), [121, 121, 4]);
+        assert_eq!(
+            card_steps(&completed, "network")[..5],
+            [121, 119, 0, 121, 121]
+        );
+        assert_eq!(completed["lastResult"]["shape"]["transactions"], 1);
+        assert_eq!(completed["lastResult"]["facts"]["blocks"], json!([12]));
+
+        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Investor)));
+        record_step(&mut records, service.lock().running.as_ref());
+        log.push(sample(records.step, "network", "0xfaucet"));
+        assert_eq!(
+            card_steps(
+                &read(History::Role(Role::Investor), false, &[Role::Investor]),
+                "investor"
+            ),
+            [122]
+        );
+        service.lock().snapshot.parties.remove(&Role::Investor);
+        let missing = read(History::Role(Role::Investor), false, &[]);
+        assert!(missing["roles"]["investor"].is_null());
+
+        let mut inner = service.lock();
+        inner.snapshot.phase = Phase::Failed;
+        let unavailable = SharedState::capture(&inner, History::All);
+        assert!(unavailable.transactions.is_empty() && unavailable.network.is_none());
+        inner.snapshot.phase = Phase::Ready;
         inner.scenario = 2;
         inner.running = None;
         inner.results.clear();
         inner.records = record::Log::default();
-        inner.records.push(sample(121, "network", "0xfaucet"));
-        let outcome = result(121, "holder", &inner.records);
+        inner
+            .records
+            .register_roles(Role::ALL.map(|role| (role.name(), format!("0xnew-{}", role.name()))));
+        inner
+            .snapshot
+            .parties
+            .get_mut(&Role::Holder)
+            .unwrap()
+            .account = "0xnew-holder".into();
+        inner.records.push(sample(123, "own", "0xholder"));
+        inner.records.push(sample(123, "own", "0xnew-holder"));
+        inner.records.push(sample(123, "network", "0xfaucet"));
+        let outcome = result(123, "system", &inner.records);
         inner.results.push(outcome);
         let reset = view(&inner);
-        assert_eq!(step_owner(&inner, 3), None);
-        assert_eq!(steps(&reset, "holder"), [121]);
-        assert!(steps(&reset, "creditor").is_empty());
+        assert_eq!(card_steps(&reset, "holder"), [123]);
+        assert_eq!(card_steps(&reset, "network"), [123, 123, 123]);
+        assert!(card_steps(&reset, "borrower").is_empty());
+        assert!(card_steps(&reset, "creditor").is_empty());
         assert_eq!(reset["results"], json!(inner.results));
     }
 

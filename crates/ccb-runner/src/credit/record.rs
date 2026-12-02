@@ -30,8 +30,12 @@ use miden_protocol::{
 use miden_standards::note::{NetworkNoteExt, StandardNote, TxFeeNote};
 use serde::Serialize;
 
-/// How many records a run keeps.
+/// How many recent records a run keeps for step facts and local history.
 const KEEP: usize = 200;
+/// How many transactions each history shows.
+pub(super) const SHOWN: usize = 30;
+const ROLE_COUNT: usize = 7;
+const PUBLIC_HISTORY: usize = ROLE_COUNT;
 /// How much of an executor's error a rejected record keeps.
 const REASON_LENGTH: usize = 400;
 
@@ -696,31 +700,135 @@ impl Frame<'_> {
 // THE RECORDS OF A RUN
 // ================================================================================================
 
-/// The most recent records of a run, shared so that a service can show them while a step runs.
+/// The records of a run, shared so that a service can show them while a step runs.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Log(Arc<Mutex<VecDeque<TxRecord>>>);
+pub(crate) struct Log(Arc<Mutex<Retained>>);
+
+#[derive(Debug, Default)]
+pub(super) struct Retained {
+    entries: VecDeque<Entry>,
+    shared: Option<SharedHistory>,
+}
+
+#[derive(Debug)]
+struct Entry {
+    record: TxRecord,
+    members: [bool; ROLE_COUNT + 1],
+}
+
+#[derive(Debug)]
+struct SharedHistory {
+    accounts: [(&'static str, String); ROLE_COUNT],
+    actor: Option<(u64, usize)>,
+}
+
+impl Retained {
+    fn older_count(&self) -> usize {
+        self.entries.len().saturating_sub(KEEP)
+    }
+
+    /// The working window, oldest first, regardless of which older cards are retained.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &TxRecord> {
+        self.entries
+            .range(self.older_count()..)
+            .map(|entry| &entry.record)
+    }
+
+    fn history(&self, slot: usize) -> impl Iterator<Item = &TxRecord> {
+        self.entries
+            .iter()
+            .rev()
+            .filter(move |entry| entry.members[slot])
+            .map(|entry| &entry.record)
+    }
+
+    /// A shared role's own transactions and the network transactions of its steps.
+    pub fn for_role(&self, role: &str, account: &str) -> Vec<TxRecord> {
+        let Some(slot) = self.shared.as_ref().and_then(|shared| {
+            shared
+                .accounts
+                .iter()
+                .position(|(name, id)| *name == role && id == account)
+        }) else {
+            return Vec::new();
+        };
+        self.history(slot).cloned().collect()
+    }
+
+    /// Every retained record as anyone reads it from the chain, newest first.
+    pub fn public(&self) -> Vec<TxRecord> {
+        self.history(PUBLIC_HISTORY)
+            .filter_map(TxRecord::public)
+            .collect()
+    }
+}
 
 impl Log {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<TxRecord>> {
+    fn lock(&self) -> MutexGuard<'_, Retained> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn push(&self, record: TxRecord) {
-        let mut records = self.lock();
-        while records.len() >= KEEP {
-            records.pop_front();
-        }
-        records.push_back(record);
+    /// Register the fixed desks of a shared scenario before its first append.
+    pub fn register_roles(&self, accounts: [(&'static str, String); ROLE_COUNT]) {
+        self.lock().shared = Some(SharedHistory {
+            accounts,
+            actor: None,
+        });
     }
 
-    /// Read the retained records, oldest first, while holding the log lock.
-    pub fn with_records<T>(&self, read: impl FnOnce(&VecDeque<TxRecord>) -> T) -> T {
+    pub fn push(&self, record: TxRecord) {
+        let mut records = self.lock();
+        let mut members = [false; ROLE_COUNT + 1];
+        if let Some(shared) = &records.shared {
+            for (slot, (_, account)) in shared.accounts.iter().enumerate() {
+                members[slot] = record.account.id == *account;
+            }
+            if let Some((step, slot)) = shared.actor
+                && record.kind == "network"
+                && record.step == step
+            {
+                members[slot] = true;
+            }
+            members[PUBLIC_HISTORY] = record.kind != "rejected";
+            // Only histories that gain a card can lose their oldest card.
+            for (slot, member) in members.into_iter().enumerate() {
+                if member
+                    && let Some(oldest) = records
+                        .entries
+                        .iter_mut()
+                        .rev()
+                        .filter(|entry| entry.members[slot])
+                        .nth(SHOWN - 1)
+                {
+                    oldest.members[slot] = false;
+                }
+            }
+        } else if records.entries.len() == KEEP {
+            records.entries.pop_front();
+        }
+        records.entries.push_back(Entry { record, members });
+        // The newest KEEP entries are the working window. Older entries survive only
+        // while a history still shows them.
+        let mut older = records.older_count();
+        if older > 0 {
+            records.entries.retain(|entry| {
+                if older == 0 {
+                    return true;
+                }
+                older -= 1;
+                entry.members.iter().any(|&member| member)
+            });
+        }
+    }
+
+    /// Read the working window or selected histories while holding the log lock.
+    pub(super) fn with_records<T>(&self, read: impl FnOnce(&Retained) -> T) -> T {
         read(&self.lock())
     }
 
-    /// Every record kept, oldest first.
+    /// Every record in the working window, oldest first.
     #[cfg(test)]
     pub fn all(&self) -> Vec<TxRecord> {
         self.with_records(|records| records.iter().cloned().collect())
@@ -738,6 +846,16 @@ pub(crate) struct Records {
 impl Records {
     pub fn log(&self) -> Log {
         self.log.clone()
+    }
+
+    pub fn set_step(&mut self, step: u64, actor: Option<&str>) {
+        self.step = step;
+        if let Some(shared) = &mut self.log.lock().shared {
+            shared.actor = actor
+                .filter(|_| step != 0)
+                .and_then(|actor| shared.accounts.iter().position(|(role, _)| *role == actor))
+                .map(|slot| (step, slot));
+        }
     }
 
     /// Record a party's own committed transaction.
@@ -797,9 +915,10 @@ impl Records {
         let id = note.id().to_hex();
         let mut records = self.log.lock();
         let output = records
+            .entries
             .iter_mut()
             .rev()
-            .flat_map(|record| record.outputs.iter_mut())
+            .flat_map(|entry| entry.record.outputs.iter_mut())
             .find(|output| output.id.as_deref() == Some(&id) && output.known != "full");
         match output {
             Some(output) => {
@@ -817,7 +936,7 @@ impl Records {
     /// error.
     pub fn explain(&self, label: &str, reason: &str) {
         let mut records = self.log.lock();
-        if let Some(record) = records.back_mut()
+        if let Some(record) = records.entries.back_mut().map(|entry| &mut entry.record)
             && record.kind == "rejected"
             && record.label == label
         {
@@ -829,6 +948,20 @@ impl Records {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    const SAMPLE_ROLES: [&str; ROLE_COUNT] = [
+        "originator",
+        "creditor",
+        "investor",
+        "borrower",
+        "authority",
+        "holder",
+        "recovery",
+    ];
+
+    pub(crate) fn register_sample_roles(log: &Log) {
+        log.register_roles(SAMPLE_ROLES.map(|role| (role, format!("0x{role}"))));
+    }
 
     /// A record of `kind` for `account` in step `step`, with one private note on each side.
     pub(crate) fn sample(step: u64, kind: &'static str, account: &str) -> TxRecord {
@@ -1198,16 +1331,31 @@ pub(crate) mod tests {
         assert_eq!(public.outputs, record.outputs);
 
         // A note a block gave as a header is filled in from the note the party derives.
-        let records = Records::default();
+        let mut records = Records::default();
+        let log = records.log();
+        register_sample_roles(&log);
         let mut read = record.clone();
+        read.step = 1;
+        read.kind = "network";
+        read.account.id = "0xholder".into();
         read.outputs = vec![header_side(note.header(), Some(5))];
-        records.log.push(read);
+        records.set_step(1, Some("borrower"));
+        log.push(read);
+        for step in 2..=KEEP as u64 + 1 {
+            log.push(sample(step, "rejected", "0xother"));
+        }
+        assert_eq!(log.all()[0].step, 2);
         assert!(records.reveal(&note, fee_faucet));
-        let revealed = records.log().all().pop().unwrap().outputs.remove(0);
-        assert_eq!((revealed.known, revealed.derived), ("full", true));
-        assert_eq!(revealed.created_block, Some(5));
-        assert_eq!(revealed.script, Some("P2ID"));
-        assert_eq!(revealed.assets, input.assets);
+        log.with_records(|records| {
+            let holder = records.for_role("holder", "0xholder");
+            assert_eq!(holder, records.for_role("borrower", "0xborrower"));
+            assert_eq!(records.public(), [holder[0].public().unwrap()]);
+            let revealed = &holder[0].outputs[0];
+            assert_eq!((revealed.known, revealed.derived), ("full", true));
+            assert_eq!(revealed.created_block, Some(5));
+            assert_eq!(revealed.script, Some("P2ID"));
+            assert_eq!(revealed.assets, input.assets);
+        });
         // a note that is known already, or that no record holds, is left alone
         assert!(!records.reveal(&note, fee_faucet));
         Ok(())
@@ -1318,6 +1466,7 @@ pub(crate) mod tests {
     #[test]
     fn the_log_keeps_the_newest_records_and_explains_a_rejection() {
         let records = Records::default();
+        register_sample_roles(&records.log);
         for step in 0..KEEP as u64 + 5 {
             records.log.push(sample(step, "own", "0xholder"));
         }
@@ -1339,5 +1488,87 @@ pub(crate) mod tests {
         records.log.push(sample(301, "own", "0xholder"));
         records.explain("holder-sends-payment", "late");
         assert_eq!(records.log().all().pop().unwrap().rejection, None);
+
+        for step in 302..302 + KEEP as u64 {
+            records.log.push(sample(step, "rejected", "0xother"));
+        }
+        records.log.with_records(|retained| {
+            assert_eq!(retained.iter().next().unwrap().step, 302);
+            assert_eq!(retained.for_role("holder", "0xholder")[1], last);
+            assert!(retained.public().iter().all(|tx| tx.step != 300));
+        });
+    }
+
+    #[test]
+    fn shared_retention_is_bounded_by_the_union_of_the_windows() {
+        let log = Log::default();
+        register_sample_roles(&log);
+        let accounts = SAMPLE_ROLES.map(|role| (role, format!("0x{role}")));
+        let mut step = 0;
+        let mut append = |count, kind, account: &str| {
+            for _ in 0..count {
+                step += 1;
+                log.push(sample(step, kind, account));
+            }
+        };
+        for (_, account) in &accounts {
+            append(SHOWN, "rejected", account);
+        }
+        append(SHOWN, "own", "0xfaucet");
+        append(KEEP, "rejected", "0xother");
+
+        let bound = KEEP + (ROLE_COUNT + 1) * SHOWN;
+        log.with_records(|records| {
+            assert_eq!(records.entries.len(), bound);
+            assert_eq!(records.public().len(), SHOWN);
+            for (role, account) in &accounts {
+                assert_eq!(records.for_role(role, account).len(), SHOWN);
+            }
+            assert_eq!(
+                records.iter().map(|record| record.step).collect::<Vec<_>>(),
+                ((bound - KEEP + 1) as u64..=bound as u64).collect::<Vec<_>>()
+            );
+        });
+        log.push(sample(step + 1, "rejected", "0xother"));
+        assert_eq!(log.lock().entries.len(), bound);
+    }
+
+    #[test]
+    fn an_old_record_is_evicted_when_its_last_history_membership_expires() {
+        let mut records = Records::default();
+        let log = records.log();
+        register_sample_roles(&log);
+        records.set_step(1, Some("borrower"));
+        log.push(sample(1, "network", "0xholder"));
+        records.set_step(0, None);
+        let mut step = 1;
+        let mut append = |count, kind, account: &str| {
+            for _ in 0..count {
+                step += 1;
+                log.push(sample(step, kind, account));
+            }
+        };
+        let first = || log.lock().entries.front().unwrap().record.step;
+
+        append(KEEP, "rejected", "0xother");
+        assert_eq!(log.all()[0].step, 2);
+        assert_eq!(first(), 1);
+        append(SHOWN, "rejected", "0xholder");
+        assert_eq!(first(), 1);
+        append(SHOWN, "rejected", "0xborrower");
+        assert_eq!(first(), 1);
+        log.with_records(|records| {
+            for role in ["holder", "borrower"] {
+                assert!(
+                    records
+                        .for_role(role, &format!("0x{role}"))
+                        .iter()
+                        .all(|record| record.step != 1)
+                );
+            }
+            assert_eq!(records.public()[0].step, 1);
+        });
+        append(SHOWN, "own", "0xfaucet");
+        assert_ne!(first(), 1);
     }
 }
