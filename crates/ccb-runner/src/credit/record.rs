@@ -921,7 +921,7 @@ pub(crate) mod tests {
         };
         let base = Note::mock_noop(Word::from([1u32; 4]));
         let tail = OutputNote::Private(PrivateOutputNote::new(
-            base.header().clone(),
+            *base.header(),
             base.attachments().clone(),
         )?);
         let (assets, metadata, recipient, _) = base.into_parts();
@@ -941,7 +941,7 @@ pub(crate) mod tests {
             )])?,
         );
         let private = OutputNote::Private(PrivateOutputNote::new(
-            private.header().clone(),
+            *private.header(),
             private.attachments().clone(),
         )?);
         let body = [&public, &private, &tail];
@@ -967,11 +967,7 @@ pub(crate) mod tests {
         );
 
         let missing = Note::mock_noop(Word::from([2u32; 4]));
-        let headers = [
-            private.header().clone(),
-            missing.header().clone(),
-            public.header().clone(),
-        ];
+        let headers = [*private.header(), *missing.header(), *public.header()];
         let sides = frame.block_outputs(&headers, body.into_iter(), 81);
         assert_eq!(
             sides.iter().map(|side| side.id.clone()).collect::<Vec<_>>(),
