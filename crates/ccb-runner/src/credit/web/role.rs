@@ -52,7 +52,8 @@ use tokio::{
 use super::{super::record, advanced};
 use super::{
     super::{Event, Net, Stablecoin, p2id},
-    Action, HOLDERS, Outcome, Params, Request, Running, SYNC_INTERVAL,
+    Action, HOLDERS, History, Outcome, Params, Request, Running, SYNC_INTERVAL, StateQuery,
+    StateSnapshot,
     authority::Authority,
     borrower::Borrower,
     fund::Fund,
@@ -755,41 +756,82 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
     Ok(())
 }
 
-async fn view(State(service): State<Arc<Service>>) -> Json<Value> {
-    Json(role_response(
-        &service.lock(),
-        service.role,
-        service.messenger.pending(),
-    ))
+async fn view(
+    State(service): State<Arc<Service>>,
+    Query(query): Query<StateQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let captured = service.capture_state(query.selection()?)?;
+    Ok(Json(captured.response()))
 }
 
-fn role_response(inner: &Inner, role: Role, undelivered: usize) -> Value {
-    let busy = inner.running.is_some();
-    let log = inner
-        .events
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let mut state = role_json(&inner.snapshot, role, busy);
-    let sync = inner.snapshot.sync.get(&role);
-    let account = state["account"].as_str().unwrap_or_default().to_owned();
-    let records = advanced::shown_to(role, &account, advanced::newest(&inner.records));
-    advanced::attach(&mut state, records);
-    json!({
-        "service": "credit-role",
-        "role": role,
-        "phase": inner.snapshot.phase,
-        "error": Value::Null,
-        "block": sync.map_or(0, |sync| sync.block),
-        "running": inner.running,
-        "lastResult": inner.results.last(),
-        "results": inner.results,
-        "roles": {role.name(): state},
-        "roleSync": {role.name(): sync},
-        // this role's own messages that a recipient has not acknowledged yet
-        "undelivered": undelivered,
-        "log": log,
-    })
+impl Service {
+    fn capture_state(&self, history: History) -> Result<RoleState> {
+        let show_history = history.for_split(self.role)?;
+        let undelivered = self.messenger.pending();
+        Ok(RoleState::capture(
+            &self.lock(),
+            self.role,
+            undelivered,
+            show_history,
+        ))
+    }
+}
+
+struct RoleState {
+    role: Role,
+    undelivered: usize,
+    state: StateSnapshot,
+    transactions: Option<Vec<record::TxRecord>>,
+}
+
+impl RoleState {
+    fn capture(inner: &Inner, role: Role, undelivered: usize, show_history: bool) -> Self {
+        Self {
+            role,
+            undelivered,
+            state: StateSnapshot::capture(
+                &inner.snapshot,
+                &inner.running,
+                &inner.results,
+                &inner.events,
+            ),
+            transactions: (show_history
+                && (role == Role::Authority || inner.snapshot.party(role).is_some()))
+            .then(|| advanced::newest(&inner.records)),
+        }
+    }
+
+    fn response(self) -> Value {
+        let StateSnapshot {
+            snapshot,
+            running,
+            results,
+            log,
+        } = self.state;
+        let role = self.role;
+        let mut state = role_json(&snapshot, role, running.is_some());
+        let sync = snapshot.sync.get(&role);
+        if let Some(records) = self.transactions {
+            let account = state["account"].as_str().unwrap_or_default();
+            let shown = advanced::shown_to(role, account, records);
+            advanced::attach(&mut state, shown);
+        }
+        json!({
+            "service": "credit-role",
+            "role": role,
+            "phase": snapshot.phase,
+            "error": Value::Null,
+            "block": sync.map_or(0, |sync| sync.block),
+            "running": running,
+            "lastResult": results.last(),
+            "results": results,
+            "roles": {role.name(): state},
+            "roleSync": {role.name(): sync},
+            // this role's own messages that a recipient has not acknowledged yet
+            "undelivered": self.undelivered,
+            "log": log,
+        })
+    }
 }
 
 async fn act(
@@ -1006,6 +1048,92 @@ pub async fn call(state: &Path, method: &str, path: &str) -> Result<()> {
 mod tests {
     use super::super::transport::tests::enrolled;
     use super::*;
+
+    fn role_response(inner: &Inner, role: Role, undelivered: usize) -> Value {
+        RoleState::capture(inner, role, undelivered, true).response()
+    }
+
+    #[tokio::test]
+    async fn split_state_selects_only_its_own_history() -> Result<()> {
+        use super::super::super::record::tests::sample;
+        use axum::response::IntoResponse;
+
+        let work = tempfile::tempdir()?;
+        let role = Role::Creditor;
+        let messenger = Arc::new(enrolled(work.path())?.remove(role as usize));
+        let mut inner = Inner::default();
+        inner.snapshot.phase = Phase::Ready;
+        inner.snapshot.parties.entry(role).or_default().account = "0xfund".into();
+        let mut first = sample(3, "own", "0xfund");
+        first.inputs[0].sender = Some("0xborrower".into());
+        inner.records.push(first);
+        inner.records.push(sample(3, "network", "0xfaucet"));
+        inner.results.push(Outcome {
+            action: "pay",
+            role: role.name(),
+            label: "Pay",
+            outcome: "confirmed",
+            message: "Paid".into(),
+            started_at: 1,
+            finished_at: 2,
+            info: advanced::StepInfo::finish(3, "pay", "confirmed", json!({}), &inner.records, 0),
+        });
+        let (commands, _) = unbounded_channel();
+        let service = Arc::new(Service {
+            role,
+            inner: Mutex::new(inner),
+            commands,
+            messenger,
+        });
+        let captured = service.capture_state(History::Role(role))?;
+        let own = {
+            let guard = service.inner.try_lock().unwrap();
+            let response = captured.response();
+            drop(guard);
+            response
+        };
+        let read = |url: &str| {
+            let uri = url.parse().unwrap();
+            view(State(service.clone()), Query::try_from_uri(&uri).unwrap())
+        };
+        let bare = match read("/state").await {
+            Ok(Json(state)) => state,
+            Err(error) => bail!("bare state failed: {}", error.into_response().status()),
+        };
+        assert_eq!(bare, own);
+        let cards = own["roles"]["creditor"]["transactions"].as_array().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["kind"], "network");
+        assert_eq!(cards[1]["kind"], "own");
+        assert_eq!(cards[1]["inputs"][0]["sender"], Value::Null);
+        assert_eq!(cards[1]["outputs"][0]["sender"], "0xfund");
+        assert_eq!(own["results"][0]["shape"]["transactions"], 2);
+
+        let skipped = service.capture_state(History::None)?;
+        assert!(skipped.transactions.is_none());
+        let mut expected = own.clone();
+        expected["roles"]["creditor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("transactions");
+        assert_eq!(skipped.response(), expected);
+        for (url, expected) in [
+            ("/state?history=creditor", own),
+            ("/state?history=none", expected),
+        ] {
+            match read(url).await {
+                Ok(Json(state)) => assert_eq!(state, expected),
+                Err(error) => bail!("{url} failed: {}", error.into_response().status()),
+            }
+        }
+        for selection in ["borrower", "network", "holder-recovery", "fund"] {
+            let response = read(&format!("/state?history={selection}"))
+                .await
+                .into_response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{selection}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn sync_status_is_available_on_the_split_desk_before_its_first_wallet() {

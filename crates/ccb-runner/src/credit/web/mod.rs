@@ -33,7 +33,6 @@ mod views;
 mod wallet;
 
 use std::{
-    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -1365,14 +1364,67 @@ async fn provision_desk(
     Ok((desk, snapshot))
 }
 
-async fn state(State(service): State<Arc<Service>>) -> Json<Value> {
-    let inner = service.lock();
-    let log = inner
-        .events
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    Json(view(&inner, &log))
+#[derive(Deserialize)]
+struct StateQuery {
+    history: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum History {
+    All,
+    None,
+    Network,
+    Role(Role),
+    HolderRecovery,
+}
+
+impl StateQuery {
+    fn selection(&self) -> Result<History> {
+        Ok(match self.history.as_deref() {
+            None => History::All,
+            Some("none") => History::None,
+            Some("network") => History::Network,
+            Some("holder-recovery") => History::HolderRecovery,
+            Some(name) => History::Role(
+                Role::parse(name)
+                    .with_context(|| format!("Unknown history selection `{name}`."))?,
+            ),
+        })
+    }
+}
+
+impl History {
+    fn roles(&self) -> &[Role] {
+        match self {
+            Self::All => &Role::ALL,
+            Self::Role(role) => std::slice::from_ref(role),
+            Self::HolderRecovery => &[Role::Holder, Role::Recovery],
+            Self::None | Self::Network => &[],
+        }
+    }
+
+    fn for_split(self, role: Role) -> Result<bool> {
+        match self {
+            Self::All => Ok(true),
+            Self::None => Ok(false),
+            Self::Role(selected) if selected == role => Ok(true),
+            _ => bail!("This backend only serves the {}'s history.", role.name()),
+        }
+    }
+}
+
+async fn state(
+    State(service): State<Arc<Service>>,
+    Query(query): Query<StateQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let captured = service.capture_state(query.selection()?);
+    Ok(Json(captured.response()))
+}
+
+impl Service {
+    fn capture_state(&self, history: History) -> SharedState {
+        SharedState::capture(&self.lock(), history)
+    }
 }
 
 async fn act(
@@ -1671,12 +1723,129 @@ fn step_owner(inner: &Inner, id: u64) -> Option<&'static str> {
     Some(inner.results[index].role)
 }
 
-/// The state as each role knows it.
-fn view(inner: &Inner, log: &[Event]) -> Value {
-    let snapshot = &inner.snapshot;
-    let busy = inner.running.is_some();
+/// The ordinary state and step history shared by both response formats.
+struct StateSnapshot {
+    snapshot: Snapshot,
+    running: Option<Running>,
+    results: Vec<Outcome>,
+    log: Vec<Event>,
+}
+
+impl StateSnapshot {
+    fn capture(
+        snapshot: &Snapshot,
+        running: &Option<Running>,
+        results: &[Outcome],
+        events: &Mutex<Vec<Event>>,
+    ) -> Self {
+        Self {
+            snapshot: snapshot.clone(),
+            running: running.clone(),
+            results: results.to_vec(),
+            log: events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        }
+    }
+}
+
+struct SharedState {
+    scenario: u32,
+    state: StateSnapshot,
+    delivered: Vec<Delivered>,
+    network: Option<Vec<record::TxRecord>>,
+    transactions: Vec<(Role, Vec<record::TxRecord>)>,
+}
+
+impl SharedState {
+    fn capture(inner: &Inner, history: History) -> Self {
+        let state = StateSnapshot::capture(
+            &inner.snapshot,
+            &inner.running,
+            &inner.results,
+            &inner.events,
+        );
+        let mut captured = Self {
+            scenario: inner.scenario,
+            state,
+            delivered: inner.delivered.clone(),
+            network: None,
+            transactions: Vec::new(),
+        };
+        let snapshot = &inner.snapshot;
+        if snapshot.phase == Phase::Ready && !matches!(history, History::None) {
+            // Each role sees the records it would have in its own process. The network
+            // sees only what the chain holds.
+            inner.records.with_records(|records| {
+                if matches!(history, History::All | History::Network) {
+                    captured.network = Some(advanced::public(records));
+                }
+                for &role in history.roles() {
+                    let account = match role {
+                        Role::Authority => Some(&snapshot.authority.account),
+                        _ => snapshot.party(role).map(|party| &party.account),
+                    };
+                    if let Some(account) = account {
+                        let shown = advanced::for_role(records, account, |id| {
+                            step_owner(inner, id) == Some(role.name())
+                        });
+                        captured.transactions.push((role, shown));
+                    }
+                }
+            });
+        }
+        captured
+    }
+
+    fn response(self) -> Value {
+        let StateSnapshot {
+            snapshot,
+            running,
+            results,
+            log,
+        } = self.state;
+        let busy = running.is_some();
+        let mut roles = shared_roles(&snapshot, busy);
+        if let Some(network) = self.network {
+            advanced::attach(&mut roles["network"], network);
+        }
+        for (role, records) in self.transactions {
+            let view = &mut roles[role.name()];
+            let account = view["account"].as_str().unwrap_or_default();
+            let shown = advanced::shown_to(role, account, records);
+            advanced::attach(view, shown);
+        }
+        let reset = busy.then(|| "A step is running.".to_owned());
+        json!({
+            "service": "credit-demo",
+            "scenario": self.scenario,
+            "phase": snapshot.phase,
+            "error": snapshot.error,
+            "block": snapshot.network_sync.block,
+            "running": running,
+            "lastResult": results.last(),
+            "results": results,
+            "presets": presets(),
+            "system": {"actions": [advanced::action_json(
+                Action::Reset.name(),
+                Action::Reset.label(),
+                Action::Reset.summary(),
+                reset,
+            )]},
+            "roles": roles,
+            // A role can have a failed refresh before it has an account view.
+            "roleSync": snapshot.sync,
+            // off-chain messages between roles: who told whom about what, not the content
+            "messages": self.delivered,
+            "log": log,
+        })
+    }
+}
+
+fn shared_roles(snapshot: &Snapshot, busy: bool) -> Value {
     let authority = &snapshot.authority;
-    let roles = if snapshot.phase == Phase::Ready {
+    if snapshot.phase == Phase::Ready {
         let accounts = |roles: &[Role]| -> Vec<Value> {
             roles
                 .iter()
@@ -1703,59 +1872,13 @@ fn view(inner: &Inner, log: &[Event]) -> Value {
                 ]),
             },
         });
-        // Every role shares one chain access here, so each gets only the records it would have
-        // in a process of its own, and the network desk what the chain holds.
-        let (network, transactions) = inner.records.with_records(|records| {
-            // A network step may be examined for several roles but needs only one owner lookup.
-            let mut owners = BTreeMap::new();
-            let transactions = Role::ALL.map(|role| {
-                let account = match role {
-                    Role::Authority => Some(&authority.account),
-                    _ => snapshot.party(role).map(|party| &party.account),
-                }?;
-                let shown = advanced::for_role(records, account, |id| {
-                    *owners.entry(id).or_insert_with(|| step_owner(inner, id)) == Some(role.name())
-                });
-                Some((account, shown))
-            });
-            (advanced::public(records), transactions)
-        });
-        advanced::attach(&mut roles["network"], network);
-        for (role, transactions) in Role::ALL.into_iter().zip(transactions) {
+        for role in Role::ALL {
             roles[role.name()] = role_json(snapshot, role, busy);
-            if let Some((account, shown)) = transactions {
-                let shown = advanced::shown_to(role, account, shown);
-                advanced::attach(&mut roles[role.name()], shown);
-            }
         }
         roles
     } else {
         Value::Null
-    };
-    let reset = busy.then(|| "A step is running.".to_owned());
-    json!({
-        "service": "credit-demo",
-        "scenario": inner.scenario,
-        "phase": snapshot.phase,
-        "error": snapshot.error,
-        "block": snapshot.network_sync.block,
-        "running": inner.running,
-        "lastResult": inner.results.last(),
-        "results": inner.results,
-        "presets": presets(),
-        "system": {"actions": [advanced::action_json(
-            Action::Reset.name(),
-            Action::Reset.label(),
-            Action::Reset.summary(),
-            reset,
-        )]},
-        "roles": roles,
-        // A role can have a failed refresh before it has an account view.
-        "roleSync": snapshot.sync,
-        // off-chain messages between roles: who told whom about what, not the content
-        "messages": inner.delivered,
-        "log": log,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1768,6 +1891,10 @@ mod tests {
     };
 
     const LOAN: &str = "0x0100000000000000000000000000000000000000000000000000000000000000";
+
+    fn view(inner: &Inner) -> Value {
+        SharedState::capture(inner, History::All).response()
+    }
 
     fn loan() -> LoanView {
         LoanView {
@@ -1841,7 +1968,7 @@ mod tests {
             assert_eq!(Desk::refresh_tip(&mut inner.snapshot, Ok(tip)), Some(tip));
             let read = result.map(|view| (view, SyncView::at_block(tip)));
             Desk::refresh_party(&mut inner.snapshot, role, read);
-            view(inner, &[])
+            view(inner)
         };
         let fail = || Err(anyhow::anyhow!("private wallet error"));
         let party = || {
@@ -1955,7 +2082,7 @@ mod tests {
                         }),
                     );
                 }
-                view(inner, &[])
+                view(inner)
             };
             let fail = || Err(anyhow::anyhow!("scan failed"));
             let first = refresh(&mut inner, 0, fail(), "");
@@ -2012,7 +2139,7 @@ mod tests {
         };
         let refresh_tip = |inner: &mut Inner, result| {
             Desk::refresh_tip(&mut inner.snapshot, result);
-            view(inner, &[])
+            view(inner)
         };
         let fail = || Err(anyhow::anyhow!("private RPC diagnostic"));
         let first = refresh_tip(&mut inner, fail());
@@ -2096,20 +2223,22 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn shared_records_follow_step_owners_across_history_and_scenarios() {
+    #[tokio::test]
+    async fn shared_records_follow_step_owners_across_history_and_scenarios() {
         use super::super::record::tests::sample;
+        use axum::response::IntoResponse;
 
         let mut snapshot = ready();
         for (role, account) in [
             (Role::Creditor, "0xcreditor"),
             (Role::Holder, "0xholder"),
+            (Role::Recovery, "0xrecovery"),
             (Role::Originator, "0xoriginator"),
+            (Role::Borrower, "0xborrower"),
         ] {
             snapshot.parties.get_mut(&role).unwrap().account = account.into();
         }
-        let empty = record::Log::default();
-        let result = |id, role| Outcome {
+        let result = |id, role, log: &record::Log| Outcome {
             action: "pay",
             role,
             label: "Pay",
@@ -2117,7 +2246,7 @@ mod tests {
             message: format!("Payment {id} confirmed."),
             started_at: 1,
             finished_at: 2,
-            info: advanced::StepInfo::finish(id, "pay", "confirmed", json!({}), &empty, 0),
+            info: advanced::StepInfo::finish(id, "pay", "confirmed", json!({}), log, 0),
         };
         let mut inner = Inner {
             scenario: 1,
@@ -2133,20 +2262,37 @@ mod tests {
             }),
             ..Inner::default()
         };
-        inner
-            .results
-            .extend([result(3, "creditor"), result(7, "holder")]);
+        let mut fund_record = sample(3, "own", "0xcreditor");
+        fund_record.inputs[0].sender = Some("0xborrower".into());
         for tx in [
             sample(0, "network", "0xfaucet"),
             sample(0, "own", "0xholder"),
             sample(3, "network", "0xfaucet"),
             sample(3, "own", "0xoriginator"),
+            fund_record,
+            sample(4, "rejected", "0xborrower"),
             sample(5, "network", "0xfaucet"),
+            sample(6, "own", "0xrecovery"),
             sample(7, "network", "0xfaucet"),
             sample(120, "network", "0xfaucet"),
         ] {
             inner.records.push(tx);
         }
+        inner.results.extend([
+            result(3, "creditor", &inner.records),
+            result(7, "holder", &inner.records),
+        ]);
+        inner.events.lock().unwrap().push(Event {
+            step: 4,
+            step_id: 3,
+            scope: "pay".into(),
+            label: "Payment recorded".into(),
+            kind: "transaction",
+            account: "0xcreditor".into(),
+            transaction: Some("0xtx".into()),
+            block: Some(12),
+            detail: None,
+        });
         let steps = |state: &Value, role: &str| {
             state["roles"][role]["transactions"]
                 .as_array()
@@ -2155,17 +2301,94 @@ mod tests {
                 .map(|record| record["step"].as_u64().unwrap())
                 .collect::<Vec<_>>()
         };
-        let state = view(&inner, &[]);
-        assert_eq!(steps(&state, "creditor"), [120, 3]);
+        let (commands, _) = unbounded_channel();
+        let service = Arc::new(Service {
+            inner: Mutex::new(inner),
+            commands,
+        });
+        let read = |history, network, roles: &[Role]| {
+            let captured = service.capture_state(history);
+            assert_eq!(captured.network.is_some(), network);
+            assert_eq!(
+                captured
+                    .transactions
+                    .iter()
+                    .map(|(role, _)| *role)
+                    .collect::<Vec<_>>(),
+                roles
+            );
+            let guard = service.inner.try_lock().unwrap();
+            let response = captured.response();
+            drop(guard);
+            response
+        };
+        let state = read(History::All, true, &Role::ALL);
+        assert_eq!(steps(&state, "creditor"), [120, 3, 3]);
         assert_eq!(steps(&state, "holder"), [7, 0]);
+        assert_eq!(steps(&state, "recovery"), [6]);
         assert_eq!(steps(&state, "originator"), [3]);
-        assert_eq!(steps(&state, "network"), [120, 7, 5, 3, 3, 0, 0]);
+        assert_eq!(steps(&state, "network"), [120, 7, 6, 5, 3, 3, 3, 0, 0]);
+        let fund = &state["roles"]["creditor"]["transactions"][1];
+        assert_eq!(fund["inputs"][0]["sender"], Value::Null);
+        assert_eq!(fund["outputs"][0]["sender"], "0xcreditor");
+        let public = &state["roles"]["network"]["transactions"][4];
+        assert_eq!(public["account"]["details"], "commitments");
+        assert_eq!(public["inputs"][0]["known"], "nullifier");
+        assert_eq!(public["outputs"][0]["known"], "header");
+        assert_eq!(public["outputs"][0]["assets"], Value::Null);
+        assert_eq!(state["results"][0]["shape"]["transactions"], 3);
+        assert_eq!(state["running"]["id"], 120);
+        assert_eq!(state["log"][0]["stepId"], 3);
 
+        let no_cards = read(History::None, false, &[]);
+        assert!(
+            no_cards["roles"]
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|role| role.get("transactions").is_none())
+        );
+        let check = |history, network: bool, roles: &[Role]| {
+            let selected = read(history, network, roles);
+            let mut expected = no_cards.clone();
+            for name in roles
+                .iter()
+                .copied()
+                .map(Role::name)
+                .chain(network.then_some("network"))
+            {
+                expected["roles"][name]["transactions"] =
+                    state["roles"][name]["transactions"].clone();
+            }
+            assert_eq!(selected, expected);
+        };
+        check(History::All, true, &Role::ALL);
+        check(History::Network, true, &[]);
+        check(
+            History::HolderRecovery,
+            false,
+            &[Role::Holder, Role::Recovery],
+        );
+        for role in Role::ALL {
+            check(History::Role(role), false, &[role]);
+        }
+        let read_http = |url: &str| {
+            let uri = url.parse().unwrap();
+            super::state(State(service.clone()), Query::try_from_uri(&uri).unwrap())
+        };
+        for (url, expected) in [("/state", &state), ("/state?history=none", &no_cards)] {
+            let response = read_http(url).await.ok().unwrap().0;
+            assert_eq!(&response, expected);
+        }
+        let unknown = read_http("/state?history=fund").await.into_response();
+        assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+
+        let mut inner = service.lock();
         inner
             .results
-            .extend((8..120).map(|id| result(id, "borrower")));
+            .extend((8..120).map(|id| result(id, "borrower", &record::Log::default())));
         let history = json!(inner.results);
-        let with_history = view(&inner, &[]);
+        let with_history = view(&inner);
         assert_eq!(with_history["roles"], state["roles"]);
         assert_eq!(with_history["results"], history);
         assert_eq!(with_history["lastResult"], json!(inner.results.last()));
@@ -2174,9 +2397,10 @@ mod tests {
         inner.running = None;
         inner.results.clear();
         inner.records = record::Log::default();
-        inner.results.push(result(121, "holder"));
         inner.records.push(sample(121, "network", "0xfaucet"));
-        let reset = view(&inner, &[]);
+        let outcome = result(121, "holder", &inner.records);
+        inner.results.push(outcome);
+        let reset = view(&inner);
         assert_eq!(step_owner(&inner, 3), None);
         assert_eq!(steps(&reset, "holder"), [121]);
         assert!(steps(&reset, "creditor").is_empty());

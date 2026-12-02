@@ -17,9 +17,9 @@ function visible(html) {
 }
 
 async function serve(t, state, desk) {
-  const backend = createServer((_request, response) => {
+  const backend = createServer((request, response) => {
     response.setHeader("Content-Type", "application/json");
-    response.end(typeof state === "function" ? state() : JSON.stringify(state));
+    response.end(typeof state === "function" ? state(request.url) : JSON.stringify(state));
   });
   const apiUrl = await listen(backend);
   t.after(() => new Promise((resolve) => backend.close(resolve)));
@@ -75,7 +75,7 @@ const exactState = (state) => () => JSON.stringify(state)
   .replace('"escapedAmount"', String.raw`"amou\u006et"`);
 
 function section(markup, label) {
-  const content = markup.match(new RegExp(`<section[^>]* aria-label="${label}">([\\s\\S]*?)</section>`))?.[1];
+  const content = markup.match(new RegExp(`<section[^>]* aria-label="${label}"[^>]*>([\\s\\S]*?)</section>`))?.[1];
   assert.ok(content, `missing section ${label}`);
   return content;
 }
@@ -85,6 +85,96 @@ function amountField(markup) {
   assert.ok(input, "missing payment amount field");
   return input.match(/\bvalue="([^"]*)"/)?.[1];
 }
+
+test("every desk polls for the transaction cards its layout uses", async (t) => {
+  const deskRoles = {
+    originator: "originator", fund: "creditor", investor: "investor", borrower: "borrower",
+    authority: "authority", holder: "holder", recovery: "recovery",
+  };
+  const results = Object.values(deskRoles).map((role, index) => ({
+    id: index + 1, code: "pay.confirmed", role, action: "pay", outcome: "confirmed",
+    label: `Recorded payment for ${role}`, message: "Payment recorded.", startedAt: 1, finishedAt: 2,
+    shape: { transactions: 1, kinds: ["own"] },
+  }));
+  const card = (step, account, id) => ({
+    seq: step.id, step: step.id, id, kind: "own", block: 42, inputs: [], outputs: [],
+    account: { id: account, details: "full", before: {}, after: {} },
+  });
+  const roles = Object.fromEntries(results.map((step) => {
+    const view = step.role === "authority" ? authorityView() : wallet();
+    if (step.role === "originator") view.actions.push({ name: "propose-loan", available: true });
+    return [step.role, { ...view, transactions: [card(step, view.account, `0x${step.role}-card`)] }];
+  }));
+  roles.network = {
+    block: 42, stablecoinFaucet: { supply: 820 }, nftFaucet: {}, publicAccounts: [], privateAccounts: [],
+    transactions: results.map((step) => {
+      const record = card(step, roles[step.role].account, `0xpublic-${step.role}-card`);
+      record.account.details = "commitments";
+      return record;
+    }).reverse(),
+  };
+  const sharedDesks = Object.keys(deskRoles).filter((desk) => desk !== "recovery").concat("network");
+
+  for (const desk of [undefined, ...Object.keys(deskRoles)]) {
+    await t.test(desk ? `split ${desk}` : "shared", async (t) => {
+      const own = deskRoles[desk];
+      const state = {
+        service: desk ? "credit-role" : "credit-demo", role: own, phase: "ready", log: [],
+        roles: desk ? { [own]: roles[own] } : roles,
+        results: desk ? results.filter((step) => step.role === own) : results,
+        system: { actions: [{ name: "reset", available: true }] }, presets: [], messages: [],
+      };
+      const requests = [];
+      let legacy = false;
+      const page = await serve(t, (url) => {
+        requests.push(url);
+        if (legacy) return JSON.stringify(state);
+        const history = new URLSearchParams(url.split("?")[1]).get("history");
+        const selected = history === "holder-recovery" ? ["holder", "recovery"] : [history];
+        const views = Object.fromEntries(Object.entries(state.roles).map(([role, view]) => {
+          const { transactions, ...ordinary } = view;
+          return [role, selected.includes(role) ? view : ordinary];
+        }));
+        return JSON.stringify({ ...state, roles: views });
+      }, desk);
+
+      const routes = desk ? [["/", own]] : [
+        ["/", "none"],
+        ...sharedDesks.map((name) => [`/${name}`, name === "holder" ? "holder-recovery" : deskRoles[name] ?? name]),
+      ];
+      for (const [route, advancedHistory] of routes) {
+        for (const layout of ["business", "advanced"]) {
+          const path = `${route}?view=${layout}`;
+          const history = layout === "business" ? "none" : advancedHistory;
+          const { markup, text } = await page(path);
+          assert.deepEqual(requests.splice(0), [`/state?history=${history}`], path);
+          if (history === "none") {
+            assert.doesNotMatch(markup, /aria-label="Transactions"/, path);
+            if (!desk && route === "/") assert.match(text, /Credit issuance demo/, path);
+            else section(markup, "Overview");
+            continue;
+          }
+          const cards = section(markup, "Transactions");
+          const expected = history === "holder-recovery" ? ["holder", "recovery"] : [history];
+          for (const [role, view] of Object.entries(roles)) {
+            for (const record of view.transactions) {
+              assert.equal(cards.includes(`title="${record.id}"`), expected.includes(role), path);
+            }
+          }
+          assert.equal((cards.match(/class="pill tx-shape ready">1 transaction · atomic/g) ?? []).length,
+            history === "network" ? results.length : expected.length, path);
+        }
+      }
+
+      if (!desk) {
+        legacy = true;
+        const { markup } = await page("/fund?view=advanced");
+        assert.deepEqual(requests, ["/state?history=creditor"]);
+        assert.match(section(markup, "Transactions"), /title="0xcreditor-card"/);
+      }
+    });
+  }
+});
 
 for (const desk of [undefined, "fund"]) {
   test(`exact wallet amounts on the ${desk ? "split fund" : "shared"} desks`, async (t) => {

@@ -1044,9 +1044,9 @@ function decodeState(source) {
   );
 }
 
-async function load() {
+async function load(history) {
   try {
-    const state = decodeState(await (await participantApi("/state")).text());
+    const state = decodeState(await (await participantApi(`/state?history=${history}`)).text());
     const expected = split ? "credit-role" : "credit-demo";
     if (state.service !== expected) throw new Error("This app is connected to a different backend.");
     state.results ??= [];
@@ -1250,7 +1250,7 @@ export default async function CreditDesk({ desk, example }) {
       </Shell>
     );
   }
-  const { state, error } = await load();
+  const { state, error } = await load(plain ? "none" : roles.join("-"));
 
   async function submit(_, form) {
     "use server";
@@ -1409,7 +1409,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
 
 // The index of the desks. Each desk is meant to be opened in its own window.
 export async function DeskIndex({ query }) {
-  const { state } = await load();
+  const { state } = await load("none");
   const view = await currentView(query);
   const plain = view === "business";
   const sync = networkSync(state?.roles?.network);
