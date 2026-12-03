@@ -20,13 +20,12 @@
 //     node ui.mjs 'https://{desk}.203-0-113-7.sslip.io' <directory>
 //   node ui.mjs --receipt  (local action and form fixture)
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromeSession } from "../credit-web/chrome.mjs";
+import { launchChrome } from "../credit-web/chrome.mjs";
 import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "../credit-web/issuance-card.mjs";
@@ -249,27 +248,14 @@ if (base === "--receipt") {
   process.exit(0);
 }
 const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
-const port = 9347;
-const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const chrome = spawn(binary, [
-  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
-  // a local check of the front door uses Caddy's own certificate authority
-  ...(process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []),
-  "--user-data-dir=" + out + "/chrome-profile", "about:blank",
-], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
-}
-const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const { send, close } = await launchChrome(`${out}/chrome-profile`,
+  process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const js = async (expression, readOnly = false) => {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
-await send("Page.enable");
 const publicMode = base.includes("{desk}");
 const address = (desk) => (publicMode ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
 const explorerOrigin = new URL(publicMode
@@ -776,5 +762,5 @@ try {
   }
   console.log("ui passed");
 } finally {
-  close(); chrome.kill();
+  close();
 }

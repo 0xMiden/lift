@@ -14,35 +14,22 @@
 //
 // Behind the HTTPS front door, give the address with the desk's place marked and the desk
 // password in the environment, as for ui.mjs.
-import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { chromeSession } from "../credit-web/chrome.mjs";
+import { launchChrome } from "../credit-web/chrome.mjs";
 import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
 const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
 const desks = Object.keys(ports).filter((desk) => !(single && desk === "recovery"));
-const port = 9349;
-const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const chrome = spawn(binary, [
-  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
-  ...(process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []),
-  "--user-data-dir=" + out + "/chrome-profile-business", "about:blank",
-], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
-}
-const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const { send, close } = await launchChrome(`${out}/chrome-profile-business`,
+  process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const js = async (expression, readOnly = false) => {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
-await send("Page.enable");
 const address = (desk) =>
   single ? `${base}/${desk}` : base.includes("{desk}") ? base.replace("{desk}", desk) + "/" : `${base}:${ports[desk]}/`;
 const password = process.env.CREDIT_DESK_PASSWORD;
@@ -296,5 +283,5 @@ try {
   await sweep("once the loan is repaid");
   console.log(`business passed: ${read} readings of the desks' text, none with a banned word`);
 } finally {
-  close(); chrome.kill();
+  close();
 }

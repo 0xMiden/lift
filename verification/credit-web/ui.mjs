@@ -4,32 +4,20 @@
 // itself. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { chromeSession } from "./chrome.mjs";
+import { launchChrome } from "./chrome.mjs";
 import { proofWaitSeconds } from "./proof-wait.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
 const [base, out] = process.argv.slice(2);
-const port = 9347;
-const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const chrome = spawn(binary, [
-  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
-  "--user-data-dir=" + out + "/chrome-profile", "about:blank",
-], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
-}
-const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const { send, close } = await launchChrome(`${out}/chrome-profile`);
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 const js = async (expression, readOnly = false) => {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
-await send("Page.enable");
 // The walk reads the advanced view, which it pins in the address. credit-roles/business.mjs
 // walks the business view, which is what a desk opens in.
 const open = async (path) => { await send("Page.navigate", { url: base + path + "?view=advanced" }); await sleep(2500); };
@@ -181,5 +169,5 @@ try {
   await shot("holder");
   console.log("ui passed");
 } finally {
-  close(); chrome.kill();
+  close();
 }
