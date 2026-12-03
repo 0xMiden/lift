@@ -5,6 +5,7 @@ LIFT_RPC_PORT ?= 57393
 ROLE_PROJECT ?= lift-roles
 ROLE_DIR ?= .drex/roles
 ROLE_RPC_PORT ?= 57394
+export CREDIT_WEB_PORT ?= 3110
 COMPAT_REF ?= 8407ab1206436c2787ef5aa744f01803f3fd74a2
 TOKEN = $(LIFT_DIR)/operator.token
 ROLE_TOKEN = $(ROLE_DIR)/operator.token
@@ -179,7 +180,6 @@ credit-roles-verify: $(ROLE_TOKEN)
 
 .PHONY: credit-browser-walks
 credit-browser-walks: CREDIT_WALK_DIR ?= $(abspath $(ROLE_DIR))/browser-walks
-credit-browser-walks: CREDIT_WEB_PORT ?= 3110
 credit-browser-walks:
 	@umask 077 && mkdir -p "$(CREDIT_WALK_DIR)/shared" "$(CREDIT_WALK_DIR)/roles"
 	node verification/credit-web/ui.mjs "http://localhost:$(CREDIT_WEB_PORT)" "$(CREDIT_WALK_DIR)/shared"
