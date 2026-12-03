@@ -23,6 +23,7 @@ const tokens = JSON.parse(process.env.CREDIT_TOKENS);
 const urls = JSON.parse(process.env.CREDIT_URLS ?? "{}");
 const stages = process.argv.slice(2);
 const parties = ["originator", "creditor", "investor", "borrower", "authority", "holder", "recovery"];
+const startingBalances = { creditor: 1000, investor: 1000, borrower: 50, holder: 500 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function call(role, path, method = "GET") {
@@ -255,11 +256,10 @@ for (const stage of stages) {
     check("the issuer knows no loan", (await view("authority")).loans, null);
     // Nobody asked: each backend consumed the note addressed to its account, each in its own
     // process and at its own time.
-    const holders = ["creditor", "investor", "borrower", "holder"];
-    const starting = [1000, 1000, 50, 500];
+    const holders = Object.keys(startingBalances);
     check("every account claims by itself by default", await Promise.all([...holders, "recovery"].map(async (role) => (await view(role)).autoClaim)), [true, true, true, true, true]);
-    await Promise.all(holders.map((role, index) => claim(role, starting[index])));
-    check("starting balances", await Promise.all(holders.map(balance)), starting);
+    await Promise.all(holders.map(role => until(role, "its starting mint in the wallet",
+      (v, all) => v.balance === startingBalances[role] && v.unclaimed.length === 0 && !all.running)));
     check("the originator and the issuer have no such wallet", [(await view("originator")).autoClaim, (await view("authority")).autoClaim ?? null], [null, null]);
     const authority = await view("authority");
     check("the authority decrypts nothing until asked", [authority.tracking.decrypting, authority.totals, customer(authority, "creditor").balance], [false, null, null]);
@@ -288,6 +288,12 @@ for (const stage of stages) {
     await act("authority", "decrypt");
     await refused("authority", "decrypt", {}, "already decrypts");
     authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.caughtUp && v.totals && customer(v, "investor").inTransit === amount);
+    for (const [role, initial] of Object.entries(startingBalances)) {
+      const account = customer(authority, role).account;
+      const claimed = authority.movements.some(m => m.minted && m.amount === initial &&
+        m.to === account && m.consumedBy === account && m.consumedBlock >= m.block);
+      check(`${role} consumed its confirmed starting mint`, claimed, true);
+    }
     check("authority's ledger: the amount left the first fund and is in transit to the second",
       [customer(authority, "creditor").balance, customer(authority, "investor").balance, customer(authority, "investor").inTransit],
       [creditor - amount, investor, amount]);
