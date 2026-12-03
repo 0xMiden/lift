@@ -2,7 +2,7 @@
 use super::{
     Authority, Borrower, Desk, Fund, HOLDERS, Net, Originator, Request, Role, Snapshot, Stablecoin,
     Wallet,
-    messages::Handoff,
+    messages::{Delivered, Handoff},
     transport::{ContactFile, DirectoryFile, Messenger, PEER_FILE, load_or_create_identity},
 };
 use crate::files::{private_dir, save};
@@ -31,6 +31,8 @@ struct State {
     wallets: BTreeMap<Role, Value>,
     pending: Option<Request>,
     outgoing: Vec<Handoff>,
+    #[serde(default)]
+    delivered: Vec<Delivered>,
 }
 
 impl Desk {
@@ -100,6 +102,7 @@ impl Desk {
             wallets,
             pending: self.pending.clone(),
             outgoing: self.outgoing.clone(),
+            delivered: self.delivered.clone(),
         };
         save(
             &self.net.dir.join("desks.json"),
@@ -171,7 +174,7 @@ impl Desk {
             holder,
             recovery,
             outside,
-            delivered: vec![],
+            delivered: state.delivered,
             last: Snapshot::default(),
             messengers: BTreeMap::new(),
             pending: state.pending,

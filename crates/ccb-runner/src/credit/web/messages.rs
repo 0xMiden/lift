@@ -315,11 +315,11 @@ impl Handoff {
 }
 
 /// A delivered message as the timeline shows it. The content stays with the two roles.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Delivered {
     pub from: Role,
     pub to: Role,
-    pub kind: &'static str,
+    pub kind: String,
     pub subject: String,
     pub block: u32,
 }

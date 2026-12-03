@@ -953,7 +953,7 @@ impl Desk {
             let delivery = Delivered {
                 from,
                 to,
-                kind: message.kind(),
+                kind: message.kind().to_owned(),
                 subject: message.subject(),
                 block: tip,
             };
@@ -1381,14 +1381,16 @@ impl Service {
                 });
             }
             let mut desk = match provision_desk(&config, events, records, resume).await {
-                Ok((desk, snapshot)) => {
-                    self.finish(
-                        "confirmed",
+                Ok((desk, snapshot, restored)) => {
+                    let message = if restored {
+                        // The messages shown on reopening were counted when first delivered.
+                        self.lock().delivered.clone_from(&desk.delivered);
+                        "The wallets and active loans were restored."
+                    } else {
                         "The wallets and both faucets are deployed, and the issuer minted the \
                          starting balances."
-                            .into(),
-                        Some((snapshot, &desk)),
-                    );
+                    };
+                    self.finish("confirmed", message.into(), Some((snapshot, &desk)));
                     Some(desk)
                 }
                 Err(error) => {
@@ -1490,7 +1492,7 @@ async fn provision_desk(
     events: Arc<Mutex<Vec<Event>>>,
     records: record::Records,
     resume: bool,
-) -> Result<(Desk, Snapshot)> {
+) -> Result<(Desk, Snapshot, bool)> {
     private_dir(&config.state)?;
     let active = if resume {
         checkpoint::active_dir(&config.state)?
@@ -1521,7 +1523,7 @@ async fn provision_desk(
     };
     desk.net.records.step = 0;
     let snapshot = desk.refresh().await;
-    Ok((desk, snapshot))
+    Ok((desk, snapshot, active.is_some()))
 }
 
 #[derive(Deserialize)]
@@ -2359,7 +2361,10 @@ mod tests {
             );
             assert_eq!(result.is_err(), fail_reply);
             assert_eq!(attempts, expected);
-            let actual: Vec<_> = delivered.iter().map(|d| (d.from, d.to, d.kind)).collect();
+            let actual: Vec<_> = delivered
+                .iter()
+                .map(|d| (d.from, d.to, d.kind.as_str()))
+                .collect();
             let delivered_count = if fail_reply { 1 } else { 2 };
             assert_eq!(actual, expected[..delivered_count]);
         }
