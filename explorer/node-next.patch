@@ -340,7 +340,7 @@ index 6c41cf2..c4ea4ca 100644
          let account_id = updated_account.account_id().to_bytes().to_vec();
 -        let account_id_prefix = updated_account.account_id().prefix().to_bytes().to_vec();
 +        let account_id_prefix = <[u8; 8]>::from(updated_account.account_id().prefix()).to_vec();
- 
+
          let account_update_id =
              format!("{}_{}", account_bech, block.header().commitment().to_hex());
 @@ -131,7 +131,7 @@ pub async fn account_handler(
@@ -366,7 +366,7 @@ index 86d1714..6aa2f7f 100644
 --- a/src/indexer/handlers/note.rs
 +++ b/src/indexer/handlers/note.rs
 @@ -105,7 +105,7 @@ pub async fn note_handler(
- 
+
          if let Some(note_assets) = output_note.assets() {
              for asset in note_assets.iter() {
 -                let faucet_id_prefix = asset.faucet_id().prefix().to_bytes().to_vec();

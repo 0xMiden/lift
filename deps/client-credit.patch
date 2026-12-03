@@ -116,7 +116,7 @@ index f026a4ff..d4a29172 100644
 +++ b/Cargo.toml
 @@ -53,14 +53,14 @@ miden-client-proto             = { default-features = false, path = "crates/prot
  miden-client-sqlite-store      = { default-features = false, path = "crates/sqlite-store", version = "0.18" }
- 
+
  # Miden protocol dependencies
 -miden-agglayer  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-objects   = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
@@ -134,7 +134,7 @@ index f026a4ff..d4a29172 100644
 +miden-tx        = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-tx-batch  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-usdcx     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
- 
+
  # Miden node dependencies
  miden-node-proto-build = { default-features = false, git = "https://github.com/0xMiden/node", rev = "cb483a65e9ad45cdfe5a1297fb2c8b779ede3053" }
 diff --git a/crates/core/src/transaction/request/builder.rs b/crates/core/src/transaction/request/builder.rs
@@ -160,7 +160,7 @@ index 26ee7e1f..9ccd6de3 100644
 +    /// See [`TransactionRequestBuilder::ies_seal_seed`] for details.
 +    ies_seal_seed: Option<IesSealSeed>,
  }
- 
+
  impl TransactionRequestBuilder {
 @@ -124,6 +129,7 @@ impl TransactionRequestBuilder {
              fee_conversion_salt: None,
@@ -169,11 +169,11 @@ index 26ee7e1f..9ccd6de3 100644
 +            ies_seal_seed: None,
          }
      }
- 
+
 @@ -398,6 +404,21 @@ impl TransactionRequestBuilder {
          self
      }
- 
+
 +    /// Sets the seed from which the transaction host derives the ephemeral secrets of the IES
 +    /// `seal` requests of the transaction.
 +    ///
@@ -191,7 +191,7 @@ index 26ee7e1f..9ccd6de3 100644
 +
      // STANDARDIZED REQUESTS
      // --------------------------------------------------------------------------------------------
- 
+
 @@ -821,6 +842,7 @@ impl TransactionRequestBuilder {
              auth_args,
              expected_ntx_scripts: self.expected_ntx_scripts,
@@ -220,12 +220,12 @@ index 28349477..c25476a9 100644
 +    /// requests, set through [`TransactionRequestBuilder::ies_seal_seed`].
 +    ies_seal_seed: Option<IesSealSeed>,
  }
- 
+
  impl TransactionRequest {
 @@ -286,6 +290,11 @@ impl TransactionRequest {
          self.account_code_upgrade.as_ref()
      }
- 
+
 +    /// Returns the seed of the IES `seal` requests of the transaction, if any.
 +    pub fn ies_seal_seed(&self) -> Option<&IesSealSeed> {
 +        self.ies_seal_seed.as_ref()
@@ -233,7 +233,7 @@ index 28349477..c25476a9 100644
 +
      // STATE MUTATORS
      // --------------------------------------------------------------------------------------------
- 
+
 @@ -399,6 +408,7 @@ impl TransactionRequest {
              merkle_store,
              account_code_upgrade,
@@ -241,11 +241,11 @@ index 28349477..c25476a9 100644
 +            ies_seal_seed,
              ..
          } = self;
- 
+
 @@ -418,6 +428,10 @@ impl TransactionRequest {
              tx_args = tx_args.with_account_code_upgrade(account_code_upgrade);
          }
- 
+
 +        if let Some(ies_seal_seed) = ies_seal_seed {
 +            tx_args = tx_args.with_ies_seal_seed(ies_seal_seed);
 +        }
@@ -264,7 +264,7 @@ index 28349477..c25476a9 100644
 @@ -642,6 +657,26 @@ mod tests {
          );
      }
- 
+
 +    #[test]
 +    fn ies_seal_seed_is_set_on_the_request_and_the_transaction_args() {
 +        let seed = IesSealSeed::new([7; 32]);
@@ -300,7 +300,7 @@ index 0d954462..03e19b4b 100644
 +  // An absent value means that the request has no seed.
 +  .transaction.IesSealSeed ies_seal_seed = 13;
  }
- 
+
  // Auth args that the executing client passes to the auth procedure of the account.
 diff --git a/crates/proto/src/transaction.rs b/crates/proto/src/transaction.rs
 index 83990f09..12b7d793 100644
@@ -320,7 +320,7 @@ index 83990f09..12b7d793 100644
              account_code_upgrade: self.account_code_upgrade().map(Into::into),
 +            ies_seal_seed: self.ies_seal_seed().map(Into::into),
          };
- 
+
          Self::Message {
 @@ -282,6 +284,8 @@ fn decode_transaction_request_v1(
          .account_code_upgrade
@@ -328,7 +328,7 @@ index 83990f09..12b7d793 100644
          .transpose()?;
 +    let ies_seal_seed: Option<IesSealSeed> =
 +        request.ies_seal_seed.map(DecodeMessageExt::decode_and_verify).transpose()?;
- 
+
      // BUILDING
      // ----------------------------------------------------------------------------------------
 @@ -324,6 +328,9 @@ fn decode_transaction_request_v1(
@@ -338,7 +338,7 @@ index 83990f09..12b7d793 100644
 +    if let Some(ies_seal_seed) = ies_seal_seed {
 +        builder = builder.ies_seal_seed(ies_seal_seed);
 +    }
- 
+
      let mut transaction_request =
          builder.build().map_err(|err| ProtoDecodeError::InvalidValue(err.to_string()))?;
 @@ -924,6 +931,7 @@ mod tests {
@@ -356,10 +356,10 @@ index 83990f09..12b7d793 100644
 +            .ies_seal_seed(IesSealSeed::new([7; 32]))
              .build()
              .unwrap();
- 
+
          assert_eq!(decode::<TransactionRequest>(&encode(&request)).unwrap(), request);
      }
- 
+
 +    /// The IES seal seed of a request is present after a round trip, and a request without a seed
 +    /// has no seed after a round trip.
 +    #[test]
@@ -383,7 +383,7 @@ index 21e8144d..4a1029d4 100644
 --- a/crates/rust-client/src/store/data_store/mod.rs
 +++ b/crates/rust-client/src/store/data_store/mod.rs
 @@ -574,6 +574,13 @@ impl DataStore for ClientDataStore {
- 
+
      /// Returns the [`NoteScript`] for the given script root from the registered session scripts,
      /// the store, or alternatively fetching it from the RPC if not available locally.
 +    async fn get_mast_forest(
@@ -403,7 +403,7 @@ index 8ef9add8..b3e9cce0 100644
 @@ -458,6 +458,13 @@ impl DataStore for InMemoryBatchDataStore {
          self.inner.get_foreign_account_inputs(foreign_account_id, ref_block).await
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,

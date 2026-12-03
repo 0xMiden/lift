@@ -123,7 +123,7 @@ index b2e3c77..80bac05 100644
    "bin/funding-service",
 @@ -62,15 +62,15 @@ miden-node-tracing-macro    = { path = "crates/tracing-macro", version = "0.18.3
  miden-node-utils            = { path = "crates/utils", version = "0.18.3" }
- 
+
  # miden-protocol dependencies. These should be updated in sync.
 -miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
@@ -143,7 +143,7 @@ index b2e3c77..80bac05 100644
 +miden-tx = { default-features = false, path = "deps/protocol/crates/miden-tx" }
 +miden-tx-batch = { path = "deps/protocol/crates/miden-tx-batch" }
 +miden-usdcx = { path = "deps/protocol/crates/miden-usdcx" }
- 
+
  # Other miden dependencies. These should align with those expected by miden-protocol.
  miden-crypto    = { version = "=1.0.0-rc.1" }
 diff --git a/Dockerfile b/Dockerfile
@@ -165,7 +165,7 @@ index 6f1dc63..e9a5bc6 100644
 @@ -583,6 +583,13 @@ impl DataStore for BenchmarkDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -183,7 +183,7 @@ index 6056f01..0d25dd4 100644
 @@ -212,6 +212,13 @@ impl DataStore for InMemoryDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -201,7 +201,7 @@ index df7c72b..c80be3c 100644
 @@ -515,6 +515,13 @@ impl DataStore for DriverDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -219,7 +219,7 @@ index bee67af..9530307 100644
 @@ -1333,6 +1333,13 @@ impl DataStore for MonitorDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -237,7 +237,7 @@ index 062cf74..868f1c7 100644
 @@ -966,6 +966,13 @@ impl DataStore for NtxDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -255,7 +255,7 @@ index 92cc007..3bdaaa6 100644
 @@ -167,6 +167,13 @@ impl DataStore for TransactionInputsDataStore {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -273,7 +273,7 @@ index 0b6ec4e..a77656c 100644
 @@ -285,6 +285,13 @@ impl DataStore for FeeCollectorDataStore<'_> {
          async move { Ok(Vec::new()) }
      }
- 
+
 +    async fn get_mast_forest(
 +        &self,
 +        procedure_root: ProcedureRoot,
@@ -296,11 +296,11 @@ index d3845ae..319dd3b 100644
 -    miden_protocol::note::Nullifier,
      miden_protocol::Word,
  );
- 
+
 @@ -392,6 +390,30 @@ impl FromSqlValue for TransactionId {
      }
  }
- 
+
 +impl ToSqlValue for miden_protocol::note::NoteId {
 +    fn to_sql_value(&self) -> DbValue {
 +        self.as_word().to_sql_value()
@@ -334,10 +334,10 @@ index a182947..beb0c39 100644
 +++ b/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
 @@ -34,7 +34,7 @@ impl Paginated for NullifiersPaged {
          let limit = i64::try_from(self.page_size.get() + 1).expect("page size fits within i64");
- 
+
          let nullifiers =
 -            tx.query(SQL, &[&limit, &key_cursor(next.as_ref())], nullifier_info_from_row)?;
 +            tx.query(SQL, &[&limit, &key_cursor(next.map(|n|n.as_word()).as_ref())], nullifier_info_from_row)?;
- 
+
          Ok(Page::from_overflow(nullifiers, self.page_size, |info| Some(info.nullifier)))
      }
