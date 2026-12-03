@@ -2,7 +2,6 @@ FROM rust:1.99.1-bookworm AS build
 ARG CARGO_BUILD_JOBS=1
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY .cargo ./.cargo
 COPY deps/protocol ./deps/protocol
 COPY deps/client-credit.patch ./deps/client-credit.patch
 COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh

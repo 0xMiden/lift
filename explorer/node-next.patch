@@ -1,8 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index b024ff8..e0b88e5 100644
+index b024ff8..65245f7 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -10,18 +10,19 @@ repository = "https://github.com/gateway-fm/midenscan-indexer"
+@@ -10,18 +10,27 @@ repository = "https://github.com/gateway-fm/midenscan-indexer"
  [dependencies]
  tokio = { version = "1", features = ["full"] }
 -miden-node-proto = { git = "https://github.com/0xMiden/miden-node", tag = "v0.18.0" }
@@ -28,6 +28,14 @@ index b024ff8..e0b88e5 100644
 +prometheus = "0.13"
 +[workspace]
 +exclude = ["deps/protocol"]
++
++[patch."https://github.com/0xMiden/protocol"]
++miden-objects = { path = "deps/protocol/crates/miden-objects" }
++miden-protobuf = { path = "deps/protocol/crates/miden-protobuf" }
++miden-protobuf-derive = { path = "deps/protocol/crates/miden-protobuf-derive" }
++miden-protocol = { path = "deps/protocol/crates/miden-protocol" }
++miden-protocol-build-utils = { path = "deps/protocol/crates/miden-protocol-build-utils" }
++miden-standards = { path = "deps/protocol/crates/miden-standards" }
 diff --git a/src/http/health.rs b/src/http/health.rs
 index f367d6e..c0673b0 100644
 --- a/src/http/health.rs

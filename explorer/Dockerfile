@@ -5,7 +5,6 @@ ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d
 WORKDIR /src
 # node-next.patch changes gateway-fm/midenscan-indexer, whose LICENSE goes into the image below,
 # to decode the blocks of the node revision this repository pins.
-COPY .cargo .cargo
 COPY deps/protocol deps/protocol
 COPY explorer/node-next.patch explorer/Cargo.lock /tmp/
 RUN git apply /tmp/node-next.patch && cp /tmp/Cargo.lock Cargo.lock

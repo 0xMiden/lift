@@ -8,8 +8,6 @@
 !verification/
 !verification/atomic-ccb/
 !verification/atomic-ccb/**
-!.cargo/
-!.cargo/config.toml
 !deps/
 !deps/protocol/
 !deps/protocol/**
