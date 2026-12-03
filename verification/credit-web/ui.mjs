@@ -6,6 +6,7 @@
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { proofWaitSeconds } from "./proof-wait.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
 const [base, out] = process.argv.slice(2);
@@ -61,7 +62,7 @@ const click = (label, values = {}, loan) => js(`(() => {
 // Click once the button is there and enabled. One step runs at a time for all desks, and an
 // account may be claiming by itself just now, which disables every button for a few seconds.
 const press = async (label, values, loan) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     const done = await click(label, values, loan);
     if (done === "clicked") return "clicked " + label;
     await sleep(1000);
@@ -70,7 +71,7 @@ const press = async (label, values, loan) => {
 };
 // Wait on the open page, which reloads itself, until its text matches.
 const until = async (what, pattern, read = text) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if (pattern.test(await read())) { console.log("ok   " + what); return; }
     await sleep(1000);
   }

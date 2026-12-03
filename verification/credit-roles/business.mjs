@@ -16,6 +16,7 @@
 // password in the environment, as for ui.mjs.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
@@ -125,7 +126,7 @@ const click = (label, values = {}, loan = null, row = null) => js(`(() => {
   return "clicked " + ${JSON.stringify(label)};
 })()`);
 const press = async (label, values, loan, row) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     const done = await click(label, values, loan, row);
     if (done.startsWith("clicked")) {
       console.log("     " + done);
@@ -137,7 +138,7 @@ const press = async (label, values, loan, row) => {
 };
 // Wait on the open page, which reloads itself, until its text matches. While it waits, the
 // page shows a step settling, which is read against the banned words too.
-const until = async (what, pattern, seconds = 300) => {
+const until = async (what, pattern, seconds = proofWaitSeconds) => {
   let settling = false;
   for (let i = 0; i < seconds; i++) {
     const page = await text();
@@ -158,7 +159,7 @@ const chooseTab = async (label) => {
 const loanCard = (principal) => js(`[...document.querySelectorAll(".record")].findLast((card) =>
   [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.innerText ?? ""`);
 const untilCard = async (what, principal, pattern) => {
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
@@ -243,7 +244,7 @@ try {
   await clean("with the supervisory view open");
   await shot("authority");
   await open("borrower");
-  for (let i = 0; i < 300 && (await amount()) < held + interest; i++) await sleep(1000);
+  for (let i = 0; i < proofWaitSeconds && (await amount()) < held + interest; i++) await sleep(1000);
   expect("the borrower's account accepted the interest by itself", (await amount()) >= held + interest);
   await press("Repay", {}, principal);
   await until("the borrower repaid", /Repay: done\./);
@@ -278,7 +279,7 @@ try {
     await press("Issue", { amount: "5", target: "holder" });
     await until("the issuer issued the account something to spend", /Issue: done\. 5 stablecoins issued to Company B/);
     await open("holder");
-    for (let i = 0; i < 300 && (await available()) < 1; i++) await sleep(1000);
+    for (let i = 0; i < proofWaitSeconds && (await available()) < 1; i++) await sleep(1000);
     expect("the account accepted it by itself and can spend it", (await available()) >= 1);
   }
   await clean("with held and available amounts");

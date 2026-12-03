@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
+import { proofWaitSeconds } from "./proof-wait.mjs";
 
 export function readIssuanceCard(js) {
   return js(`(() => {
@@ -18,7 +19,7 @@ export function readIssuanceCard(js) {
 }
 
 export async function verifyNewIssuanceCard(js, previous) {
-  for (let attempt = 0; attempt < 240; attempt++) {
+  for (let attempt = 0; attempt < proofWaitSeconds; attempt++) {
     const card = await readIssuanceCard(js);
     if (card && card.step > (previous?.step ?? 0)) {
       assert.deepEqual(card.cards, ["own"], "SCD must sign a single issuance transaction");

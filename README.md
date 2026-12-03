@@ -455,6 +455,8 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 `./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. The role isolation check also inspects raw offers, saved state and each fund’s API.
 
+The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
+
 The credit view regression tests render the production frontend against local state fixtures. Run them from the repository root.
 
 ```sh

@@ -26,6 +26,7 @@ import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "../credit-web/issuance-card.mjs";
 
@@ -338,7 +339,7 @@ const click = (label, values = {}, row = null, loan = null) => js(`(() => {
 // Click once the button is there and enabled: a desk enables a step when its role has seen
 // what the step needs and no other step of the role is running.
 const press = async (label, values, row, loan) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     const done = await click(label, values, row, loan);
     if (done.startsWith("clicked")) {
       console.log("     " + done);
@@ -366,7 +367,7 @@ const restrictions = () => js(`(() => {
 })()`);
 const untilRestrictions = async (what, test) => {
   let shown;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     shown = await restrictions();
     if (test(shown)) return console.log("ok   " + what);
     await sleep(1000);
@@ -374,14 +375,14 @@ const untilRestrictions = async (what, test) => {
   throw new Error("timed out: " + what + "\n" + JSON.stringify(shown));
 };
 const untilAmount = async (what, wanted) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if ((await amount()) === wanted) return console.log("ok   " + what);
     await sleep(1000);
   }
   throw new Error(`timed out: ${what}: the desk shows ${await amount()}, not ${wanted}`);
 };
 // Wait on the open page, which reloads itself, until its text matches.
-const until = async (what, pattern, seconds = 240, row) => {
+const until = async (what, pattern, seconds = proofWaitSeconds, row) => {
   for (let i = 0; i < seconds; i++) {
     if (pattern.test(await text(row))) { console.log("ok   " + what); return; }
     await sleep(1000);
@@ -396,7 +397,7 @@ const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledg
 }))`);
 const untilLedger = async (what, test) => {
   let rows;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     rows = await ledger();
     try { if (test(rows)) { console.log("ok   " + what); return rows; } } catch {}
     await sleep(1000);
@@ -406,7 +407,7 @@ const untilLedger = async (what, test) => {
 const loanCard = (principal, property = "innerText") => js(`[...document.querySelectorAll(".record")].findLast((card) =>
   [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.[${JSON.stringify(property)}] ?? ""`);
 const untilCard = async (what, principal, pattern) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
@@ -429,7 +430,7 @@ const cards = (code) => js(`(() => {
 })()`);
 const untilCards = async (what, code, test) => {
   let found;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     found = await cards(code);
     try { if (found && test(found)) { console.log("ok   " + what); return found; } } catch {}
     await sleep(1000);
@@ -457,7 +458,7 @@ const tabs = () => js(`(() => {
 })()`);
 const untilTabs = async (what, test) => {
   let current;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     current = await tabs();
     if (test(current.counts)) { console.log("ok   " + what); return current.counts; }
     await sleep(1000);
