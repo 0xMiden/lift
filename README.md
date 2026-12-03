@@ -1,4 +1,15 @@
-# LIFT · Atomic CCB issuance
+# LIFT · Credit issuance
+
+The borrower authorizes the loan on-chain, the fund reserves the principal, and SCD signs one transaction to deliver the bond and pay the borrower. Start the seven isolated role desks and the shared demo in the `lift-credit-v2` Compose project.
+
+```sh
+./scripts/credit-v2 build-node    # once for this protocol revision
+make demo
+```
+
+Open the SCD desk to propose terms, or use the shared demo to walk between roles. [SCD desk](http://localhost:3221) · [Shared demo](http://localhost:3210) · [Credit walkthrough](#credit-issuance-on-the-network)
+
+## Older atomic CCB demo
 
 This executable demonstrates a primary loan of 1,000 BRL. In a single Miden transaction, the SCD's NFT faucet consumes the FIDC's reserve, pays the debtor and mints the CCB into a note for the FIDC. The two wallets can claim their notes independently. [LIFT scope and kickoff](https://midengroup.slack.com/archives/C0CFQ5R27K2/p1794574051225069)
 
@@ -9,10 +20,8 @@ git submodule update --init deps/protocol
 ./scripts/prepare-credit-sdk.sh
 ```
 
-## Run the demo
-
 ```sh
-make demo
+make ccb-demo
 ```
 
 Compose starts the FIDC, SCD and borrower from their individual images, funds the demo wallets and registers a synthetic agreement with each backend. The runner calls their APIs and confirms the reserve, settlement and both claims against public Miden RPC. A second loan exercises borrower rejection. Run `make roles-check roles-messages-check` to check volume isolation and API authentication. [Participant APIs](#settle-and-claim-through-the-apis)

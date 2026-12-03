@@ -17,7 +17,7 @@ PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
 
-.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
+.PHONY: up ccb-up demo ccb-demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
 
 $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
@@ -27,7 +27,10 @@ network-demo: BUILD_EXPLORER = --build
 up ccb-up network-demo: $(TOKEN)
 	@$(NETWORK) up --detach --wait --wait-timeout 420 $(BUILD_EXPLORER) $(SERVICES)
 
-demo: roles-up
+demo:
+	@./scripts/credit-v2 -j1 credit-roles-up credit-web-up
+
+ccb-demo: roles-up
 	@$(MAKE) roles-settlement-check
 
 setup: $(TOKEN)
