@@ -13,7 +13,9 @@ export LIFT_NODE_DIR="${LIFT_NODE_DIR:-$root/.drex/credit-v2/node-cb483a65e9ad45
 export MIDEN_NODE_IMAGE="$ROLE_PROJECT-node" MIDEN_VALIDATOR_IMAGE="$ROLE_PROJECT-validator"
 export MIDEN_GENESIS_IMAGE="$ROLE_PROJECT-genesis" MIDEN_NTX_BUILDER_IMAGE="$ROLE_PROJECT-ntx-builder"
 export MIDEN_REMOTE_PROVER_IMAGE="$ROLE_PROJECT-remote-prover"
-# A cold proof on a laptop can outlast the builder's default ten-second RPC deadline.
+# Allow a cold local proof and its verification by the sequencer and validators.
+export MIDEN_NODE_RPC_GRPC_TIMEOUT="${MIDEN_NODE_RPC_GRPC_TIMEOUT:-90s}"
+export MIDEN_NODE_NTX_BUILDER_RPC_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_RPC_TIMEOUT:-90s}"
 export MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT:-240s}"
 export MIDEN_PROVER_TIMEOUT="${MIDEN_PROVER_TIMEOUT:-240s}"
 export MIDEN_PROVER_CAPACITY="${MIDEN_PROVER_CAPACITY:-4}"
