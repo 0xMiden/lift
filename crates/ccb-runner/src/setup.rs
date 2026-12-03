@@ -238,7 +238,7 @@ pub fn seed_request(
         .own_output_notes(outputs.iter().cloned())
         .foreign_accounts(policy_faucets(notes, account)?);
     if !outputs.is_empty() {
-        // Minting BRL encrypts each private note's details to the issuer.
+        // An outgoing third-party asset may invoke its issuer's encrypted transfer policy.
         request = request.ies_seal_seed(fresh_seal_seed());
     }
     Ok(request.build()?)
