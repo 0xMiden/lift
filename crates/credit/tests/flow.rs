@@ -701,3 +701,95 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     )?);
     Ok(())
 }
+
+/// The application builders must agree with the two standard note scripts. In particular, the
+/// borrower's precomputed principal note changes its ID when the stablecoin policy attaches it.
+#[tokio::test]
+async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Result<()> {
+    use drex_credit::{faucets::create_scd_faucet, issuance::Proposal};
+    use miden_protocol::account::auth::AuthSecretKey;
+    use miden_standards::{account::auth::Approver, note::EncryptedAssetsAttachment};
+    use miden_tx::auth::BasicAuthenticator;
+
+    let mut builder = MockChain::builder().verification_base_fee(500);
+    let (stablecoin, mut cash, _) = add_stablecoin(&mut builder)?;
+    cash.set_nonce(1u32.into())?;
+    builder.add_account(cash)?;
+    let borrower = add_wallet(&mut builder)?;
+    let creditor = add_wallet(&mut builder)?;
+    let signing = AuthSecretKey::new_falcon512_eidos();
+    let tracking = SecretKey::with_rng(&mut rand::rng());
+    let mut faucet = create_scd_faucet(
+        rand::random(),
+        Approver::from(&signing.public_key()),
+        EncryptedAssetsIssuerKey::new(tracking.public_key()),
+    )?;
+    faucet.set_nonce(1u32.into())?;
+    faucet.vault_mut().add_asset(fee_asset())?;
+    let scd = faucet.id();
+    builder.add_account(faucet)?;
+    let terms = Proposal {
+        id: rand::random(),
+        faucet: scd,
+        borrower: borrower.id(),
+        cash: stablecoin.faucet_id,
+        principal: AssetAmount::new(1000)?,
+        interest_percent: 5,
+        salt: rand::random(),
+        private_seed: rand::random(),
+    };
+    let request = terms.mint_request()?;
+    let offer = terms.offer(creditor.id(), &request)?;
+    offer.validate(scd, stablecoin.faucet_id)?;
+    let escrow = offer.escrow(rand::random())?;
+    let bond = offer.bond_note(escrow.recipient().serial_num());
+    let payout = terms.loan_note()?;
+    for note in [&request, &escrow] {
+        builder.add_output_note(RawOutputNote::Full(note.clone()));
+    }
+    let mut chain = builder.build()?;
+    let issue = chain
+        .build_transaction(scd)
+        .authenticator(Some(BasicAuthenticator::new(&[signing])))
+        .native_fee_auth_args()
+        .authenticated_input_notes([request.clone(), escrow.clone()])
+        .foreign_accounts([chain.get_foreign_account_inputs(stablecoin.faucet_id)?])
+        .build()?
+        .execute()
+        .await?;
+    assert_eq!(
+        issue
+            .input_notes()
+            .iter()
+            .map(|n| n.id())
+            .collect::<Vec<_>>(),
+        [request.id(), escrow.id()]
+    );
+    let outputs = non_fee_outputs(&issue);
+    assert_eq!(outputs.len(), 2);
+    assert_eq!(outputs[0].id(), bond.id());
+    assert!(!bond.has_attachments());
+    let paid = sealed_by(&payout, &issue)?;
+    assert_eq!(outputs[1].id(), paid.id());
+    assert_ne!(payout.id(), paid.id());
+    assert!(
+        EncryptedAssetsAttachment::decrypt_and_verify_note(
+            paid.header(),
+            paid.attachments(),
+            &stablecoin.secret_key
+        )
+        .is_some()
+    );
+    commit(&mut chain, &issue)?;
+    assert_eq!(
+        chain
+            .committed_account(scd)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        AssetAmount::ZERO
+    );
+    let repayment = terms.repayment()?;
+    offer.validate_repayment(&repayment, terms.burn_serial())?;
+    assert_eq!(repayment.metadata().sender(), borrower.id());
+    Ok(())
+}
