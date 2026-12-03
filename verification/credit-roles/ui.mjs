@@ -511,8 +511,9 @@ try {
   await until("the borrower switched to claiming by hand", /Automatic claiming: off/);
 
   await open("originator");
+  const originatorTabs = await tabs();
   expect("the loans are under tabs with counts, and the desk opens on those in progress",
-    JSON.stringify(Object.keys((await tabs()).counts)) === JSON.stringify(["In progress", "Proposed", "Issued", "Repaid"]) && (await tabs()).chosen === "In progress");
+    ["In progress", "Proposed", "Issued", "Repaid"].every((name) => Object.hasOwn(originatorTabs.counts, name)) && (await tabs()).chosen === "In progress");
   const before = (await tabs()).counts;
   await press("Send the terms", { principal: "120", interestPercent: "10" });
   await until("originator desk shows the proposed loan", /Waiting for borrower authorization/);

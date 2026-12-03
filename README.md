@@ -394,21 +394,13 @@ Account IDs at the role desks open the corresponding record in a new tab. The si
 
 ### Enrolment
 
-Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <role>`): it creates its wallet, message keys and API token in its own volume and publishes its contact. A provisioner that holds the genesis distributor and no role's key funds the seven wallets in one transaction and hands every role its directory of contacts: all seven for the originator, the authority, the account holder and the recovery account, and for a fund and the borrower all but each other. The authority deploys the stablecoin faucet and the originator the bond faucet, each from its own wallet, and the authority mints the starting balances. A role and the provisioner exchange files in that role's enrolment volume, which no other role and no running backend mounts. [Enrolment](crates/ccb-runner/src/credit/web/enroll.rs)
+Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <role>`): it creates its wallet, message keys and API token in its own volume and publishes its contact. A provisioner that holds the genesis distributor and no role's key funds the seven wallets in one transaction and hands every role its directory of contacts: all seven for the originator, the authority, the account holder and the recovery account, and for a fund and the borrower all but each other. The authority deploys the stablecoin faucet and mints the starting balances. SCD’s transaction account is the public NFT faucet. Its enrollment keeps both signing and bond-tracking keys at SCD. A role and the provisioner exchange files in that role's enrolment volume, which no other role and no running backend mounts. [Enrolment](crates/ccb-runner/src/credit/web/enroll.rs)
 
 ### Messages between backends
 
 A role tells another something by `POST /messages` on the recipient's backend, with the envelope the LIFT participants use: signed with the sender's Ed25519 key and encrypted to the recipient's X25519 key, under its own domain. The envelope's tag names the kind of message and the role that claims to send it, and the signature covers the chain, the tag, the recipient's key and the payload. A backend opens an envelope only if that role may send that kind to it and the signature verifies under the key enrolled for that role. It then checks that the content is about the enrolled accounts. [Transport](crates/ccb-runner/src/credit/web/transport.rs)
 
-| Message | Accepted from | By |
-| --- | --- | --- |
-| `terms` | originator | borrower |
-| `acceptance` | borrower | originator |
-| `funding` | originator | a fund |
-| `sale-offer` | a fund | the other fund |
-| `payment` | authority (a mint), or any account holder | any other account holder, except that a fund accepts none from the borrower and the borrower none from a fund |
-
-The authority accepts no message. A fund accepts the terms from nobody, and the originator's backend does not seal them for a fund: a role seals only what it may send. The originator answers an acceptance with the `funding` message to the fund it chose, and an acceptance that arrives twice is answered twice, which the fund ignores. A role seals a message into its outbox before sending it and sends it again until the recipient acknowledges it, and a recipient applies an envelope once, so a backend that is down or in the middle of a step only delays a message.
+The sender and recipient matrix is listed under **Roles and private messages**. Each recipient checks the signed sender and message kind. Receiving the same authenticated message twice leaves one business event. A **Fund loan** confirmation places the sealed escrow in the fund’s outbox. SCD verifies it against the selected fund and private offer, then checks commitment and spend status before enabling **Issue**.
 
 ### State and restarts
 
