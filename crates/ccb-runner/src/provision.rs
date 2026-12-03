@@ -41,7 +41,7 @@ use crate::{
     reserve::read_client,
     setup::{
         FUND_BALANCE, claim_seed_notes, distribute_fees, fee_faucet, issuer_key_path,
-        load_or_create_brl_faucet, payment,
+        load_or_create_brl_faucet, mint_payment,
     },
 };
 
@@ -167,9 +167,9 @@ pub async fn run(
         unreachable!("both faucets were included in the distribution");
     };
 
-    let brl_payment = payment(
+    let brl_payment = mint_payment(
         &state.join("fidc.brl.note"),
-        brl_id,
+        brl.account(),
         fidc,
         FungibleAsset::new(brl_id, FUND_BALANCE)?,
     )?;

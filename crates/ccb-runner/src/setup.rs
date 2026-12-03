@@ -105,15 +105,15 @@ pub async fn run(rpc: &str, accounts: &Path, funding_account: &Path) -> Result<(
     })?;
 
     let brl_asset = FungibleAsset::new(brl.account().id(), FUND_BALANCE)?;
-    let fund_1_brl = payment(
+    let fund_1_brl = mint_payment(
         &state.join("fund_1.brl.note"),
-        brl.account().id(),
+        brl.account(),
         fund_1.account().id(),
         brl_asset,
     )?;
-    let fund_2_brl = payment(
+    let fund_2_brl = mint_payment(
         &state.join("fund_2.brl.note"),
-        brl.account().id(),
+        brl.account(),
         fund_2.account().id(),
         brl_asset,
     )?;
@@ -272,6 +272,22 @@ pub(crate) fn load_or_create_brl_faucet(state: &Path, label: &str) -> Result<Acc
         "this BRL faucet was created without transfer tracking. Choose a fresh directory",
     )?;
     Ok(file)
+}
+
+pub(crate) fn mint_payment(
+    path: &Path,
+    faucet: &miden_protocol::account::Account,
+    target: AccountId,
+    asset: FungibleAsset,
+) -> Result<Note> {
+    let note = payment(path, faucet.id(), target, asset)?;
+    if note.has_attachments() {
+        drex_atomic_ccb::cash::check_cash_note(&note, faucet.id())?;
+        return Ok(note);
+    }
+    let sealed = drex_atomic_ccb::cash::attach_issuer_to_mint(&note, faucet)?;
+    save(path, &sealed.to_bytes())?;
+    Ok(sealed)
 }
 
 pub(crate) fn payment(

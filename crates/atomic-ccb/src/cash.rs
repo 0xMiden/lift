@@ -112,6 +112,47 @@ pub fn same_details(note: &Note, header: &NoteHeader) -> bool {
         && note.metadata().partial_metadata() == header.metadata().partial_metadata()
 }
 
+/// A faucet's own freshly minted asset bypasses its transfer callbacks. The signing BRL
+/// issuer supplies the same encrypted details explicitly when minting a private note.
+pub fn attach_issuer_to_mint(note: &Note, faucet: &Account) -> Result<Note> {
+    use miden_protocol::crypto::ies::ecgfp5_eidos;
+    use miden_protocol::note::{NoteAttachment, NoteAttachmentContent};
+    ensure!(
+        note.metadata().sender() == faucet.id()
+            && note.metadata().is_private()
+            && note
+                .assets()
+                .iter()
+                .all(|asset| asset.faucet_id() == faucet.id()),
+        "expected a private BRL mint"
+    );
+    if note.has_attachments() {
+        check_cash_note(note, faucet.id())?;
+        return Ok(note.clone());
+    }
+    let details = EncryptedAssetsAttachment::new(
+        note.recipient().serial_num(),
+        note.script().root(),
+        note.storage().commitment(),
+        note.assets().clone(),
+    );
+    let envelope = ecgfp5_eidos::seal_with_rng(
+        &issuer_public_key(faucet)?,
+        &details.to_elements(),
+        &EncryptedAssetsAttachment::IES_CONTEXT,
+        &mut rand::rng(),
+    )?;
+    let elements = envelope.to_elements();
+    let (words, remainder) = elements.as_chunks::<4>();
+    ensure!(
+        remainder.is_empty(),
+        "encrypted mint details do not fill whole words"
+    );
+    let content = NoteAttachmentContent::new(words.iter().copied().map(Into::into).collect())?;
+    let attachment = NoteAttachment::new(EncryptedAssetsAttachment::ATTACHMENT_SCHEME, content);
+    Ok(seal(note, &NoteAttachments::new(vec![attachment])?))
+}
+
 /// A private note holding BRL carries the issuer's encrypted attachment and nothing else.
 pub fn check_cash_note(note: &Note, brl_faucet: AccountId) -> Result<()> {
     ensure!(
