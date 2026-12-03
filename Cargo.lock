@@ -1218,7 +1218,6 @@ name = "drex-atomic-ccb"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "miden-objects",
  "miden-protocol",
  "miden-standards",
  "rand 0.10.3",

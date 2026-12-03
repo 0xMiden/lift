@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-miden-objects.workspace = true
 miden-protocol.workspace = true
 miden-standards.workspace = true
 rand = "0.10"
