@@ -193,7 +193,13 @@ async function fundsBlind(when) {
   for (const fund of ["creditor", "investor"]) {
     const [status, body] = await call(fund, "/state");
     if (status !== 200) throw new Error(`${fund}: /state answered ${status}`);
-    if (body.toLowerCase().includes(bare.toLowerCase())) {
+    const own = JSON.parse(body);
+    const visible = JSON.stringify(own, function(key,value) {
+      if (key === "repaymentSender" && this.repaymentSeen) return undefined;
+      if (key === "sender" && this.script === "SWAP" && own.roles[fund].loans.some((l) => l.repaymentSender === value)) return undefined;
+      return value;
+    });
+    if (visible.toLowerCase().includes(bare.toLowerCase())) {
       throw new Error(`the ${fund}'s state holds the borrower's account ${borrower} (${when})`);
     }
     const loans = JSON.parse(body).roles[fund].loans;
@@ -204,53 +210,40 @@ async function fundsBlind(when) {
   if (!own.includes(bare)) throw new Error("the control failed: the borrower's own state lacks its account");
   console.log(`  check  no fund's state holds the borrower's account (${when})`);
 }
-/// Propose a loan at the originator's desk and take it up to the bond being issued.
 async function originate(principal, percent) {
   const before = new Set((await view("originator")).loans.map((loan) => loan.id));
-  const originator = await act("originator", "propose-loan", { principal, interestPercent: percent, borrower: "borrower", creditor: "creditor" });
+  const originator = await act("originator", "propose-loan", { principal, interestPercent: percent, borrower: "borrower" });
   const loan = originator.view.loans.find((candidate) => !before.has(candidate.id));
+  const id = {loan: loan.id};
   check("terms", [loan.principal, loan.repayment], [principal, principal + loan.interest]);
-  const id = { loan: loan.id };
-  const proposed = await until("borrower", "the terms, from the originator's message", (v) => loanOf(v, loan.id));
-  check("the borrower is shown its own account and that it has not accepted",
-    [loanOf(proposed, loan.id).borrower, loanOf(proposed, loan.id).accepted], [proposed.account, false]);
-  // A fund hears of a loan only once the borrower accepted. Give a message time to arrive,
-  // then look at everything each fund's API holds.
-  await sleep(6000);
-  for (const fund of ["creditor", "investor"]) {
-    const [, body] = await call(fund, "/state");
-    check(`the ${fund} knows nothing of the unaccepted proposal`, [Boolean(loanOf(JSON.parse(body).roles[fund], loan.id)), body.includes(loan.id)], [false, false]);
-  }
-  await refused("originator", "issue-bond", id, "has not accepted");
-  await refused("creditor", "fund-loan", id, "knows no loan");
-  await refused("investor", "fund-loan", id, "knows no loan");
-  await act("borrower", "accept-terms", id);
-  await until("originator", "the borrower's acceptance", (v) => loanOf(v, loan.id).accepted);
-  const asked = await until("creditor", "the loan, from the originator's message after the acceptance", (v) => loanOf(v, loan.id));
-  check("the fund is shown the amounts and itself as the fund",
-    [loanOf(asked, loan.id).principal, loanOf(asked, loan.id).repayment, loanOf(asked, loan.id).creditor],
-    [principal, loan.repayment, asked.account]);
-  check("the investor was not told", Boolean(loanOf(await view("investor"), loan.id)), false);
-  await fundsBlind("asked to finance the loan");
-  await refused("creditor", "fund-loan", id, "has not seen the issue note");
-  check("the originator's ledger before the bond is issued", loanOf(await view("originator"), loan.id).bond.state, "not-issued");
-  const issued = await act("originator", "issue-bond", id);
-  check("bond in the faucet's public storage", loanOf(issued.view, loan.id).bondStatus, "issued");
-  // two transactions, not atomic: the originator's, and the faucet's, which the network executed
-  const [sent, minted] = recorded("issuing the bond", issued, ["own", "network"]);
-  const mintNote = sent.outputs.find((note) => note.script === "MINT");
-  check("the MINT note is an output of the first transaction and the input of the second",
-    [mintNote?.network, minted.inputs.map((note) => note.id)], [true, [mintNote?.id]]);
-  check("the network's transaction is known as the block shows it", [minted.source, minted.account.details, minted.account.vault], ["block", "commitments", null]);
-  // the block shows the private issue note as a header, and the originator derives the note
-  check("the originator filled the issue note in itself", minted.outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived, note.script, note.noteType]), [["full", true, "SWAP", "private"]]);
-  // the faucet's fee note is consumed in the block that creates it, which then holds no more of it than the transaction's header
-  check("the network's fee note is known by its header", minted.outputs.filter((note) => note.fee).map((note) => note.known), ["header"]);
-  // the faucet minted it into a note without an attachment, which the originator derived
-  await bondIs(loan.id, "issue-note");
-  await until("creditor", "the issue note on-chain", (v) => loanOf(v, loan.id).issueNoteSeen);
+  await until("borrower", "the private proposal", (v) => loanOf(v, loan.id));
+  await refused("originator", "issue-bond", id, "unspent authorization and funded escrow");
+  const authorized = await act("borrower", "accept-terms", id);
+  const [tx] = recorded("borrower authorization", authorized, ["own"]);
+  const mint = tx.outputs.find((note) => note.script === "MINT_ON_PAYMENT");
+  check("private mint authorization", mint?.noteType, "private");
+  await until("originator", "confirmed borrower authorization", (v) => loanOf(v, loan.id)?.accepted);
+  for (const fund of ["creditor","investor"]) await refused(fund, "fund-loan", id, "knows no loan");
+  await act("originator", "offer-loan", {...id, creditor: "creditor"});
+  const offered = await until("creditor", "the selected fund received an offer", (v) => loanOf(v, loan.id)?.offered);
+  check("the fund can verify the amounts and faucet", [loanOf(offered, loan.id).principal, loanOf(offered, loan.id).creditor], [principal, offered.account]);
+  const [, fundState] = await call("creditor", "/state");
+  for (const secret of [tx.id, mint.id, mint.serial].filter(Boolean)) check("authorization identifier withheld", fundState.includes(secret), false);
+  check("other fund knows nothing about the loan", Boolean(loanOf(await view("investor"), loan.id)), false);
+  await fundsBlind("the loan offered");
   return loan;
 }
+
+async function issue(loan) {
+  const id = {loan: loan.id};
+  await until("originator", "the two committed inputs", (v) => loanOf(v, loan.id)?.escrowed);
+  const issued = await act("originator", "issue-bond", id);
+  const [tx] = recorded("atomic SCD issuance", issued, ["own"]);
+  check("authenticated inputs in protocol order", tx.inputs.map((n) => n.script), ["MINT_ON_PAYMENT", "ESCROW"]);
+  check("one private bond and one private principal", tx.outputs.filter((n) => !n.fee).map((n) => [n.script,n.noteType]), [["P2ID","private"],["P2ID","private"]]);
+  await refused("originator", "issue-bond", id, "unspent authorization and funded escrow");
+}
+
 const latestLoan = async () => (await view("originator")).loans.at(-1);
 
 for (const stage of stages) {
@@ -332,28 +325,13 @@ for (const stage of stages) {
     await hold("creditor", 1000);
     const creditor = await balance("creditor");
     const funded = await act("creditor", "fund-loan", { loan: loan.id });
-    check("creditor holds the bond", loanOf(funded.view, loan.id).holdsBond, true);
-    // one atomic transaction: it consumed the issue note, took the bond and paid the principal
-    const [filled] = recorded("funding the loan", funded, ["own"]);
-    check("the fund's transaction consumed the issue note and proved on its own desk",
-      [filled.inputs.map((note) => note.script), filled.proof.local, filled.account.details], [["SWAP"], true, "full"]);
-    check("its vault gave 1000 stablecoins and took the bond",
-      [filled.account.vault.find((change) => change.asset === "token")?.after, filled.account.vault.some((change) => change.asset === "nft" && change.before == null)],
-      [String(creditor - 1000), true]);
-    // it knows the note it paid into, whose target is behind a commitment, and not who that is
-    check("the loan note is a payment to a blinded target, with the issuer's attachment",
-      filled.outputs.filter((note) => !note.fee).map((note) => [note.known, note.script, note.noteType, note.attachments.length]), [["full", "BLINDED_PAYMENT", "private", 1]]);
-    check("creditor paid the principal", funded.view.balance, creditor - 1000);
-    await fundsBlind("the loan funded");
-    // the originator was told nothing: it reads in the block which account took the issue note
-    await bondIs(loan.id, "held", "creditor");
-    await until("borrower", "the loan note on-chain", (v) => loanOf(v, loan.id).loanNoteSeen);
-    // The fund paid a RECIPIENT whose target is behind a commitment. Not even the issuer, which
-    // opens the note, can tell whom it pays until the borrower takes it.
-    const authority = await reconcile("the funded loan", 1000);
-    check("authority's ledger: the principal is in transit and names no account",
-      [customer(authority, "borrower").inTransit, authority.totals.inTransitUnnamed, authority.movements[0].kind, authority.movements[0].to],
-      [0, 1000, "payment", null]);
+    check("no bond before Issue", loanOf(funded.view, loan.id).holdsBond, false);
+    check("principal withdrawn into escrow", funded.view.balance, creditor - loan.principal);
+    const [reservation] = recorded("reserve principal", funded, ["own"]);
+    check("escrow carries the stablecoin attachment", reservation.outputs.filter((n) => !n.fee).map((n) => [n.script,n.noteType,n.attachments.length]), [["ESCROW","private",1]]);
+    await until("originator", "the sealed escrow before restart", (v) => loanOf(v, loan.id)?.escrowed);
+    await fundsBlind("the funded escrow");
+    await reconcile("escrow before restart", loan.principal);
   }
 
   if (stage === "bond-close") {
@@ -362,13 +340,17 @@ for (const stage of stages) {
     const id = { loan: loan.id };
     // what each restarted backend saved
     const borrower = await until("borrower", "its synced state after the restart", (v) => v && !v.sync.error);
-    check("borrower kept the accepted loan and the loan note it found", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).loanNoteSeen], [true, true]);
-    check("borrower still claims by hand after its restart, and did not take the loan", [borrower.autoClaim, loanOf(borrower, loan.id).drawn], [false, false]);
-    check("originator kept the loan", loanOf(await view("originator"), loan.id).accepted, true);
-    const kept = await reconcile("the funded loan, after the authority's restart", 1000);
-    check("authority kept its ledger and goes on decrypting", [kept.tracking.decrypting, kept.totals.minted > 0, kept.totals.inTransitUnnamed], [true, true, 1000]);
-    check("originator kept its ledger: the creditor holds the bond", [(await bondIs(loan.id, "held", "creditor")).state], ["held"]);
-
+    check("borrower kept the authorization and manual claiming", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).loanNoteSeen, borrower.autoClaim], [true,false,false]);
+    await until("creditor","the reserved principal after restart", (v) => loanOf(v, loan.id)?.escrowed);
+    await reconcile("escrow after restart", loan.principal);
+    await claiming("creditor",false);
+    await issue(loan);
+    await until("creditor","the bond derived from its escrow serial", (v) => loanOf(v, loan.id)?.bondClaimable);
+    await act("creditor","claim-bond",id);
+    await claiming("creditor",true);
+    await until("borrower","the verified principal", (v) => loanOf(v, loan.id)?.loanNoteSeen);
+    await bondIs(loan.id,"held","creditor");
+    await reconcile("issued principal", loan.principal);
     const creditor = await balance("creditor");
     await hold("borrower", loan.interest);
     const before = await balance("borrower");
@@ -376,22 +358,23 @@ for (const stage of stages) {
     check("borrower holds principal plus its own", taken.view.balance, before + 1000);
     // the block of the borrower's transaction names it: now the issuer knows whom the fund paid
     const named = await reconcile("the loan taken");
-    check("authority's log: the principal went from the fund to the borrower",
+    check("authority tracks the exact principal from SCD to the borrower",
       [named.movements[0].amount, named.movements[0].from, named.movements[0].consumedBy],
-      [1000, customer(named, "creditor").account, customer(named, "borrower").account]);
+      [1000, (await view("originator")).account, customer(named, "borrower").account]);
     const repaid = await act("borrower", "repay", id);
     check("borrower paid principal plus interest", repaid.view.balance, before + 1000 - loan.repayment);
     // the repayment waits in a note that names no account: whoever holds the bond takes it
     const waiting = await reconcile("the repayment note", loan.repayment);
     check("authority's ledger: the repayment names no recipient", waiting.totals.inTransitUnnamed, loan.repayment);
     await until("creditor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
-    await fundsBlind("the repayment note found");
+    check("collecting holder learns the borrower", loanOf(await view("creditor"),loan.id).repaymentSender, (await view("borrower")).account);
     const accepted = await act("creditor", "accept-repayment", id);
-    const mine = loanOf(accepted.view, loan.id);
+    const closed = await until("creditor", "SCD burned the paid bond", (v) => loanOf(v,loan.id)?.burned);
+    const mine = loanOf(closed, loan.id);
     check("creditor no longer holds the bond, which is burned", [mine.holdsBond, mine.burned], [false, true]);
     check("the loan's stage at the fund, the borrower and the originator",
       [mine.stage, loanOf(await view("borrower"), loan.id).stage], ["repaid", "repaid"]);
-    await fundsBlind("the repayment collected");
+    check("the uninvolved fund received no repayment", loanOf(await view("investor"),loan.id)?.repaymentSender ?? null,null);
     check("creditor holds principal plus interest", accepted.view.balance, creditor + loan.repayment);
     await until("originator", "the bond burned in its faucet's public storage", (v) => loanOf(v, loan.id).bondStatus === "burned");
 
@@ -407,6 +390,21 @@ for (const stage of stages) {
     await claiming("borrower", true);
   }
 
+  if (stage === "reclaim") {
+    const loan = await originate(37, 5);
+    const id = {loan: loan.id};
+    await hold("creditor", loan.principal);
+    const balanceBefore = await balance("creditor");
+    await act("creditor","fund-loan",id);
+    await until("originator","the reserved principal", (v) => loanOf(v,loan.id)?.escrowed);
+    await act("borrower","cancel-request",id);
+    await until("creditor","SCD observed cancellation", (v) => loanOf(v,loan.id)?.cancelled);
+    await act("creditor","reclaim-escrow",id);
+    check("escrow returns the full principal",await balance("creditor"),balanceBefore);
+    await refused("originator","issue-bond",id,"unspent authorization and funded escrow");
+    await reconcile("reclaimed escrow");
+  }
+
   if (stage === "sale") {
     console.log("== sale: the creditor sells the bond before repayment (not in the protocol's test) ==");
     const loan = await originate(500, 4);
@@ -414,9 +412,10 @@ for (const stage of stages) {
     await hold("creditor", 500);
     await hold("investor", 505);
     const [creditor, investor] = [await balance("creditor"), await balance("investor")];
-    check("the loan's stage before the bond is with a fund", [loanOf(await view("originator"), loan.id).stage, loanOf(await view("creditor"), loan.id).stage], ["issued", "open"]);
+    check("the loan's stage before the bond is with a fund", [loanOf(await view("originator"), loan.id).stage, loanOf(await view("creditor"), loan.id).stage], ["proposed", "open"]);
     const owed = await balance("borrower");
     await act("creditor", "fund-loan", id);
+    await issue(loan);
     await bondIs(loan.id, "held", "creditor");
     // nobody asks the borrower: its account takes the loan note addressed to it
     const drawn = await until("borrower", "the loan taken by itself", (v, all) => loanOf(v, loan.id).drawn && !all.running);
@@ -430,6 +429,9 @@ for (const stage of stages) {
     const offered = await until("investor", "the sale offer, from the creditor's message, and the sale note on-chain", (v) => loanOf(v, loan.id)?.sale?.onChain);
     check("the investor received the amounts and the price", [loanOf(offered, loan.id).principal, loanOf(offered, loan.id).sale.price], [500, 505]);
     await fundsBlind("the bond offered to the second fund");
+    await hold("borrower", loan.repayment);
+    await act("borrower", "repay", id);
+    check("SCD waits while the sale is in flight", loanOf(await view("creditor"), loan.id).repaymentSeen, false);
     const bought = await act("investor", "buy-bond", id);
     check("investor holds the bond", loanOf(bought.view, loan.id).holdsBond, true);
     const held = await bondIs(loan.id, "held", "investor");
@@ -438,12 +440,10 @@ for (const stage of stages) {
     const paid = await claim("creditor", creditor - 500 + 505);
     check("creditor no longer holds it, and the loan is among its sold ones", [loanOf(paid, loan.id).holdsBond, loanOf(paid, loan.id).stage], [false, "sold"]);
     await refused("creditor", "accept-repayment", id, "does not hold the bond");
-    await hold("borrower", loan.repayment);
-    await act("borrower", "repay", id);
     await until("investor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
     const collected = await act("investor", "accept-repayment", id);
     check("investor collected the repayment", collected.view.balance, investor - 505 + loan.repayment);
-    await fundsBlind("the second fund collected the repayment");
+    check("the new holder alone received repayment metadata", [loanOf(collected.view,loan.id).repaymentSender, loanOf(await view("creditor"),loan.id).repaymentSender ?? null], [(await view("borrower")).account,null]);
     await until("originator", "the bond burned", (v) => loanOf(v, loan.id).bondStatus === "burned");
     await bondIs(loan.id, "burned", "investor");
     check("the originator learnt no amount", (await view("originator")).balance, null);

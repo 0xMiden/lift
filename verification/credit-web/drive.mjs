@@ -88,7 +88,12 @@ const balance = (current, role) => current.roles[role].balance;
 function fundsBlind(current, when) {
   const borrower = current.roles.borrower.account.replace(/^0x/, "");
   for (const fund of ["creditor", "investor"]) {
-    const shown = JSON.stringify(current.roles[fund]);
+    const visible = current.roles[fund];
+    const shown = JSON.stringify(visible, function(key, value) {
+      if (key === "repaymentSender" && this.repaymentSeen) return undefined;
+      if (key === "sender" && this.script === "SWAP" && visible.loans.some((l) => l.repaymentSender === value)) return undefined;
+      return value;
+    });
     if (shown.includes(borrower)) throw new Error(`the ${fund} is shown the borrower's account (${when})`);
     if (current.roles[fund].loans.some((loan) => "borrower" in loan || "accepted" in loan)) {
       throw new Error(`the ${fund} is shown a borrower or an acceptance (${when})`);
@@ -137,37 +142,46 @@ async function hold(current, role, amount) {
   await act("mint", { target: role, amount: missing });
   return act("claim", { actor: role });
 }
-/// Propose a loan and take it up to the borrower holding the principal.
+async function waitLoan(role, loan, predicate) {
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const current = await settled();
+    if (predicate(current.roles[role].loans.find((item) => item.id === loan))) return current;
+    await sleep(1500);
+  }
+  throw new Error(`timed out waiting for loan ${loan} at ${role}`);
+}
+
 async function originate(current, principal, percent) {
   const before = new Set(current.roles.originator.loans.map((loan) => loan.id));
-  current = await act("propose-loan", { principal, interestPercent: percent, borrower: "borrower", creditor: "creditor" });
-  const loan = current.roles.originator.loans.find((loan) => !before.has(loan.id));
-  check("terms", [loan.principal, loan.interest, loan.repayment], [principal, loan.interest, principal + loan.interest]);
-  const told = (state) => ["borrower", "creditor", "investor"].map((role) => state.roles[role].loans.some((l) => l.id === loan.id));
-  check("the borrower received the terms, and no fund knows of the unaccepted proposal", told(current), [true, false, false]);
-  check("the messages so far: the terms went to the borrower alone",
-    current.messages.filter((m) => m.subject === loan.id).map((m) => [m.from, m.to, m.kind]), [["originator", "borrower", "terms"]]);
-  await refused("issue-bond", { loan: loan.id }, "has not accepted");
-  await refused("fund-loan", { actor: "creditor", loan: loan.id }, "knows no loan");
-  current = await act("accept-terms", { loan: loan.id });
-  check("after the acceptance the originator told the chosen fund, and not the other", told(current), [true, true, false]);
-  check("the messages about the loan",
-    current.messages.filter((m) => m.subject === loan.id).map((m) => [m.from, m.to, m.kind]),
-    [["originator", "borrower", "terms"], ["borrower", "originator", "acceptance"], ["originator", "creditor", "funding"]]);
-  fundsBlind(current, "asked to finance the loan");
-  await refused("fund-loan", { actor: "creditor", loan: loan.id }, "has not seen the issue note");
-  current = await act("issue-bond", { loan: loan.id });
-  check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "issued");
-  // Two transactions, the second by the network. Every role shares one process here, and each
-  // is still shown only the records it would have in a process of its own.
-  const issue = current.lastResult;
-  const ofStep = (role) => current.roles[role].transactions.filter((record) => record.step === issue.id).sort((one, other) => one.seq - other.seq);
-  check("issuing the bond took two transactions, the second by the network", [issue.code, issue.shape.transactions, issue.shape.second, issue.shape.kinds], ["issue-bond.confirmed", 2, "network", ["own", "network"]]);
-  check("the originator has both records, and derived the issue note", [ofStep("originator").map((record) => record.kind), ofStep("originator")[1].outputs.filter((note) => !note.fee).map((note) => [note.known, note.derived])], [["own", "network"], [["full", true]]]);
-  check("no other role has a record of the step", ["creditor", "investor", "borrower", "authority", "holder", "recovery"].map((role) => ofStep(role).length), [0, 0, 0, 0, 0, 0]);
-  await bondIs(loan.id, "issue-note");
-  current = await hold(current, "creditor", principal);
-  return [current, loan];
+  current = await act("propose-loan", { principal, interestPercent: percent, borrower: "borrower" });
+  const loan = current.roles.originator.loans.find((entry) => !before.has(entry.id));
+  const id = { loan: loan.id };
+  check("agreed principal and interest", [loan.principal, loan.repayment], [principal, principal + loan.interest]);
+  await refused("issue-bond", id, "unspent authorization and funded escrow");
+  current = await act("accept-terms", id);
+  check("the borrower authorized on chain", current.lastResult.shape.kinds, ["own"]);
+  check("funds have not received an offer", ["creditor","investor"].map((f) => current.roles[f].loans.some((l) => l.id === loan.id)), [false,false]);
+  await waitLoan("originator", loan.id, (l) => l?.accepted);
+  current = await act("offer-loan", { ...id, creditor: "creditor" });
+  fundsBlind(current, "the offer");
+  return [await hold(current, "creditor", principal), loan];
+}
+
+async function issueAndClaim(loan) {
+  const id = { loan: loan.id };
+  await waitLoan("originator", loan.id, (l) => l?.escrowed);
+  let current = await act("issue-bond", id);
+  const step = current.lastResult;
+  const own = current.roles.originator.transactions.filter((tx) => tx.step === step.id);
+  check("one signed SCD issuance", [step.shape.kinds, own.length, own[0].account.id], [["own"], 1, current.roles.originator.account]);
+  check("issuance consumes the two notes in protocol order", own[0].inputs.map((n) => n.script), ["MINT_ON_PAYMENT", "ESCROW"]);
+  check("issuance delivers two private P2IDs", own[0].outputs.filter((n) => !n.fee).map((n) => [n.script, n.noteType]), [["P2ID","private"],["P2ID","private"]]);
+  for (const role of holders) check(`${role} has no SCD issuance card`, current.roles[role].transactions.some((tx) => tx.step === step.id), false);
+  await refused("issue-bond", id, "unspent authorization and funded escrow");
+  await waitLoan("creditor", loan.id, (l) => l?.bondClaimable || l?.holdsBond);
+  current = await act("claim-bond", { ...id, actor: "creditor" });
+  await waitLoan("borrower", loan.id, (l) => l?.loanNoteSeen);
+  return current;
 }
 
 let current = await settled();
@@ -242,31 +256,30 @@ if (stages.includes("bond")) {
   const [creditor, id] = [balance(current, "creditor"), { loan: loan.id }];
   await refused("fund-loan", { actor: "investor", ...id }, "knows no loan");
   current = await act("fund-loan", { actor: "creditor", ...id });
-  check("creditor holds the bond", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, true);
+  check("creditor reserved funds before the bond was issued", current.roles.creditor.loans.find((l) => l.id === loan.id).holdsBond, false);
   check("creditor paid the principal", balance(current, "creditor"), creditor - 1000);
   const funding = current.lastResult;
   check("funding the loan is one transaction of the fund's, which only the fund is shown",
     [funding.shape.kinds, ...["creditor", "originator", "borrower"].map((role) => current.roles[role].transactions.filter((record) => record.step === funding.id).map((record) => record.kind))],
     [["own"], ["own"], [], []]);
+  fundsBlind(current, "the escrow");
+  if (current.roles.authority.tracking.decrypting) await reconcile("the escrow", loan.principal);
+  current = await issueAndClaim(loan);
   await bondIs(loan.id, "held", "creditor");
-  fundsBlind(current, "the loan funded");
-  if (current.roles.authority.tracking.decrypting) {
-    // the fund paid a recipient whose target is behind a commitment: the issuer cannot name it
-    current = await reconcile("the funded loan", 1000);
-    check("authority's ledger: the principal is in transit and names no account",
-      [customer(current, "borrower").inTransit, current.roles.authority.totals.inTransitUnnamed], [0, 1000]);
-  }
+  if (current.roles.authority.tracking.decrypting) await reconcile("the issued principal", loan.principal);
   current = await hold(current, "borrower", loan.interest);
   const borrower = balance(current, "borrower");
   current = await act("take-loan", id);
   check("borrower holds principal plus its own", balance(current, "borrower"), borrower + 1000);
   current = await act("repay", id);
   check("borrower paid principal plus interest", balance(current, "borrower"), borrower + 1000 - loan.repayment);
+  await waitLoan("creditor", loan.id, (l) => l?.repaymentSeen);
   current = await act("accept-repayment", { actor: "creditor", ...id });
+  current = await waitLoan("creditor", loan.id, (l) => l?.burned);
   const mine = current.roles.creditor.loans.find((l) => l.id === loan.id);
   check("creditor no longer holds the bond, which is burned", [mine.holdsBond, mine.burned], [false, true]);
   check("the loan's stage at the fund and the borrower", [mine.stage, current.roles.borrower.loans.find((l) => l.id === loan.id).stage], ["repaid", "repaid"]);
-  fundsBlind(current, "the repayment collected");
+  check("only the collecting holder received the repayment sender", [mine.repaymentSender, current.roles.investor.loans.find((l) => l.id === loan.id)?.repaymentSender ?? null], [current.roles.borrower.account, null]);
   check("creditor holds principal plus interest", balance(current, "creditor"), creditor + loan.interest);
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
 
@@ -288,6 +301,7 @@ if (stages.includes("sale")) {
   current = await hold(current, "investor", 505);
   const [creditor, investor] = [balance(current, "creditor"), balance(current, "investor")];
   current = await act("fund-loan", { actor: "creditor", ...id });
+  current = await issueAndClaim(loan);
   await refused("buy-bond", { actor: "investor", ...id }, "knows no loan");
   await bondIs(loan.id, "held", "creditor");
   current = await act("offer-sale", { actor: "creditor", price: 505, ...id });
@@ -295,6 +309,10 @@ if (stages.includes("sale")) {
   await bondIs(loan.id, "offered", "creditor");
   check("the investor received the amounts and the price from the creditor", current.roles.investor.loans.find((l) => l.id === loan.id).sale.price, 505);
   fundsBlind(current, "the bond offered to the second fund");
+  current = await hold(current, "borrower", loan.interest);
+  current = await act("take-loan", id);
+  current = await act("repay", id);
+  check("repayment waits for the sale", current.roles.creditor.loans.find((l) => l.id === loan.id).repaymentSeen, false);
   current = await act("buy-bond", { actor: "investor", ...id });
   check("investor holds the bond", current.roles.investor.loans.find((l) => l.id === loan.id).holdsBond, true);
   await bondIs(loan.id, "held", "investor");
@@ -302,12 +320,11 @@ if (stages.includes("sale")) {
   current = await act("claim", { actor: "creditor" });
   check("creditor was paid the price", balance(current, "creditor"), creditor - 500 + 505);
   await refused("accept-repayment", { actor: "creditor", ...id }, "does not hold the bond");
-  current = await hold(current, "borrower", loan.interest);
-  current = await act("take-loan", id);
-  current = await act("repay", id);
+  current = await waitLoan("investor", loan.id, (l) => l?.repaymentSeen);
   current = await act("accept-repayment", { actor: "investor", ...id });
   check("investor collected the repayment", balance(current, "investor"), investor - 505 + loan.repayment);
-  fundsBlind(current, "the second fund collected the repayment");
+  check("the buyer alone receives repayment metadata", [current.roles.investor.loans.find((l) => l.id === loan.id).repaymentSender, current.roles.creditor.loans.find((l) => l.id === loan.id).repaymentSender ?? null], [current.roles.borrower.account, null]);
+  current = await waitLoan("originator", loan.id, (l) => l?.bondStatus === "burned");
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
   await bondIs(loan.id, "burned", "investor");
   if (current.roles.authority.tracking.decrypting) await reconcile("the sold and repaid loan");

@@ -2,7 +2,7 @@
 # Run with the same Compose command, project and files as credit-roles-up.
 #
 # Drives every role's API with that role's own token through the protocol test's scenarios and
-# a secondary sale, restarts three backends in the middle of a loan and continues it, and shows
+# a secondary sale, restarts four backends after funding and before issuance and continues it, and shows
 # that the backends reject messages a role may not send.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,8 +26,8 @@ drive() {
 drive setup tracking bond-open
 
 echo "== restart: the borrower's, the originator's and the issuer's backends, in the middle of a loan =="
-"$@" restart credit-borrower credit-originator credit-authority
-"$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-authority
+"$@" restart credit-borrower credit-originator credit-creditor credit-authority
+"$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-creditor credit-authority
 drive bond-close
 
 echo "== forgery: a backend rejects a message its sender may not send, and a fund and the borrower have no channel =="
@@ -38,5 +38,5 @@ for role in holder investor creditor borrower; do
     "$@" exec -T "credit-$role" drex-credit-role check-forgery "$role" --state "/var/lib/lift/credit-roles/$role"
 done
 
-drive sale confiscation
+drive reclaim sale confiscation
 echo "passed: all stages"
