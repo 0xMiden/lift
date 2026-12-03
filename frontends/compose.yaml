@@ -95,4 +95,4 @@ services:
       MIDENSCAN_URL:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
-    ports: ["127.0.0.1:3110:3000"]
+    ports: ["127.0.0.1:${CREDIT_WEB_PORT:-3110}:3000"]

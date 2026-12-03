@@ -91,7 +91,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-originator]
-    ports: ["127.0.0.1:3121:3000"]
+    ports: ["127.0.0.1:${CREDIT_ORIGINATOR_PORT:-3121}:3000"]
     volumes:
       - credit-originator-token:/run/credit-token:ro
 
@@ -122,7 +122,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-creditor]
-    ports: ["127.0.0.1:3122:3000"]
+    ports: ["127.0.0.1:${CREDIT_CREDITOR_PORT:-3122}:3000"]
     volumes:
       - credit-creditor-token:/run/credit-token:ro
 
@@ -153,7 +153,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-investor]
-    ports: ["127.0.0.1:3123:3000"]
+    ports: ["127.0.0.1:${CREDIT_INVESTOR_PORT:-3123}:3000"]
     volumes:
       - credit-investor-token:/run/credit-token:ro
 
@@ -184,7 +184,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-borrower]
-    ports: ["127.0.0.1:3124:3000"]
+    ports: ["127.0.0.1:${CREDIT_BORROWER_PORT:-3124}:3000"]
     volumes:
       - credit-borrower-token:/run/credit-token:ro
 
@@ -215,7 +215,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-authority]
-    ports: ["127.0.0.1:3125:3000"]
+    ports: ["127.0.0.1:${CREDIT_AUTHORITY_PORT:-3125}:3000"]
     volumes:
       - credit-authority-token:/run/credit-token:ro
 
@@ -246,7 +246,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-holder]
-    ports: ["127.0.0.1:3126:3000"]
+    ports: ["127.0.0.1:${CREDIT_HOLDER_PORT:-3126}:3000"]
     volumes:
       - credit-holder-token:/run/credit-token:ro
 
@@ -277,7 +277,7 @@ services:
       CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
       CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
     networks: [credit-desk-recovery]
-    ports: ["127.0.0.1:3128:3000"]
+    ports: ["127.0.0.1:${CREDIT_RECOVERY_PORT:-3128}:3000"]
     volumes:
       - credit-recovery-token:/run/credit-token:ro
 

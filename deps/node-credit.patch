@@ -1,3 +1,15 @@
+diff --git a/.dockerignore b/.dockerignore
+index fe89e6c..cb9b9c9 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -39,3 +39,7 @@ genesis.dat
+ miden-store.*
+ store.*
+ /rust-toolchain.toml
++
++!deps/
++!deps/protocol/
++!deps/protocol/**
 diff --git a/Cargo.lock b/Cargo.lock
 index 121b119..c68699f 100644
 --- a/Cargo.lock
@@ -99,9 +111,16 @@ index 121b119..c68699f 100644
   "bon",
   "miden-assembly",
 diff --git a/Cargo.toml b/Cargo.toml
-index b2e3c77..0b98db2 100644
+index b2e3c77..80bac05 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
+@@ -1,5 +1,5 @@
+ [workspace]
+-exclude = ["xtask"]
++exclude = ["xtask", "deps/protocol"]
+ members = [
+   "bin/benchmark",
+   "bin/funding-service",
 @@ -62,15 +62,15 @@ miden-node-tracing-macro    = { path = "crates/tracing-macro", version = "0.18.3
  miden-node-utils            = { path = "crates/utils", version = "0.18.3" }
  
@@ -115,18 +134,30 @@ index b2e3c77..0b98db2 100644
 -miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-+miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-block-prover = { path = "deps/protocol/crates/miden-block-prover" }
++miden-objects = { path = "deps/protocol/crates/miden-objects" }
++miden-protobuf = { path = "deps/protocol/crates/miden-protobuf" }
++miden-protocol = { default-features = false, path = "deps/protocol/crates/miden-protocol" }
++miden-standards = { path = "deps/protocol/crates/miden-standards" }
++miden-testing = { path = "deps/protocol/crates/miden-testing" }
++miden-tx = { default-features = false, path = "deps/protocol/crates/miden-tx" }
++miden-tx-batch = { path = "deps/protocol/crates/miden-tx-batch" }
++miden-usdcx = { path = "deps/protocol/crates/miden-usdcx" }
  
  # Other miden dependencies. These should align with those expected by miden-protocol.
  miden-crypto    = { version = "=1.0.0-rc.1" }
+diff --git a/Dockerfile b/Dockerfile
+index c68b6de..17ce635 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -38,6 +38,7 @@ COPY Cargo.toml Cargo.lock ./
+ COPY .cargo/config.toml .cargo/config.toml
+ COPY bin/ bin/
+ COPY crates/ crates/
++COPY deps/protocol/ deps/protocol/
+ COPY proto/ proto/
+ # Cargo loads each workspace member before it selects the requested binaries.
+ COPY xtask/Cargo.toml xtask/Cargo.toml
 diff --git a/bin/benchmark/src/create_proofs.rs b/bin/benchmark/src/create_proofs.rs
 index 6f1dc63..e9a5bc6 100644
 --- a/bin/benchmark/src/create_proofs.rs

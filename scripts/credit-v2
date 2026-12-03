@@ -1,0 +1,27 @@
+#!/bin/sh
+# A separate local network, application project, token, wallets and demo entry points.
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+export ROLE_PROJECT=lift-credit-v2 ROLE_DIR="$root/.drex/credit-v2/roles" ROLE_RPC_PORT=57494
+export CREDIT_WEB_PORT=3210 MIDENSCAN_URL=http://explorer.localhost:3227
+export CREDIT_ORIGINATOR_PORT=3221 CREDIT_CREDITOR_PORT=3222 CREDIT_INVESTOR_PORT=3223 CREDIT_BORROWER_PORT=3224
+export CREDIT_AUTHORITY_PORT=3225 CREDIT_HOLDER_PORT=3226 CREDIT_EXPLORER_PORT=3227 CREDIT_RECOVERY_PORT=3228
+export LIFT_NODE_DIR="${LIFT_NODE_DIR:-$root/.drex/credit-v2/node-cb483a65e9ad45cdfe5a1297fb2c8b779ede3053}"
+export MIDEN_NODE_IMAGE="$ROLE_PROJECT-node" MIDEN_VALIDATOR_IMAGE="$ROLE_PROJECT-validator"
+export MIDEN_GENESIS_IMAGE="$ROLE_PROJECT-genesis" MIDEN_NTX_BUILDER_IMAGE="$ROLE_PROJECT-ntx-builder"
+export MIDEN_REMOTE_PROVER_IMAGE="$ROLE_PROJECT-remote-prover"
+git submodule update --init deps/protocol
+./scripts/prepare-credit-sdk.sh
+./scripts/prepare-credit-node.sh "$LIFT_NODE_DIR"
+if [ "${1:-}" = build-node ]; then
+    for spec in 'node 57291' 'validator 50101' 'genesis 0' 'ntx-builder 50301' 'remote-prover 50051'; do
+        name=${spec% *}
+        port=${spec#* }
+        target=runtime
+        if [ "$name" = genesis ]; then target=runtime-tool; fi
+        docker build --target "$target" --build-arg "BIN=miden-$name" --build-arg "PORT=$port" -t "$ROLE_PROJECT-$name" "$LIFT_NODE_DIR"
+    done
+else
+    exec make "$@"
+fi

@@ -61,7 +61,7 @@ x-bootstrap: &bootstrap
 services:
   # Serve the explorer for this project on the former Network desk's loopback port.
   router:
-    ports: !override ["127.0.0.1:3127:80"]
+    ports: !override ["127.0.0.1:${CREDIT_EXPLORER_PORT:-3127}:80"]
     configs:
       - source: caddy-explorer-redirect
         target: /etc/caddy/routes/explorer-redirect.caddy
@@ -72,7 +72,7 @@ services:
   explorer-backend:
     ports: !reset []
     environment:
-      CORS_ALLOWED_ORIGINS: http://explorer.localhost:3127
+      CORS_ALLOWED_ORIGINS: http://explorer.localhost:${CREDIT_EXPLORER_PORT:-3127}
   explorer-indexer:
     environment:
       RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
@@ -288,7 +288,7 @@ configs:
   caddy-explorer-redirect:
     content: |
       http://localhost, http://127.0.0.1 {
-        redir http://explorer.localhost:3127{uri} 302
+        redir http://explorer.localhost:${CREDIT_EXPLORER_PORT:-3127}{uri} 302
       }
 
 volumes:

@@ -2,8 +2,8 @@
 # Build the demo node from its pinned RPC revision and Marti's protocol revision.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-node_dir=${1:-"$root/.drex/credit-v2/node"}
 node_rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053
+node_dir=${1:-"$root/.drex/credit-v2/node-$node_rev"}
 patch="$root/deps/node-credit.patch"
 if [ ! -e "$node_dir/.git" ]; then
     mkdir -p "$node_dir"
@@ -15,3 +15,17 @@ test "$(git -C "$node_dir" rev-parse HEAD)" = "$node_rev"
 if ! git -C "$node_dir" apply --reverse --check "$patch" 2>/dev/null; then
     git -C "$node_dir" apply "$patch"
 fi
+protocol_rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1
+test "$(git -C "$root/deps/protocol" rev-parse HEAD)" = "$protocol_rev"
+vendor="$node_dir/deps/protocol"
+if [ ! -d "$vendor" ]; then
+    mkdir -p "$node_dir/deps"
+    unpack=$(mktemp -d "$node_dir/deps/.protocol.XXXXXX")
+    trap 'rm -rf "$unpack"' EXIT
+    git -C "$root/deps/protocol" archive --output="$unpack/source.tar" "$protocol_rev"
+    mkdir "$unpack/source"
+    tar -xf "$unpack/source.tar" -C "$unpack/source"
+    printf '%s\n' "$protocol_rev" > "$unpack/source/.lift-credit-revision"
+    mv "$unpack/source" "$vendor"
+fi
+test "$(cat "$vendor/.lift-credit-revision")" = "$protocol_rev"
