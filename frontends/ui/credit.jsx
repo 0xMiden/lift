@@ -1135,8 +1135,7 @@ function Shell({ desk, name, online, sync, seat, gated, view, query, children })
       ) : split ? (
         <footer>
           This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
-          desks through signed and encrypted messages and from the chain. Every step is a real transaction on the
-          network.{" "}
+          desks through signed and encrypted messages and from the chain.{" "}
           {locked()
             ? `One person at a time holds this desk's seat, until they leave the desk or a presenter takes it over.${durable() ? "" : " The seats are kept in memory only: restarting this desk frees its seat."}`
             : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine's loopback only."}
@@ -1144,8 +1143,7 @@ function Shell({ desk, name, online, sync, seat, gated, view, query, children })
       ) : (
         <footer>
           This is a demo. One backend process plays every party and holds all of their keys, exactly as the{" "}
-          <code>drex-credit-e2e</code> runner does. Each desk shows only what its role knows, and every step is a real
-          transaction on the network. The scenario lives in memory: restarting the backend starts a fresh one.
+          <code>drex-credit-e2e</code> runner does. Each desk shows its role’s view. Restarting resumes the active loans.
         </footer>
       )}
     </div>

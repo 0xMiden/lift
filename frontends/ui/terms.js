@@ -40,7 +40,7 @@ export function reference(id) {
 // What each desk is for. `split` is the layout with a backend per role.
 const deskAbout = {
   originator: () =>
-    `Agrees loan terms with ${names.borrower}, issues the bond (CCB) of an accepted loan, asks a fund to finance it, and follows who holds each bond.`,
+    `Agrees terms with ${names.borrower}, selects a fund after authorization, and delivers the bond and principal together once the fund reserves the money.`,
   fund: () =>
     `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. The repayment identifies its sender to the holder.`,
   investor: () =>
@@ -72,9 +72,9 @@ export const business = {
     return block == null ? "Connected" : "Connected · freshness unverified";
   },
   footerSplit:
-    "This desk runs on a system of its own, which holds only this party's credentials. It learns from the other desks through signed and encrypted messages. Every step is settled on a live network.",
+    "This desk holds its own credentials and exchanges signed, encrypted messages with other desks. Payments settle on the demo network.",
   footerSingle:
-    "This is a demo. One system plays every party and holds all of their credentials. Each desk shows only what its party knows, and every step is settled on a live network. Restarting resumes the active scenario.",
+    "One system runs all the desks and holds their credentials. Each desk shows its party’s view. Restarting resumes the active loans.",
 
   // the status line
   running: (label, seconds) => `${label}: settling… usually under a minute (${seconds}s).`,
