@@ -3,9 +3,8 @@
 // its own API with its own token. What one role does reaches another only through the chain
 // and the roles' own messages, so the script waits for it to show there.
 //
-// A fund is never told who borrows. The script reads each fund's whole state after every step
-// of a loan and fails if the borrower's account is anywhere in it, and checks that a fund
-// knows nothing of a loan the borrower has not accepted.
+// The script checks each fund's whole state for the borrower's account before repayment.
+// Once SCD forwards the repayment, its metadata identifies the borrower to the collecting fund.
 //
 // An account claims the notes addressed to it by itself unless its holder switched that off.
 // The script uses both: it switches claiming off where it looks at a note in transit.
@@ -17,7 +16,7 @@
 //
 //   CREDIT_TOKENS='{"originator":"…",…}' node drive.mjs <stage>...
 //
-// Stages: setup tracking bond-open bond-close sale confiscation. `drive.sh` runs them, and
+// Stages: setup tracking bond-open bond-close reclaim sale confiscation. `drive.sh` runs them, and
 // restarts backends between bond-open and bond-close.
 const tokens = JSON.parse(process.env.CREDIT_TOKENS);
 // On the backends' network each one is reached by its service name. CREDIT_URLS overrides that.

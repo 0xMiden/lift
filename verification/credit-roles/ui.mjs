@@ -272,7 +272,9 @@ const js = async (expression, readOnly = false) => {
 await send("Page.enable");
 const publicMode = base.includes("{desk}");
 const address = (desk) => (publicMode ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
-const explorerOrigin = new URL(publicMode ? address("network") : "http://explorer.localhost:3127").origin;
+const explorerOrigin = new URL(publicMode
+  ? address("network")
+  : process.env.MIDENSCAN_URL || "http://explorer.localhost:3127").origin;
 const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
 // Open a desk. Where a desk asks for it, sign in and take its seat. The walk keeps the seats it
