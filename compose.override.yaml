@@ -1,4 +1,7 @@
 services:
+  funding-service:
+    ports: !override
+      - "127.0.0.1:${LIFT_FUNDING_PORT:-50401}:50401"
   # Use the packaged storage key fixture instead of the live key ceremony.
   bootstrap-validator:
     environment:

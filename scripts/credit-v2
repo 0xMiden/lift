@@ -4,6 +4,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 export ROLE_PROJECT=lift-credit-v2 ROLE_DIR="$root/.drex/credit-v2/roles" ROLE_RPC_PORT=57494
+export COMPOSE_PROJECT_NAME="$ROLE_PROJECT" LIFT_DIR="$ROLE_DIR" LIFT_RPC_PORT="$ROLE_RPC_PORT" LIFT_FUNDING_PORT=58401
 export CREDIT_WEB_PORT=3210 MIDENSCAN_URL=http://explorer.localhost:3227
 export CREDIT_ORIGINATOR_PORT=3221 CREDIT_CREDITOR_PORT=3222 CREDIT_INVESTOR_PORT=3223 CREDIT_BORROWER_PORT=3224
 export CREDIT_AUTHORITY_PORT=3225 CREDIT_HOLDER_PORT=3226 CREDIT_EXPLORER_PORT=3227 CREDIT_RECOVERY_PORT=3228
@@ -23,5 +24,6 @@ if [ "${1:-}" = build-node ]; then
         docker build --target "$target" --build-arg "BIN=miden-$name" --build-arg "PORT=$port" -t "$ROLE_PROJECT-$name" "$LIFT_NODE_DIR"
     done
 else
+    if [ "$#" -eq 0 ]; then set -- credit-roles-up; fi
     exec make "$@"
 fi
