@@ -31,7 +31,7 @@ services:
       MIDEN_NODE_NTX_BUILDER_RPC_AUTH_HEADER_VALUE: ${LIFT_OPERATOR_TOKEN:?}
   # Gateway's released indexer cannot decode the node's `next` blocks.
   explorer-indexer:
-    build: { context: ./explorer }
+    build: { context: ., dockerfile: explorer/Dockerfile }
     image: ${COMPOSE_PROJECT_NAME}-midenscan-indexer
     pull_policy: never
   explorer-migration:

@@ -8,3 +8,13 @@
 !verification/
 !verification/atomic-ccb/
 !verification/atomic-ccb/**
+!.cargo/
+!.cargo/config.toml
+!deps/
+!deps/protocol/
+!deps/protocol/**
+deps/protocol/.git
+deps/protocol/target
+!explorer/
+!explorer/node-next.patch
+!explorer/Cargo.lock

@@ -1,0 +1,137 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -62,15 +62,15 @@
+ miden-node-utils            = { path = "crates/utils", version = "0.18.3" }
+
+ # miden-protocol dependencies. These should be updated in sync.
+-miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
++miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
+
+ # Other miden dependencies. These should align with those expected by miden-protocol.
+ miden-crypto    = { version = "=1.0.0-rc.1" }
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4181,7 +4181,7 @@
+ [[package]]
+ name = "miden-agglayer"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "alloy-sol-types",
+  "fs-err",
+@@ -4314,7 +4314,7 @@
+ [[package]]
+ name = "miden-block-prover"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5065,7 +5065,7 @@
+ [[package]]
+ name = "miden-objects"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-protobuf",
+  "miden-protocol",
+@@ -5167,7 +5167,7 @@
+ [[package]]
+ name = "miden-protobuf"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-protobuf-derive",
+  "proc-macro-crate",
+@@ -5180,7 +5180,7 @@
+ [[package]]
+ name = "miden-protobuf-derive"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "heck",
+  "proc-macro-crate",
+@@ -5192,7 +5192,7 @@
+ [[package]]
+ name = "miden-protocol"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bech32",
+  "bon",
+@@ -5224,7 +5224,7 @@
+ [[package]]
+ name = "miden-protocol-build-utils"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "fs-err",
+  "miden-assembly",
+@@ -5303,7 +5303,7 @@
+ [[package]]
+ name = "miden-standards"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-assembly",
+@@ -5345,7 +5345,7 @@
+ [[package]]
+ name = "miden-testing"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "anyhow",
+  "itertools 0.15.0",
+@@ -5366,7 +5366,7 @@
+ [[package]]
+ name = "miden-tx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-agglayer",
+@@ -5381,7 +5381,7 @@
+ [[package]]
+ name = "miden-tx-batch"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5393,7 +5393,7 @@
+ [[package]]
+ name = "miden-usdcx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-assembly",
