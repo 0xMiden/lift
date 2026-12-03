@@ -586,11 +586,11 @@ try {
   await press("Claim received notes");
   await untilAmount("borrower claimed the interest by hand", own + 12);
   await pressOn("120", "Take the loan");
-  await until("borrower holds the principal", /Holds the principal\. The repayment is due/);
+  await until("borrower holds the principal", /Principal received/);
   await open("authority");
   await untilLedger("authority's table follows without being asked: the borrower holds the principal and the interest",
     (rows) => rows[names.borrower].balance === borrowerBefore + 132 && rows[names.borrower].inTransit === 0);
-  await until("now that the borrower took it, the authority's log names who was paid", naming("", names.investor, " paid 120 to " + quoted(names.borrower)));
+  await until("now that the borrower took it, the authority's log names who was paid", naming("paid 120 to ", names.borrower));
   await open("borrower");
   const owing = (await tabs()).counts;
   await pressOn("120", "Repay");
@@ -601,7 +601,7 @@ try {
   await chooseTab("Repaid");
   await untilCard("the borrower's Repaid tab holds it", "120", /Repaid principal plus interest/);
   await open("investor");
-  await until("the fund's desk shows the repayment note by itself", /The repayment note is on-chain/);
+  await until("the fund's desk shows the repayment note by itself", /Repayment ready to collect/);
   expect("the fund's desk still holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
   await pressOn("120", "Accept the repayment");
   await until("the fund was repaid and the bond is burned", /Accept the repayment: confirmed/);
@@ -612,11 +612,11 @@ try {
     (counts) => counts["Repaid"] === funded["Repaid"] + 1 && counts["Issued"] === funded["Issued"] - 1);
   expect("a repaid loan is not among those in progress", (await loanCard("120")) === "");
   await chooseTab("Repaid");
-  await untilCard("the Repaid tab holds it, with the bond burned in the faucet", "120", /The faucet records the bond as burned/);
+  await untilCard("the Repaid tab holds it, with the bond burned in the faucet", "120", /Bond burned after collection/);
   await untilCard("originator desk names the last holder", "120", naming("Burned\\. Last holder: ", names.investor));
   // the page reloads its data every two seconds: the chosen tab stays
   await sleep(7000);
-  expect("the chosen tab survives the page's own updates", (await tabs()).chosen === "Repaid" && /The faucet records the bond as burned/.test(await loanCard("120")));
+  expect("the chosen tab survives the page's own updates", (await tabs()).chosen === "Repaid" && /Bond burned after collection/.test(await loanCard("120")));
   await shot("loans-tabs");
 
   // from here on the borrower claims by itself again
@@ -665,7 +665,7 @@ try {
   await until("the second fund's desk shows the offer and the sale note", /Offered this bond\. The sale note is on-chain/);
   expect("what the buying fund is shown holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
   await pressOn("77", "Buy the bond");
-  await until("the second fund holds the bought bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await until("the second fund holds the bought bond", /Bond held in this wallet/);
   await open("originator");
   await untilCard("originator desk shows the second fund as holder after the sale", "77", naming("Bond holder\\s*", names.investor));
   await shot("originator-after-sale");

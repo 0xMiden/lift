@@ -25,6 +25,26 @@ drive() {
 
 drive setup tracking bond-open
 
+# Resend the exact acknowledged escrow envelope through the sender's ordinary outbox.
+processed() {
+    "$@" exec -T credit-originator cat /var/lib/lift/credit-roles/originator/role-state.json |
+        node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0)).processed))'
+}
+before=$(processed "$@")
+"$@" exec -T credit-creditor sh -ec '
+    dir=/var/lib/lift/credit-roles/creditor/outbox
+    sent=$(ls -t "$dir"/originator-*.sent | head -1)
+    test -n "$sent"
+    replay="${sent%.sent}.env"
+    cp "$sent" "$replay"
+    for n in $(seq 1 90); do
+        if [ ! -e "$replay" ]; then test -f "$sent" && test ! -e "${sent%.sent}.rejected"; exit; fi
+        sleep 1
+    done
+    exit 1'
+test "$(processed "$@")" = "$before"
+echo "passed: duplicate escrow acknowledged once"
+
 echo "== restart: the borrower's, the originator's and the issuer's backends, in the middle of a loan =="
 "$@" restart credit-borrower credit-originator credit-creditor credit-authority
 "$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-creditor credit-authority
