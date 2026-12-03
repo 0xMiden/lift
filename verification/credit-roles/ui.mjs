@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
+import { readIssuanceCard, verifyNewIssuanceCard } from "../credit-web/issuance-card.mjs";
 
 async function checkReceipts() {
   const frontends = new URL("../../frontends/", import.meta.url);
@@ -555,8 +556,9 @@ try {
   await shot("investor");
   await open("originator");
   await untilCard("SCD can issue", "120", /Principal reserved\. Ready to issue/);
+  const previousIssuance = await readIssuanceCard(js);
   await pressOn("120","Issue");
-  await untilCards("SCD issued against both inputs", "issue-bond.confirmed", (step) => step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].consumed === 2 && step.cards[0].created >= 2);
+  await verifyNewIssuanceCard(js, previousIssuance);
   await untilCard("SCD tracks the current holder","120",naming("Bond holder\\s*", names.investor));
   await shot("originator-cards");
   const funded = (await tabs()).counts;

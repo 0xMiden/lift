@@ -174,6 +174,16 @@ credit-roles-check: $(ROLE_TOKEN)
 credit-roles-verify: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash verification/credit-roles/drive.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
 
+.PHONY: credit-browser-walks
+credit-browser-walks: CREDIT_WALK_DIR ?= $(abspath $(ROLE_DIR))/browser-walks
+credit-browser-walks: CREDIT_WEB_PORT ?= 3110
+credit-browser-walks:
+	@umask 077 && mkdir -p "$(CREDIT_WALK_DIR)/shared" "$(CREDIT_WALK_DIR)/roles"
+	node verification/credit-web/ui.mjs "http://localhost:$(CREDIT_WEB_PORT)" "$(CREDIT_WALK_DIR)/shared"
+	node verification/credit-roles/business.mjs "http://localhost:$(CREDIT_WEB_PORT)" "$(CREDIT_WALK_DIR)/shared" single
+	node verification/credit-roles/ui.mjs http://localhost "$(CREDIT_WALK_DIR)/roles"
+	node verification/credit-roles/business.mjs http://localhost "$(CREDIT_WALK_DIR)/roles"
+
 credit-roles-down: $(ROLE_TOKEN)
 	$(RETIRE_CREDIT_OBSERVER)
 	@$(CREDIT_ROLES) rm --stop --force $(addsuffix -web,$(CREDIT_BACKENDS)) $(CREDIT_BACKENDS) $(CREDIT_BOOTSTRAP)

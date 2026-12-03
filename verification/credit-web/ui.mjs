@@ -6,6 +6,7 @@
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
 const [base, out] = process.argv.slice(2);
 const port = 9347;
@@ -40,8 +41,12 @@ const shot = async (name) => {
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
 };
 // Click the enabled button with this label, after setting inputs of its form by name.
-const click = (label, values = {}) => js(`(() => {
-  const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled);
+let proposal;
+const loanText = () => js(`Array.from(document.querySelectorAll(".record")).find(card =>
+  card.querySelector(".details .identifier")?.textContent === ${JSON.stringify(proposal)})?.textContent ?? ""`);
+const click = (label, values = {}, loan) => js(`(() => {
+  const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled &&
+    (!${JSON.stringify(loan)} || b.form?.elements.namedItem("loan")?.value === ${JSON.stringify(loan)}));
   if (!button) return "no enabled button: " + ${JSON.stringify(label)};
   for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
     const input = button.form.querySelector('[name="' + name + '"]');
@@ -55,18 +60,18 @@ const click = (label, values = {}) => js(`(() => {
 })()`);
 // Click once the button is there and enabled. One step runs at a time for all desks, and an
 // account may be claiming by itself just now, which disables every button for a few seconds.
-const press = async (label, values) => {
+const press = async (label, values, loan) => {
   for (let i = 0; i < 240; i++) {
-    const done = await click(label, values);
+    const done = await click(label, values, loan);
     if (done === "clicked") return "clicked " + label;
     await sleep(1000);
   }
   throw new Error("no enabled button: " + label + "\n" + (await text()).slice(0, 1200));
 };
 // Wait on the open page, which reloads itself, until its text matches.
-const until = async (what, pattern, seconds = 240) => {
-  for (let i = 0; i < seconds; i++) {
-    if (pattern.test(await text())) { console.log("ok   " + what); return; }
+const until = async (what, pattern, read = text) => {
+  for (let i = 0; i < 240; i++) {
+    if (pattern.test(await read())) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
@@ -82,38 +87,41 @@ try {
   console.log(await press("Send the terms", { principal: "120", interestPercent: "10" }));
   await until("originator desk shows the proposed loan without a reload", /Waiting for borrower authorization/);
   expect("one more loan", ((await text()).match(/Loan and bond/g) ?? []).length === before + 1);
-  // read the buttons: the desk's list of earlier steps may name the issue of another bond
-  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Issue" && !b.disabled)`)));
+  proposal = await js(`Array.from(document.querySelectorAll(".record")).findLast(card =>
+    card.querySelector(".record-main strong")?.textContent === "120")?.querySelector(".details .identifier")?.textContent`);
+  expect("the proposal has a stable identifier", /^0x[0-9a-f]{64}$/.test(proposal));
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Issue" && b.form?.elements.namedItem("loan")?.value === ${JSON.stringify(proposal)} && !b.disabled)`)));
   await shot("originator");
 
   await open("/fund");
-  expect("the first fund does not see a loan proposed to the second", !/\b120\b/.test(await text()));
+  expect("the first fund has no proposal", !(await loanText()));
   await open("/investor");
-  expect("the fund the loan is meant for does not see it before the borrower accepted", !/\b120\b/.test(await text()));
+  expect("the second fund sees the proposal only after an offer", !(await loanText()));
   await open("/authority");
   expect("the authority desk shows no loan", /Loans and bonds known\s*None/.test(await text()) && !/Loan and bond/.test(await text()));
   await shot("authority");
 
   // the investor's desk is open while the borrower acts in another tab of the same demo
   await open("/borrower");
-  await until("borrower desk shows the proposal", /Terms ready for acceptance/);
-  console.log(await press("Accept the terms"));
-  await until("borrower desk shows the acceptance", /Loan authorized on-chain/);
+  await until("borrower desk shows the proposal", /Terms ready for acceptance/, loanText);
+  console.log(await press("Accept the terms", {}, proposal));
+  await until("borrower desk shows the acceptance", /Loan authorized on-chain/, loanText);
   await shot("borrower");
 
   await open("/originator");
-  await until("the originator received the authorization", /Authorized\. Choose a fund/);
-  await press("Offer loan",{creditor:"investor"});
+  await until("the originator received the authorization", /Authorized\. Choose a fund/, loanText);
+  await press("Offer loan", { creditor: "investor" }, proposal);
   await open("/investor");
-  await until("the second fund received the offer", /Loan offered for funding/);
-  await press("Fund the loan");
-  await until("the fund reserved the principal", /Principal reserved for issuance/);
+  await until("the second fund received the offer", /Loan offered for funding/, loanText);
+  await press("Fund the loan", {}, proposal);
+  await until("the fund reserved the principal", /Principal reserved for issuance/, loanText);
   await open("/originator");
-  await until("SCD can issue", /Principal reserved\. Ready to issue/);
-  await press("Issue");
-  await until("one atomic SCD transaction delivered the bond and principal", /Issue: confirmed[\s\S]*1 transaction · atomic/);
+  await until("SCD can issue", /Principal reserved\. Ready to issue/, loanText);
+  const previousIssuance = await readIssuanceCard(js);
+  await press("Issue", {}, proposal);
+  await verifyNewIssuanceCard(js, previousIssuance);
   await open("/investor");
-  await until("the fund received its bond", /Bond held in this wallet/);
+  await until("the fund received its bond", /Bond held in this wallet/, loanText);
   await shot("fund-funded");
   await open("/authority");
   // an authority that already decrypts stops first, so that the walk shows before and after
@@ -122,11 +130,26 @@ try {
   expect("the authority desk has no note list and no per-note button", !/Its transaction|Decrypt this note/.test(await text()));
   console.log(await press("Decrypt everything"));
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
-  // the borrower's account takes the loan note by itself, and only then can the issuer name it
   await until("authority's log names the loan payment once the borrower took it", /paid 120 to Company A \(borrower\)/);
   await until("authority's table adds up to the supply", /Adds up/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority-decrypted");
+
+  await open("/borrower");
+  await until("borrower received the principal", /Principal received/, loanText);
+  const borrowerAccount = await js('document.querySelector(".account .identifier").textContent.trim()');
+  await press("Repay", {}, proposal);
+  await until("borrower submitted repayment", /Repay: confirmed/);
+  await open("/investor");
+  await until("the fund received the sealed repayment", /Repayment ready to collect/, loanText);
+  const repayment = await loanText();
+  expect("the collecting fund sees the payer", repayment.includes("Repayment sender") && repayment.includes(borrowerAccount));
+  await press("Accept the repayment", {}, proposal);
+  await until("fund collected the repayment", /Accept the repayment: confirmed/);
+  await open("/originator");
+  await js(`Array.from(document.querySelectorAll('[role="tab"]')).find(tab => tab.textContent.startsWith("Repaid")).click()`);
+  await until("SCD burned the returned bond", /Bond burned after collection/, loanText);
+  await shot("originator-burned");
 
   await open("/network");
   expect("timeline lists the steps, with the parties' names", /issue.credit/.test(await text()));

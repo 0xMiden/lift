@@ -2,8 +2,8 @@
 // DevTools protocol, and read every desk's text against the words that view never shows
 // (banned-terms.mjs): after every step at the desk that took it, and at every desk before the
 // loan, once it is funded and once it is repaid. It also checks what the business view says
-// instead: that funding a loan is one indivisible operation, and that a bond is confirmed a
-// moment after it is requested. Needs Node 22 or later.
+// while principal is reserved, when SCD delivers the bond and principal, and at collection.
+// Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node business.mjs http://localhost <directory for screenshots>
 //
