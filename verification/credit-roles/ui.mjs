@@ -26,6 +26,7 @@ import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chromeSession } from "../credit-web/chrome.mjs";
 import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "../credit-web/issuance-card.mjs";
@@ -262,13 +263,9 @@ for (let i = 0; i < 50 && !target; i++) {
   await sleep(200);
   try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
 }
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let next = 0; const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const js = async (expression, readOnly = false) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
@@ -286,7 +283,7 @@ const open = async (desk, path = "/") => {
   await send("Page.navigate", { url: address(desk) + path + "?view=advanced" });
   await sleep(2500);
   if (!password || !(await js(`Boolean(document.querySelector('input[name="password"]'))`))) return;
-  const taken = /This desk is in use by/.test(await js("document.body.innerText"));
+  const taken = /This desk is in use by/.test(await js("document.body.innerText", true));
   if (taken && !presenter) throw new Error(`the ${desk} desk is in use: set CREDIT_PRESENTER_PASSWORD to take it over`);
   await js(`(() => {
     const form = document.querySelector('input[name="password"]').form;
@@ -301,13 +298,13 @@ const open = async (desk, path = "/") => {
   })()`);
   for (let i = 0; i < 60; i++) {
     await sleep(500);
-    if (/(At this desk|Signed in):\s*Browser walk/.test(await js("document.body.innerText"))) return sleep(1500);
+    if (/(At this desk|Signed in):\s*Browser walk/.test(await js("document.body.innerText", true))) return sleep(1500);
   }
   throw new Error(`could not sign in at the ${desk} desk`);
 };
 const text = (row) => row
-  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3, b")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
-  : js("document.body.innerText");
+  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3, b")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`, true)
+  : js("document.body.innerText", true);
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
@@ -777,5 +774,5 @@ try {
   }
   console.log("ui passed");
 } finally {
-  ws.close(); chrome.kill();
+  close(); chrome.kill();
 }

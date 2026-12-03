@@ -16,6 +16,7 @@
 // password in the environment, as for ui.mjs.
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { chromeSession } from "../credit-web/chrome.mjs";
 import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
@@ -35,13 +36,9 @@ for (let i = 0; i < 50 && !target; i++) {
   await sleep(200);
   try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
 }
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let next = 0; const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const js = async (expression, readOnly = false) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
@@ -50,7 +47,7 @@ const address = (desk) =>
   single ? `${base}/${desk}` : base.includes("{desk}") ? base.replace("{desk}", desk) + "/" : `${base}:${ports[desk]}/`;
 const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
-const text = () => js("document.body.innerText");
+const text = () => js("document.body.innerText", true);
 // What a person can read at the open desk: its text, and what its controls say on hover or to
 // a screen reader.
 const readable = async () => (await text()) + "\n" +
@@ -299,5 +296,5 @@ try {
   await sweep("once the loan is repaid");
   console.log(`business passed: ${read} readings of the desks' text, none with a banned word`);
 } finally {
-  ws.close(); chrome.kill();
+  close(); chrome.kill();
 }

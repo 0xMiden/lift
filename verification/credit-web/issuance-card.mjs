@@ -15,7 +15,7 @@ export function readIssuanceCard(js) {
         note.querySelector('summary .tx-badge')?.textContent, note.querySelector('summary .private')?.textContent
       ])
     };
-  })()`);
+  })()`, true);
 }
 
 export async function verifyNewIssuanceCard(js, previous) {

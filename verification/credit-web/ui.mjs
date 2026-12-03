@@ -6,6 +6,7 @@
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
 import { execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { chromeSession } from "./chrome.mjs";
 import { proofWaitSeconds } from "./proof-wait.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
@@ -22,13 +23,9 @@ for (let i = 0; i < 50 && !target; i++) {
   await sleep(200);
   try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
 }
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let next = 0; const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const { send, close } = chromeSession(target.webSocketDebuggerUrl);
+const js = async (expression, readOnly = false) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
@@ -36,7 +33,7 @@ await send("Page.enable");
 // The walk reads the advanced view, which it pins in the address. credit-roles/business.mjs
 // walks the business view, which is what a desk opens in.
 const open = async (path) => { await send("Page.navigate", { url: base + path + "?view=advanced" }); await sleep(2500); };
-const text = () => js("document.body.innerText");
+const text = () => js("document.body.innerText", true);
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
@@ -44,7 +41,7 @@ const shot = async (name) => {
 // Click the enabled button with this label, after setting inputs of its form by name.
 let proposal;
 const loanText = () => js(`Array.from(document.querySelectorAll(".record")).find(card =>
-  card.querySelector(".details .identifier")?.textContent === ${JSON.stringify(proposal)})?.textContent ?? ""`);
+  card.querySelector(".details .identifier")?.textContent === ${JSON.stringify(proposal)})?.textContent ?? ""`, true);
 const click = (label, values = {}, loan) => js(`(() => {
   const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled &&
     (!${JSON.stringify(loan)} || b.form?.elements.namedItem("loan")?.value === ${JSON.stringify(loan)}));
@@ -184,5 +181,5 @@ try {
   await shot("holder");
   console.log("ui passed");
 } finally {
-  ws.close(); chrome.kill();
+  close(); chrome.kill();
 }
