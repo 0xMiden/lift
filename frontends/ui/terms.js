@@ -42,9 +42,9 @@ const deskAbout = {
   originator: () =>
     `Agrees loan terms with ${names.borrower}, issues the bond (CCB) of an accepted loan, asks a fund to finance it, and follows who holds each bond.`,
   fund: () =>
-    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It is not told who borrows.`,
+    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. The repayment identifies its sender to the holder.`,
   investor: () =>
-    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It is not told who borrows.`,
+    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. The repayment identifies its sender to the holder.`,
   borrower: () => "Accepts loan terms, receives the principal and repays it with interest.",
   authority: () =>
     "Issues the stablecoin, can block accounts, freeze or confiscate funds and re-issue them, and follows every account's balance once it opens the supervisory view.",
@@ -74,7 +74,7 @@ export const business = {
   footerSplit:
     "This desk runs on a system of its own, which holds only this party's credentials. It learns from the other desks through signed and encrypted messages. Every step is settled on a live network.",
   footerSingle:
-    "This is a demo. One system plays every party and holds all of their credentials. Each desk shows only what its party knows, and every step is settled on a live network. The scenario is kept in memory: restarting the demo starts a fresh one.",
+    "This is a demo. One system plays every party and holds all of their credentials. Each desk shows only what its party knows, and every step is settled on a live network. Restarting resumes the active scenario.",
 
   // the status line
   running: (label, seconds) => `${label}: settling… usually under a minute (${seconds}s).`,
@@ -108,7 +108,11 @@ export const advanced = {
 const actionLabels = {
   provision: "Set up the demo",
   "propose-loan": "Propose a loan",
-  "issue-bond": "Issue the bond",
+  "issue-bond": "Issue",
+  "offer-loan": "Offer loan",
+  "cancel-request": "Cancel request",
+  "reclaim-escrow": "Reclaim escrow",
+  "claim-bond": "Claim bond",
   "accept-terms": "Accept the terms",
   "take-loan": "Receive the loan",
   repay: "Repay",
@@ -173,25 +177,36 @@ export function refusal(message) {
 // A loan's state in words, by the kind of desk and the backend's `statusCode`.
 const statuses = {
   originator: {
-    proposed: "Proposed. Waiting for the borrower to accept.",
+    proposed: "Waiting for borrower authorization.",
+    authorized: "Authorized. Choose a fund.",
+    offered: "Loan offered to the fund.",
+    reserved: "Funds reserved. Ready to issue.",
+    cancelled: "Authorization cancelled.",
+    reclaimed: "Principal returned to the fund.",
     accepted: "Accepted by the borrower, and the fund was told. The bond is not issued.",
     "mint-sent": "Bond requested. Waiting for the registry to confirm.",
-    issued: "Bond issued. Waiting for the fund to pay the principal.",
+    issued: "Bond and principal delivered.",
     funded: "Funded. The bond is with its holder.",
     "changing-hands": "The bond is changing hands.",
     repaid: "Repaid. The bond is being cancelled.",
     burned: "Repaid. The bond is cancelled.",
   },
   borrower: {
-    proposed: "Proposed by the originator. Not accepted yet.",
+    proposed: "Terms ready for acceptance.",
+    authorized: "Authorized. Waiting for funding and issuance.",
+    issued: "Principal ready to claim.",
+    cancelled: "Authorization cancelled.",
     accepted: "Accepted. Waiting for the fund to pay the principal.",
     funded: "The principal is paid and ready to be received.",
     drawn: "Holds the principal. The repayment is due.",
     repaid: "Repaid principal plus interest.",
   },
   fund: {
-    proposed: "Asked to finance this loan. Waiting for the bond to be issued.",
-    issued: "Ready to fund. Paying the principal delivers the bond.",
+    offered: "Loan offered for funding.",
+    reserved: "Funds reserved for issuance.",
+    cancelled: "Authorization cancelled.",
+    reclaimed: "Reserved funds returned.",
+    issued: "Bond ready to claim.",
     "sale-proposed": "Offered this bond. The offer is on its way.",
     "sale-available": "Offered this bond. It can be bought now.",
     funded: "Holds the bond. Waiting for the repayment.",
@@ -209,8 +224,8 @@ export function bondPlace(bond) {
   const who = (role) => (role ? names[role] : "a party the originator cannot name");
   const from = who(bond.role);
   switch (bond.state) {
-    case "issue-note":
-      return ["Bond", "Issued, waiting for the fund to pay the principal"];
+    case "awaiting-claim":
+      return ["Bond", "Ready for the fund to claim"];
     case "held":
       return ["Bond holder", from];
     case "in-transit":
@@ -236,16 +251,17 @@ export const registerStatus = (status) =>
 const registryOnly = (shape) => shape?.transactions === 1 && shape.kinds?.[0] === "network";
 const done = {
   "provision.confirmed": () => "The demo is ready.",
-  "propose-loan.confirmed": (facts) =>
-    `Terms sent to ${names.borrower}. ${party(facts.target)} hears of the loan only once the borrower accepted.`,
-  "accept-terms.confirmed": () => `Terms accepted. ${names.originator} was told and now informs the fund.`,
-  "issue-bond.confirmed": () => "The bond is issued and waits for the fund to pay the principal.",
-  "fund-loan.confirmed": (facts) =>
-    `${party(facts.actor)} holds the bond, and the principal is on its way to the recipient the originator named.`,
+  "propose-loan.confirmed": () => "Terms sent privately to the borrower.",
+  "accept-terms.confirmed": () => "The borrower authorized the loan.",
+  "offer-loan.confirmed": (facts) => `Loan offered to ${party(facts.target)}.`,
+  "fund-loan.confirmed": () => "Principal reserved by the fund.",
+  "issue-bond.confirmed": () => "SCD delivered the bond and principal together.",
+  "claim-bond.confirmed": () => "The fund received the bond.",
+  "cancel-request.confirmed": () => "The borrower cancelled the authorization.",
+  "reclaim-escrow.confirmed": () => "Reserved principal returned to the fund.",
   "take-loan.confirmed": () => "The principal arrived in this account.",
-  "repay.confirmed": () => "Principal plus interest sent. Only the holder of the bond can collect it.",
-  "accept-repayment.confirmed": (_, shape) =>
-    registryOnly(shape) ? "The registry cancelled the bond." : "Repayment collected, with interest. The bond is cancelled.",
+  "repay.confirmed": () => "Repayment sent for collection by the current bondholder.",
+  "accept-repayment.confirmed": () => "Principal and interest collected. The bond was returned to SCD.",
   "offer-sale.confirmed": (facts) => `Bond offered to ${party(facts.target)} for ${units(facts.amount)} stablecoins.`,
   "buy-bond.confirmed": () => "Bond bought. The price was paid to the seller.",
   "pay.confirmed": (facts) =>
@@ -282,7 +298,7 @@ function settled(step) {
   }
   if (registryOnly(shape)) return "The registry confirmed the earlier request.";
   const own = shape.transactions === 1 && shape.kinds?.[0] === "own";
-  if (own && action === "fund-loan") return "Bond received and loan paid out in a single, indivisible operation.";
+  if (own && action === "issue-bond") return "Bond and principal were delivered in one operation.";
   if (own && action === "buy-bond") return "Bond received and price paid in a single, indivisible operation.";
   if (shape.second === "network" && action === "accept-repayment") {
     return "Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later.";

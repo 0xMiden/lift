@@ -19,7 +19,7 @@ import { writeFileSync } from "node:fs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
-const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
 const desks = Object.keys(ports).filter((desk) => !(single && desk === "recovery"));
 const port = 9349;
 const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -193,31 +193,35 @@ try {
   }
 
   await open("originator");
-  await press("Send the terms", { principal, interestPercent: "10", creditor: "creditor" });
+  await press("Send the terms", { principal, interestPercent: "10" });
   await until("the originator sent the terms", /Propose a loan: done\.[\s\S]*Outgoing messages only\. Nothing was registered publicly\./);
-  await untilCard("the loan waits for the borrower", principal, /Proposed\. Waiting for the borrower to accept\./);
+  await untilCard("the loan waits for the borrower", principal, /Waiting for borrower authorization\./);
   expect("the loan has a reference and no identifier", /Reference CCB-[0-9]{6}/.test(await loanCard(principal)));
   await clean("after proposing");
 
   await open("borrower");
-  await untilCard("the borrower sees the proposal", principal, /Proposed by the originator\. Not accepted yet\./);
+  await untilCard("the borrower sees the proposal", principal, /Terms ready for acceptance\./);
   await press("Accept the terms", {}, principal);
-  await untilCard("the borrower accepted", principal, /Accepted\. Waiting for the fund to pay the principal\./);
+  await untilCard("the borrower accepted", principal, /Authorized\. Waiting for funding and issuance\./);
   await clean("after accepting");
 
   await open("originator");
-  await untilCard("the originator learnt of the acceptance", principal, /Accepted by the borrower, and the fund was told\./);
-  await press("Issue the bond", {}, principal);
-  await until("the bond is issued, confirmed by the registry a moment after it was requested", /Issue the bond: done\.[\s\S]*Requested; confirmed by the registry a moment later\./);
-  await clean("after issuing the bond");
-  await shot("originator-issued");
-
+  await untilCard("SCD can choose a fund", principal, /Authorized\. Choose a fund/);
+  await press("Offer loan", {creditor:"creditor"}, principal);
+  await untilCard("SCD offered the loan", principal, /Loan offered to the fund/);
   await open("fund");
-  await untilCard("the fund can finance the loan", principal, /Ready to fund\. Paying the principal delivers the bond\./);
-  expect("the fund's loan shows no borrower", !/Borrower|Company A/.test(await loanCard(principal)));
-  await clean("before funding");
+  await untilCard("fund received the offer", principal, /Loan offered for funding/);
+  expect("fund offer keeps borrower private", !/Borrower|Company A/.test(await loanCard(principal)));
   await press("Fund the loan", {}, principal);
-  await until("funding is one indivisible operation", /Fund the loan: done\.[\s\S]*Bond received and loan paid out in a single, indivisible operation\./);
+  await untilCard("the fund reserved principal",principal,/Funds reserved for issuance/);
+  await clean("after reserving principal");
+  await open("originator");
+  await untilCard("both instructions are ready",principal,/Funds reserved\. Ready to issue/);
+  await press("Issue",{},principal);
+  await until("SCD delivered both payments", /Issue: done\.[\s\S]*Bond and principal were delivered in one operation/);
+  await clean("after issuance");
+  await shot("originator-issued");
+  await open("fund");
   await untilCard("the fund holds the bond", principal, /Holds the bond\. Waiting for the repayment\./);
   await clean("after funding");
   await shot("fund-funded");
@@ -248,8 +252,7 @@ try {
   await open("fund");
   await untilCard("the fund can collect the repayment", principal, /Holds the bond\. The repayment is ready to collect\./);
   await press("Accept the repayment", {}, principal);
-  await until("collecting is one indivisible operation, and the registry cancels the bond after it",
-    /Accept the repayment: done\.[\s\S]*Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later\./);
+  await until("fund collected principal and interest", /Principal and interest collected\. The bond was returned to SCD/);
   await chooseTab("Repaid");
   await untilCard("the loan is among the fund's repaid ones", principal, /Repaid with interest\. The bond is cancelled\./);
   await clean("after the repayment");

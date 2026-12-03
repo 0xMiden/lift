@@ -42,21 +42,21 @@ export const desks = {
   originator: {
     name: names.originator,
     title: "Loan origination",
-    about: `Agrees loan terms with ${names.borrower}, issues the bond (CCB) of an accepted loan through its network faucet, asks a fund to finance it, and follows who holds each bond.`,
+    about: `Agrees terms with ${names.borrower}, selects a fund and issues the bond and principal together after funding.`,
     roles: ["originator"],
     Icon: Landmark,
   },
   fund: {
     name: names.creditor,
     title: "FIDC 1 portfolio",
-    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It is not told who borrows.`,
+    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It receives the borrower’s account when collecting repayment.`,
     roles: ["creditor"],
     Icon: Layers,
   },
   investor: {
     name: names.investor,
     title: "FIDC 2 portfolio",
-    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It is not told who borrows.`,
+    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It receives the borrower’s account when collecting repayment.`,
     roles: ["investor"],
     Icon: Layers,
   },
@@ -110,7 +110,11 @@ export const deskIcon = (desk) => tabIcon(desk, desks[desk]?.name) ?? logo.src;
 
 const loanActions = {
   "accept-terms": "Accept the terms",
-  "issue-bond": "Issue the bond",
+  "issue-bond": "Issue",
+  "offer-loan": "Offer loan",
+  "cancel-request": "Cancel request",
+  "reclaim-escrow": "Reclaim escrow",
+  "claim-bond": "Claim bond",
   "fund-loan": "Fund the loan",
   "take-loan": "Take the loan",
   repay: "Repay",
@@ -126,15 +130,18 @@ const loanTabs = {
     { id: "proposed", label: "Proposed", stages: ["proposed"], empty: "No loan waiting for its bond" },
     { id: "issued", label: "Issued", stages: ["issued"], empty: "No bond issued and not yet repaid" },
     { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+    { id: "closed", label: "Closed", stages: ["closed"], empty: "No cancelled loans", optional: true },
   ],
   fund: [
     { id: "progress", label: "In progress", stages: ["open"], empty: "No loan in progress" },
     { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+    { id: "closed", label: "Closed", stages: ["closed"], empty: "No cancelled loans", optional: true },
     { id: "sold", label: "Sold", stages: ["sold"], empty: "No bond sold", optional: true },
   ],
   borrower: [
     { id: "progress", label: "In progress", stages: ["open"], empty: "No loan in progress" },
     { id: "repaid", label: "Repaid", stages: ["repaid"], empty: "No loan repaid yet" },
+    { id: "closed", label: "Closed", stages: ["closed"], empty: "No cancelled loans", optional: true },
   ],
 };
 // The parties each account can pay by name, for the business view's payment form. They are the
@@ -193,8 +200,8 @@ function bondPlace(bond) {
   };
   const from = who(bond.role, bond.account);
   switch (bond.state) {
-    case "issue-note":
-      return ["Bond is in", "The issue note, waiting for the fund to pay the principal"];
+    case "awaiting-claim":
+      return ["Bond", "Ready for the fund to claim"];
     case "held":
       return ["Bond holder", from];
     case "in-transit":
@@ -213,7 +220,7 @@ function bondPlace(bond) {
 function Loan({ loan, role, submit, automatic }) {
   const sale = loan.sale;
   // an account that claims by itself takes the loan note without a click
-  const actions = loan.actions.filter((name) => !(automatic && name === "take-loan"));
+  const actions = loan.actions.filter((name) => !(automatic && ["take-loan", "claim-bond"].includes(name)));
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -258,7 +265,7 @@ function Loan({ loan, role, submit, automatic }) {
       <details>
         <summary>{loan.borrower ? "Terms" : "Details"}</summary>
         <dl className="details">
-          <Fact label="Bond identifier">
+          <Fact label="Proposal identifier">
             <Identifier value={loan.id} />
           </Fact>
           {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
@@ -267,10 +274,9 @@ function Loan({ loan, role, submit, automatic }) {
               <AccountLink value={loan.borrower} />
             </Fact>
           )}
-          <Fact label="Fund account">
-            <AccountLink value={loan.creditor} />
-          </Fact>
-          {loan.accepted != null && <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
+          {loan.creditor && <Fact label="Fund account"><AccountLink value={loan.creditor} /></Fact>}
+          {loan.repaymentSender && <Fact label="Repayment sender"><Identifier value={loan.repaymentSender} /></Fact>}
+          {loan.accepted != null && <Fact label="Authorized by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
           {loan.bondStatus && <Fact label="Bond in the faucet's public record">{loan.bondStatus}</Fact>}
           {loan.bond?.account && (
             <Fact label={loan.bond.state === "held" ? "Holder's account" : "Last account to hold it"}>
@@ -285,6 +291,15 @@ function Loan({ loan, role, submit, automatic }) {
       )}
       {actions.map((name) => (
         <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+          {name === "offer-loan" && (
+            <label>
+              Fund
+              <select name="creditor" defaultValue="creditor">
+                <option value="creditor">{names.creditor}</option>
+                <option value="investor">{names.investor}</option>
+              </select>
+            </label>
+          )}
           {name === "offer-sale" && (
             <label>
               Price
@@ -450,7 +465,6 @@ function Originator({ view, submit, example }) {
   const propose = action(view, "propose-loan");
   const principal = /^[0-9]{1,10}$/.test(example?.principal ?? "") ? example.principal : "1000";
   const interest = /^[0-9]{1,3}$/.test(example?.interest ?? "") ? example.interest : "5";
-  const creditor = example?.creditor === "investor" ? "investor" : "creditor";
   return (
     <>
       <section className="overview" aria-label="Overview">
@@ -468,13 +482,10 @@ function Originator({ view, submit, example }) {
         <Heading>Propose a loan</Heading>
         <div className="panel">
           <p>
-            Every loan starts here. Entering the terms sends them to the borrower, off-chain. Nothing goes on-chain
-            until the borrower accepts and the bond is issued. The chosen fund hears of the loan only once the borrower
-            accepted, and then gets the amounts and where to pay the principal, without the borrower's account. The
-            originator's account, its bond faucet, the stablecoin and a random salt complete the terms.
+            Send the terms privately to the borrower. Once the borrower authorizes the loan, select a fund.
           </p>
           <Step
-            key={`${principal}-${interest}-${creditor}`}
+            key={`${principal}-${interest}`}
             submit={submit}
             name="propose-loan"
             label="Send the terms"
@@ -492,13 +503,6 @@ function Originator({ view, submit, example }) {
               Borrower
               <select name="borrower" defaultValue="borrower">
                 <option value="borrower">{names.borrower}</option>
-              </select>
-            </label>
-            <label>
-              Fund
-              <select name="creditor" defaultValue={creditor}>
-                <option value="creditor">{names.creditor}</option>
-                <option value="investor">{names.investor}</option>
               </select>
             </label>
           </Step>
@@ -551,10 +555,7 @@ function Party({ view, role, submit, targets, Icon }) {
       {role !== "borrower" && (
         <div className="notice">
           <Eye size={17} />
-          A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
-          pays the principal into a private note for a recipient the originator and the borrower agreed on. It
-          recognizes the repayment by what the note holds, whoever sends it. A fund and the borrower exchange no message
-          and do not pay each other by name: the originator stands between them.
+          Funding uses a private offer. When the holder receives repayment from SCD, the payment identifies its sender.
         </div>
       )}
       <Loans

@@ -285,20 +285,14 @@ test("the shared credit desks render transaction history and sync status", async
     assert.match((await page()).text, expected);
   }
 
-  await t.test("a registry-only retry refers back to the earlier request", async () => {
+  await t.test("SCD's signed issuance delivers the bond and principal together", async () => {
     state.roles.originator = { loans: [], actions: [{ name: "propose-loan", available: true }], sync: { block: 42 } };
-    for (const [action, role, path] of [
-      ["issue-bond", "originator", "/originator?view=business"],
-      ["accept-repayment", "creditor", "/fund?view=business"],
-    ]) {
-      state.results = [{ ...payment, role, action, code: action + ".confirmed", shape: { transactions: 1, kinds: ["network"] } }];
-      const { text, settlement } = await page(path);
-      assert.match(settlement, /earlier|previous|already/i, action);
-      assert.doesNotMatch(settlement, /indivisible/i);
-      assert.doesNotMatch(text, /Repayment collected, with interest\./);
-    }
+    state.results = [{ ...payment, role: "originator", action: "issue-bond", code: "issue-bond.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
+    const issued = await page("/originator?view=business");
+    assert.match(issued.settlement, /Bond and principal were delivered in one operation/);
+    assert.deepEqual(offences(issued.text), []);
     state.results = [{ ...payment, action: "fund-loan", code: "fund-loan.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
-    assert.match((await page("/fund?view=business")).settlement, /single, indivisible operation/);
+    assert.match((await page("/fund?view=business")).text, /Principal reserved by the fund/);
   });
 
   await t.test("a public desk shows network figures while the fund sees its own payment", async () => {
