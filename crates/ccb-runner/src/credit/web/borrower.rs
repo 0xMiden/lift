@@ -9,7 +9,7 @@ use super::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::issuance::Proposal;
-use miden_protocol::{Word, account::Account, note::Note};
+use miden_protocol::{Hasher, Word, account::Account, note::Note};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -17,6 +17,8 @@ struct Loan {
     #[serde(with = "wire")]
     terms: Proposal,
     first: u32,
+    #[serde(default, with = "wire_opt")]
+    prepared_mint: Option<Note>,
     #[serde(with = "wire_opt")]
     mint: Option<Note>,
     #[serde(with = "wire_opt")]
@@ -47,6 +49,17 @@ impl Borrower {
     }
     pub fn restore(&mut self, saved: serde_json::Value) -> Result<()> {
         self.loans = serde_json::from_value(saved)?;
+        for loan in &mut self.loans {
+            if loan.mint.is_none() && loan.prepared_mint.is_none() {
+                // Earlier checkpoints derived the mint serial from the terms. Keep any
+                // matching transaction already recorded in that wallet's journal resumable.
+                let serial = Hasher::hash_double_word(&[
+                    loan.terms.private_seed,
+                    Word::from([2u32, 0, 0, 0]),
+                ]);
+                loan.prepared_mint = Some(loan.terms.mint_request(serial)?);
+            }
+        }
         Ok(())
     }
     pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<()> {
@@ -64,6 +77,7 @@ impl Borrower {
                 self.loans.push(Loan {
                     terms,
                     first: tip,
+                    prepared_mint: Some(terms.mint_request(rand::random())?),
                     mint: None,
                     loan_note: None,
                     drawn: false,
@@ -77,16 +91,19 @@ impl Borrower {
         Ok(())
     }
     pub async fn accept(&mut self, net: &mut Net, id: Word) -> Result<(Done, Vec<Envelope>)> {
-        let terms = self.loan(id)?.terms;
+        let l = self.loan(id)?;
+        let prepared = l
+            .prepared_mint
+            .as_ref()
+            .or(l.mint.as_ref())
+            .cloned()
+            .context("missing prepared authorization")?;
         let note = net
-            .post_loan_note(
-                "authorize-loan",
-                id,
-                &mut self.wallet.actor,
-                &terms.mint_request()?,
-            )
+            .post_loan_note("authorize-loan", id, &mut self.wallet.actor, &prepared)
             .await?;
-        self.loan(id)?.mint = Some(note.clone());
+        let l = self.loan(id)?;
+        l.mint = Some(note.clone());
+        l.prepared_mint = None;
         Ok((
             Done::Confirmed("Loan authorization confirmed.".into()),
             vec![Envelope {
@@ -119,9 +136,12 @@ impl Borrower {
         Ok(Done::Confirmed("Principal claimed.".into()))
     }
     pub async fn repay(&mut self, net: &mut Net, id: Word) -> Result<(Done, Vec<Envelope>)> {
-        let terms = self.loan(id)?.terms;
+        let l = self.loan(id)?;
+        let terms = l.terms;
+        let repayment =
+            terms.repayment(l.mint.as_ref().context("missing confirmed authorization")?)?;
         let note = net
-            .post_loan_note("repay", id, &mut self.wallet.actor, &terms.repayment()?)
+            .post_loan_note("repay", id, &mut self.wallet.actor, &repayment)
             .await?;
         self.loan(id)?.repaid = true;
         Ok((

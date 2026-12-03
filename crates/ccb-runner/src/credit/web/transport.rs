@@ -409,7 +409,7 @@ pub(super) mod tests {
         let message = Message::Funding {
             terms: terms.offer(
                 roles[0].directory.account(Role::Creditor)?,
-                &terms.mint_request()?,
+                &terms.mint_request(Word::from([1u32, 3, 2, 5]))?,
             )?,
         };
 
@@ -460,7 +460,8 @@ pub(super) mod tests {
         // only the borrower accepts, and only the originator hears it
         let acceptance = Message::Acceptance {
             loan: Word::empty(),
-            note: super::super::messages::test_proposal().mint_request()?,
+            note: super::super::messages::test_proposal()
+                .mint_request(Word::from([1u32, 3, 2, 5]))?,
         };
         let sealed = role(Role::Borrower).seal_as(Role::Borrower, Role::Originator, &acceptance)?;
         assert!(role(Role::Originator).open(&sealed).is_ok());
@@ -505,7 +506,7 @@ pub(super) mod tests {
         let envelope = |from, to, message| Envelope { from, to, message };
         let offer = terms.offer(
             roles[0].directory.account(Role::Creditor)?,
-            &terms.mint_request()?,
+            &terms.mint_request(Word::from([1u32, 3, 2, 5]))?,
         )?;
         let funding = || Message::Funding { terms: offer };
         assert!(
@@ -551,7 +552,8 @@ pub(super) mod tests {
                     to,
                     &Message::Acceptance {
                         loan: Word::empty(),
-                        note: super::super::messages::test_proposal().mint_request()?,
+                        note: super::super::messages::test_proposal()
+                            .mint_request(Word::from([1u32, 3, 2, 5]))?,
                     },
                 )?;
                 assert!(role(to).open(&forged).is_err());
@@ -561,7 +563,7 @@ pub(super) mod tests {
         let funding = Message::Funding {
             terms: proposal.offer(
                 roles[0].directory.account(Role::Creditor)?,
-                &proposal.mint_request()?,
+                &proposal.mint_request(Word::from([1u32, 3, 2, 5]))?,
             )?,
         };
         // without the contact a role cannot seal anything for the other, whatever the kind

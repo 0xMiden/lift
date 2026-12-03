@@ -738,12 +738,12 @@ async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Re
         salt: rand::random(),
         private_seed: rand::random(),
     };
-    let request = terms.mint_request()?;
+    let request = terms.mint_request(rand::random())?;
     let offer = terms.offer(creditor.id(), &request)?;
     offer.validate(scd, stablecoin.faucet_id)?;
     let escrow = offer.escrow(rand::random())?;
     let bond = offer.bond_note(escrow.recipient().serial_num());
-    let payout = terms.loan_note()?;
+    let payout = terms.loan_note(&request)?;
     for note in [&request, &escrow] {
         builder.add_output_note(RawOutputNote::Full(note.clone()));
     }
@@ -788,7 +788,7 @@ async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Re
             .get_balance(stablecoin.asset_id())?,
         AssetAmount::ZERO
     );
-    let repayment = terms.repayment()?;
+    let repayment = terms.repayment(&request)?;
     offer.validate_repayment(&repayment, terms.burn_serial())?;
     assert_eq!(repayment.metadata().sender(), borrower.id());
     Ok(())
@@ -812,12 +812,16 @@ fn a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers(
         salt: Word::from([2u32, 3, 17, 19]),
         private_seed: Word::from([31u32, 37, 41, 43]),
     };
-    let mint = proposal.mint_request()?;
+    let mint = proposal.mint_request(Word::from([5u32, 7, 11, 13]))?;
     let offer = proposal.offer(ACCOUNT_ID_SENDER.try_into()?, &mint)?;
     let wire = offer.to_bytes();
     let stored = Offer::read_from_bytes(&wire)?;
     stored.validate(proposal.faucet, proposal.cash)?;
-    assert_eq!(stored.bond(), proposal.bond()?);
+    assert_eq!(stored.bond(), proposal.mint_storage(&mint)?.asset());
+    let other = proposal.mint_request(Word::from([17u32, 19, 23, 29]))?;
+    let other_offer = proposal.offer(stored.creditor_id, &other)?;
+    assert_eq!(other_offer.id, stored.id);
+    assert_ne!(other_offer.bond(), stored.bond());
     for secret in [
         proposal.borrower.to_bytes(),
         mint.recipient().serial_num().to_bytes(),

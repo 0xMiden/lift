@@ -94,7 +94,12 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
     net.claim("fund-buyer", &mut buyer, &capital).await?;
 
     let mint = net
-        .post_loan_note("authorize-loan", id, &mut borrower, &terms.mint_request()?)
+        .post_loan_note(
+            "authorize-loan",
+            id,
+            &mut borrower,
+            &terms.mint_request(rand::random())?,
+        )
         .await?;
     let offer = terms.offer(fund.id, &mint)?;
     offer.validate(scd.id, cash.faucet_id)?;
@@ -192,7 +197,7 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
                 "authorize-other-loan",
                 other_terms.id,
                 &mut borrower,
-                &other_terms.mint_request()?,
+                &other_terms.mint_request(rand::random())?,
             )
             .await?;
         let notes = [other.clone(), escrow.clone()];
@@ -200,7 +205,13 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
             net.input(&mut scd, &other).await?,
             net.input(&mut scd, &escrow).await?,
         ];
-        let request = consume_request(inputs, &notes, scd.id, &[], vec![other_terms.loan_note()?])?;
+        let request = consume_request(
+            inputs,
+            &notes,
+            scd.id,
+            &[],
+            vec![other_terms.loan_note(&other)?],
+        )?;
         net.rejected(
             "mismatched-escrow",
             &mut scd,
@@ -274,7 +285,7 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
         repayment,
     )?;
     let swap = net
-        .post_loan_note("repay", id, &mut borrower, &terms.repayment()?)
+        .post_loan_note("repay", id, &mut borrower, &terms.repayment(&mint)?)
         .await?;
 
     if outcome == Outcome::Sale {

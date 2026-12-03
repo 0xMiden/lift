@@ -2312,7 +2312,7 @@ mod tests {
     #[test]
     fn dispatch_counts_only_successful_messages_and_replies() -> Result<()> {
         let proposal = messages::test_proposal();
-        let mint = proposal.mint_request()?;
+        let mint = proposal.mint_request(Word::from([1u32, 3, 2, 5]))?;
         let terms = proposal.offer(proposal.borrower, &mint)?;
         let loan = proposal.id;
         let expected = [

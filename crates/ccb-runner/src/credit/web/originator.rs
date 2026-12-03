@@ -165,9 +165,10 @@ impl Originator {
         match (from, message) {
             (Role::Borrower, Message::Acceptance { loan, note }) => {
                 let l = self.loan(loan)?;
+                l.terms.mint_storage(&note)?;
                 ensure!(
-                    l.terms.mint_request()?.id() == note.id(),
-                    "authorization differs from the proposal"
+                    l.mint.as_ref().is_none_or(|known| known.id() == note.id()),
+                    "conflicting authorization for this proposal"
                 );
                 l.mint = Some(note);
             }
@@ -200,7 +201,9 @@ impl Originator {
                 },
             ) => {
                 let l = self.loan(loan)?;
-                let expected = l.terms.repayment()?;
+                let expected = l
+                    .terms
+                    .repayment(l.mint.as_ref().context("missing confirmed authorization")?)?;
                 ensure!(
                     l.terms.burn_serial() == burn_serial
                         && drex_credit::terms::same_details(&expected, note.header()),
@@ -240,7 +243,9 @@ impl Originator {
             "unexpected bond tracking key"
         );
         for l in &mut self.loans {
-            l.bond_status = bond_status(&faucet, l.terms.bond()?.to_value_word())?;
+            if let Some(offer) = l.offer {
+                l.bond_status = bond_status(&faucet, offer.bond().to_value_word())?;
+            }
             if l.bond_status != "not issued" {
                 continue;
             }
@@ -291,7 +296,8 @@ impl Originator {
                     message: Message::Cancelled { loan: l.terms.id },
                 });
             }
-            let item = l.terms.bond()?.to_value_word();
+            let Some(offer) = l.offer else { continue };
+            let item = offer.bond().to_value_word();
             match self.ledger.whereabouts(item) {
                 Whereabouts::Held(id) if l.repayment.is_some() => {
                     let role = role_of(id)?;
@@ -316,7 +322,7 @@ impl Originator {
                     }
                 }
                 Whereabouts::InNote(record) if record.kind == NoteKind::Burn => {
-                    let burn = burn_note(record.sender, l.terms.bond()?, l.terms.burn_serial())?;
+                    let burn = burn_note(record.sender, offer.bond(), l.terms.burn_serial())?;
                     ensure!(burn.id() == record.note, "unexpected BURN note for bond");
                     net.take_credit_note("burn-bond", l.terms.id, &mut self.actor, &burn, &[])
                         .await?;
@@ -394,7 +400,13 @@ impl Originator {
             .loans
             .iter()
             .map(|l| {
-                let bond = self.bond(l.terms.bond()?.to_value_word());
+                let bond = l
+                    .offer
+                    .map(|offer| self.bond(offer.bond().to_value_word()))
+                    .unwrap_or(BondView {
+                        state: "not-issued",
+                        ..BondView::default()
+                    });
                 let (code, status) = if l.bond_status == "burned" {
                     ("burned", "Bond burned after collection.")
                 } else if l.bond_status == "issued" {

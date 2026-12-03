@@ -1047,7 +1047,10 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
             private_seed: rand::random(),
         };
         let funding = Message::Funding {
-            terms: terms.offer(directory.account(Role::Creditor)?, &terms.mint_request()?)?,
+            terms: terms.offer(
+                directory.account(Role::Creditor)?,
+                &terms.mint_request(Word::from([1u32, 3, 2, 5]))?,
+            )?,
         };
         ensure!(
             !Message::allowed(funding.kind(), role, Role::Creditor),
@@ -1332,7 +1335,7 @@ mod tests {
                 message: Message::Acceptance {
                     loan: Word::from([index, 0, 0, 0]),
                     note: super::super::messages::test_proposal()
-                        .mint_request()
+                        .mint_request(Word::from([1u32, 3, 2, 5]))
                         .unwrap(),
                 },
             })
@@ -1389,7 +1392,7 @@ mod tests {
             &Message::Acceptance {
                 loan: Word::empty(),
                 note: super::super::messages::test_proposal()
-                    .mint_request()
+                    .mint_request(Word::from([1u32, 3, 2, 5]))
                     .unwrap(),
             },
         )?;

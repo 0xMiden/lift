@@ -44,22 +44,27 @@ impl Proposal {
     pub fn repayment_amount(&self) -> Result<AssetAmount> {
         Ok((self.principal + compute_interest(self.principal, self.interest_percent)?)?)
     }
-    pub fn mint_request(&self) -> Result<Note> {
+    pub fn mint_request(&self, borrower_serial: Word) -> Result<Note> {
         Ok(MintOnPaymentNote::builder()
             .sender(self.borrower)
             .faucet_id(self.faucet)
             .terms_commitment(commitment(self.interest_percent, self.salt))
             .payment_asset(money(self.cash, self.principal)?)
-            .serial_number(self.serial(2))
+            .serial_number(borrower_serial)
             .build()?
             .into())
     }
-    pub fn offer(&self, fund: AccountId, request: &Note) -> Result<Offer> {
+    pub fn mint_storage(&self, request: &Note) -> Result<MintOnPaymentNoteStorage> {
         ensure!(
-            self.mint_request()?.id() == request.id(),
+            self.mint_request(request.recipient().serial_num())?.id() == request.id(),
             "mint request differs from the agreed terms"
         );
-        let storage = MintOnPaymentNoteStorage::try_from(request.storage().items())?;
+        Ok(MintOnPaymentNoteStorage::try_from(
+            request.storage().items(),
+        )?)
+    }
+    pub fn offer(&self, fund: AccountId, request: &Note) -> Result<Offer> {
+        let storage = self.mint_storage(request)?;
         Ok(Offer {
             id: self.id,
             creditor_id: fund,
@@ -70,12 +75,8 @@ impl Proposal {
             storage,
         })
     }
-    pub fn bond(&self) -> Result<NonFungibleAsset> {
-        Ok(MintOnPaymentNoteStorage::try_from(self.mint_request()?.storage().items())?.asset())
-    }
-    pub fn loan_note(&self) -> Result<Note> {
-        let request = self.mint_request()?;
-        let storage = MintOnPaymentNoteStorage::try_from(request.storage().items())?;
+    pub fn loan_note(&self, request: &Note) -> Result<Note> {
+        let storage = self.mint_storage(request)?;
         Ok(storage.payment_note(
             self.borrower,
             request.recipient().serial_num(),
@@ -85,10 +86,10 @@ impl Proposal {
     pub fn burn_serial(&self) -> Word {
         self.serial(1)
     }
-    pub fn repayment(&self) -> Result<Note> {
+    pub fn repayment(&self, request: &Note) -> Result<Note> {
         repayment(
             self.borrower,
-            self.bond()?,
+            self.mint_storage(request)?.asset(),
             money(self.cash, self.repayment_amount()?)?,
             self.serial(0),
             self.burn_serial(),

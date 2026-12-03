@@ -133,7 +133,7 @@ impl Net {
         offer.validate_escrow(escrow)?;
         let expected = [
             offer.bond_note(escrow.recipient().serial_num()),
-            terms.loan_note()?,
+            terms.loan_note(mint)?,
         ];
         let inputs = vec![
             self.input(actor, mint).await?,
@@ -219,7 +219,7 @@ impl Net {
             tx.account_id() == terms.faucet,
             "unexpected account consumed the request"
         );
-        let expected = terms.loan_note()?;
+        let expected = terms.loan_note(mint)?;
         let header = tx
             .output_notes()
             .iter()
