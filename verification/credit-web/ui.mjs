@@ -4,7 +4,7 @@
 // itself. Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node ui.mjs http://localhost:3110 <directory for screenshots>
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { proofWaitSeconds } from "./proof-wait.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
@@ -116,6 +116,17 @@ try {
   await until("the second fund received the offer", /Loan offered for funding/, loanText);
   await press("Fund the loan", {}, proposal);
   await until("the fund reserved the principal", /Principal reserved for issuance/, loanText);
+  const project = process.env.CREDIT_WALK_RESTART_PROJECT;
+  if (project) {
+    const containers = execFileSync("docker", ["ps", "--quiet",
+      "--filter", `label=com.docker.compose.project=${project}`,
+      "--filter", "label=com.docker.compose.service=credit-api",
+    ], { encoding: "utf8" }).trim().split(/\s+/);
+    expect("one shared backend belongs to the requested project", containers.length === 1 && /^[0-9a-f]+$/.test(containers[0]));
+    execFileSync("docker", ["restart", containers[0]], { stdio: "ignore" });
+    await open("/investor");
+    await until("the fund retained the reservation after restarting", /Principal reserved for issuance/, loanText);
+  }
   await open("/originator");
   await until("SCD can issue", /Principal reserved\. Ready to issue/, loanText);
   const previousIssuance = await readIssuanceCard(js);
@@ -155,9 +166,15 @@ try {
   await open("/network");
   expect("timeline lists the steps, with the parties' names", /issue.credit/.test(await text()));
   expect("the borrower took the loan without a click", /take.loan/.test(await text()));
-  expect("messages list who told whom: the terms go to the borrower, and the fund is told after the acceptance",
-    /SCD \(originator\) → Company A \(borrower\): terms/.test(await text()) && /Company A \(borrower\) → SCD \(originator\): acceptance/.test(await text()) &&
-    /SCD \(originator\) → FIDC 2 \(second fund\): funding/.test(await text()) && !/→ FIDC [12] \((first|second) fund\): terms/.test(await text()));
+  const subject = proposal.slice(0, 10) + "…" + proposal.slice(-6);
+  const route = await js(`Array.from(document.querySelectorAll('[aria-label="Messages"] .activity-row'))
+    .filter(row => row.querySelector(".identifier")?.textContent === ${JSON.stringify(subject)})
+    .map(row => row.querySelector("h3").textContent.trim()).reverse()`);
+  const scd = "SCD (originator)", borrower = "Company A (borrower)", fund = "FIDC 2 (second fund)";
+  expect("the timeline retains every handoff for this loan in order", JSON.stringify(route) === JSON.stringify([
+    `${scd} → ${borrower}: terms`, `${borrower} → ${scd}: acceptance`, `${scd} → ${fund}: funding`,
+    `${fund} → ${scd}: escrow`, `${borrower} → ${scd}: repayment`, `${scd} → ${fund}: repayment`,
+  ]));
   const receipt = await js(`Array.from(document.querySelectorAll('[aria-label="Timeline"] a'), (link) =>
     ({ href: link.href, target: link.target, text: link.textContent.trim() })).find(({ text }) => /^0x[0-9a-f]{64}$/.test(text)) ?? null`);
   const explorer = (process.env.MIDENSCAN_URL || "http://explorer.localhost:3127").replace(/\/+$/, "");
