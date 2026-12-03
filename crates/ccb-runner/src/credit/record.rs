@@ -911,6 +911,7 @@ impl Records {
 
     /// Fill in a note the network created for which a block gave this party the header only,
     /// from the note as the party derives it itself. Returns whether a record held the note.
+    #[cfg(test)]
     pub fn reveal(&self, note: &Note, fee_faucet: AccountId) -> bool {
         let id = note.id().to_hex();
         let mut records = self.log.lock();

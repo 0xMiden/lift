@@ -54,22 +54,31 @@ impl Net {
         else {
             anyhow::bail!("confirmed {label} is missing from the wallet");
         };
-        self.step += 1;
-        self.record(
-            label,
-            "transaction",
-            actor.id,
-            Some(result.id()),
-            Some(block),
-            None,
-        );
-        self.records.own(
-            self.frame(label),
-            &pending,
-            &result,
-            block.as_u32(),
-            proving,
-        );
+        // A repeat of a journalled issuance can return to the caller without another card.
+        let recorded = proving.is_none()
+            && self.records.log().with_records(|records| {
+                records
+                    .iter()
+                    .any(|record| record.id.as_deref() == Some(&result.id().to_hex()))
+            });
+        if !recorded {
+            self.step += 1;
+            self.record(
+                label,
+                "transaction",
+                actor.id,
+                Some(result.id()),
+                Some(block),
+                None,
+            );
+            self.records.own(
+                self.frame(label),
+                &pending,
+                &result,
+                block.as_u32(),
+                proving,
+            );
+        }
         Ok(Receipt { result, block })
     }
 

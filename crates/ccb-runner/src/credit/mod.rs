@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{
     faucets::{create_stablecoin_faucet, restricted_amounts, token_supply},
     issuer::{decrypt_block, mint_note},
-    terms::{same_contents, same_details, sealed, sent_by},
+    terms::{same_details, sealed},
     tracker::{FUNGIBLE, Tracker},
 };
 use drex_participant::{
@@ -264,12 +264,6 @@ impl Net {
             label,
             fee_faucet: self.fee_faucet,
         }
-    }
-
-    /// Fill in, in the records, a private note the network created and this party derives
-    /// itself. A block holds only the note's header.
-    pub fn reveal(&self, note: &Note) {
-        self.records.reveal(note, self.fee_faucet);
     }
 
     pub async fn tip(&self) -> Result<BlockNumber> {
@@ -665,93 +659,14 @@ impl Net {
         Ok(heights.get(&nullifier).copied().flatten())
     }
 
-    /// Watch the chain from block `from` for the private note a party derived, and return it
-    /// as the chain recorded it, with its block.
-    ///
-    /// A note that holds the stablecoin carries the issuer's attachment, which is part of its
-    /// ID, so the party cannot know the ID in advance. It recognizes the note by everything it
-    /// derived and accepts it only if the derived details and the on-chain attachments
-    /// reproduce the on-chain ID.
-    pub async fn watch_for(
-        &self,
-        label: &str,
-        expected: &Note,
-        from: BlockNumber,
-    ) -> Result<(Note, BlockNumber)> {
-        self.watch(label, expected, from, false).await
-    }
-
-    /// Like [`Self::watch_for`], for a party that derived the note's contents and does not know
-    /// who sends it (see [`Self::find_contents`]).
-    pub async fn watch_for_contents(
-        &self,
-        label: &str,
-        template: &Note,
-        from: BlockNumber,
-    ) -> Result<(Note, BlockNumber)> {
-        self.watch(label, template, from, true).await
-    }
-
-    async fn watch(
-        &self,
-        label: &str,
-        expected: &Note,
-        from: BlockNumber,
-        any_sender: bool,
-    ) -> Result<(Note, BlockNumber)> {
-        let deadline = Instant::now() + NETWORK_TIMEOUT;
-        let mut next = from.as_u32();
-        loop {
-            let tip = self.tip().await?.as_u32();
-            if next <= tip {
-                let found = self.search(label, expected, next, tip, any_sender).await?;
-                if let Some(found) = found {
-                    println!("{label}  note {}  block {}", found.0.id(), found.1);
-                    return Ok(found);
-                }
-                next = tip + 1;
-            }
-            ensure!(
-                Instant::now() < deadline,
-                "{label}: the derived note is not on-chain after {NETWORK_TIMEOUT:?}"
-            );
-            sleep(POLL).await;
-        }
-    }
-
-    /// Look in blocks `from..=through` for the private note a party derived, without waiting
-    /// for it. See [`Self::watch_for`].
+    /// Find a private payment with the agreed sender, recipient and assets. Verify its ID
+    /// with the attachments the sender published before importing it into the wallet.
     pub async fn find(
         &self,
         label: &str,
         expected: &Note,
         from: u32,
         through: u32,
-    ) -> Result<Option<(Note, BlockNumber)>> {
-        self.search(label, expected, from, through, false).await
-    }
-
-    /// Look in blocks `from..=through` for a private note with the contents of `template`,
-    /// whoever sent it, and return it with the sender the chain records. A fund finds the
-    /// repayment note this way: it derived what the note holds and asks for, and was not told
-    /// who repays. The metadata of every note, with its sender, is public on-chain.
-    pub async fn find_contents(
-        &self,
-        label: &str,
-        template: &Note,
-        from: u32,
-        through: u32,
-    ) -> Result<Option<(Note, BlockNumber)>> {
-        self.search(label, template, from, through, true).await
-    }
-
-    async fn search(
-        &self,
-        label: &str,
-        expected: &Note,
-        from: u32,
-        through: u32,
-        any_sender: bool,
     ) -> Result<Option<(Note, BlockNumber)>> {
         for number in from..=through {
             let block = self.block(number.into()).await?;
@@ -760,17 +675,12 @@ impl Net {
                 let OutputNote::Private(output) = output else {
                     continue;
                 };
-                let matches = match any_sender {
-                    true => same_contents(expected, output.header()),
-                    false => same_details(expected, output.header()),
-                };
-                if matches {
+                if same_details(expected, output.header()) {
+                    let note = sealed(expected, output.attachments());
                     ensure!(
                         found.is_none(),
                         "{label}: block {number} holds the derived note more than once"
                     );
-                    let derived = sent_by(expected, output.metadata().sender());
-                    let note = sealed(&derived, output.attachments());
                     ensure!(
                         note.id() == output.id(),
                         "{label}: the on-chain note differs from the derived one"

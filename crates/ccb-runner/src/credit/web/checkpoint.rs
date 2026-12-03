@@ -190,11 +190,6 @@ impl Desk {
             .register_roles(Role::ALL.map(|r| (r.name(), desk.account(r).to_hex())));
         desk.prepare_transport(first)?;
         desk.flush_outgoing().await?;
-        if let Some(req) = desk.pending.clone() {
-            desk.run(&req)
-                .await
-                .context("reconciling interrupted loan action")?;
-        }
         Ok(desk)
     }
     pub(super) async fn flush_outgoing(&mut self) -> Result<()> {

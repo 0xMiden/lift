@@ -356,7 +356,7 @@ impl Messenger {
 pub(super) mod tests {
     use drex_credit::issuance::Proposal;
     use drex_participant::bootstrap::create_wallet;
-    use miden_protocol::{account::AccountType, asset::AssetAmount};
+    use miden_protocol::account::AccountType;
 
     use super::*;
 

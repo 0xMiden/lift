@@ -493,14 +493,12 @@ impl Action {
             }
             (Self::AcceptRepayment, Some(loan)) => {
                 needs(!loan.burned, "The bond is already burned.")?;
-                // a BURN note the network has not executed yet can be waited for again
-                if !loan.redeemed {
-                    needs(loan.holds_bond, "The fund does not hold the bond.")?;
-                    needs(
-                        loan.repayment_seen,
-                        "The fund has not seen the repayment note on-chain.",
-                    )?;
-                }
+                needs(!loan.redeemed, "The repayment has already been collected.")?;
+                needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                needs(
+                    loan.repayment_seen,
+                    "The fund has not received the repayment.",
+                )?;
             }
             (Self::OfferSale, Some(loan)) => {
                 needs(loan.holds_bond, "The fund does not hold the bond.")?;
@@ -1159,6 +1157,14 @@ impl Desk {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
+        if let Some(request) = self.pending.clone()
+            && let Err(error) = self.run(&request).await
+        {
+            snapshot.network_sync.error =
+                Some(format!("Reconciling interrupted loan action: {error:#}"));
+            self.last = snapshot.clone();
+            return snapshot;
+        }
         let Some(tip) =
             Self::refresh_tip(&mut snapshot, self.net.tip().await.map(|tip| tip.as_u32()))
         else {
@@ -2804,14 +2810,14 @@ mod tests {
                 .request(&snapshot, &on_loan("creditor"))
                 .is_ok()
         );
-        // a BURN note the network has not executed yet can be waited for again
+        // After collection SCD owns the burn action.
         let creditor = the_loan(&mut snapshot, Role::Creditor);
         creditor.holds_bond = false;
         creditor.redeemed = true;
         assert!(
             Action::AcceptRepayment
                 .request(&snapshot, &on_loan("creditor"))
-                .is_ok()
+                .is_err()
         );
         the_loan(&mut snapshot, Role::Creditor).burned = true;
         assert!(

@@ -246,15 +246,15 @@ impl Originator {
             }
             if let Some(n) = &l.mint {
                 net.rpc().get_note_by_id(n.id()).await?;
-                l.cancelled =
-                    net.credit_spender(n, self.first.into()).await? == Some(l.terms.borrower);
-                l.authorized = !l.cancelled;
+                let spender = net.credit_spender(n, self.first.into()).await?;
+                l.cancelled = spender == Some(l.terms.borrower);
+                l.authorized = spender.is_none();
             }
             if let Some(n) = &l.escrow {
                 net.rpc().get_note_by_id(n.id()).await?;
-                l.reclaimed =
-                    net.credit_spender(n, self.first.into()).await? == Some(n.metadata().sender());
-                l.reserved = !l.reclaimed;
+                let spender = net.credit_spender(n, self.first.into()).await?;
+                l.reclaimed = spender == Some(n.metadata().sender());
+                l.reserved = spender.is_none();
             }
         }
         let next = self.ledger.next_block();

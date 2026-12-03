@@ -213,12 +213,6 @@ impl Backend {
             backend.restore(saved)?;
         }
         backend.flush_outgoing()?;
-        if let Some(request) = backend.pending.clone() {
-            backend
-                .execute(&request)
-                .await
-                .context("reconciling interrupted loan action")?;
-        }
         Ok(backend)
     }
 
@@ -540,6 +534,11 @@ impl Backend {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         let read: Result<SyncView> = async {
+            if let Some(request) = self.pending.clone() {
+                self.execute(&request)
+                    .await
+                    .context("reconciling interrupted loan action")?;
+            }
             let tip = self.net.tip().await?.as_u32();
             let net = &self.net;
             let wallet = async |wallet: &mut Wallet| -> Result<()> {
