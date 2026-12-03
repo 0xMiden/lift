@@ -380,12 +380,13 @@ impl Fund {
                     on_chain: s.note.is_some(),
                     filled: s.filled,
                 });
-                let (code, status) = if l.burned {
+                let sold = sale.as_ref().is_some_and(|s| s.selling && s.filled);
+                let (code, status) = if sold {
+                    ("sold", "Bond sold.")
+                } else if l.burned {
                     ("burned", "Bond burned.")
                 } else if l.redeemed {
                     ("repaid", "Repayment collected.")
-                } else if sale.as_ref().is_some_and(|s| s.selling && s.filled) {
-                    ("sold", "Bond sold.")
                 } else if l.holds && l.repayment.is_some() {
                     ("repayment-available", "Repayment ready to collect.")
                 } else if l.holds {
@@ -393,8 +394,13 @@ impl Fund {
                 } else if let Some(s) = &sale {
                     if s.selling {
                         ("sale-offered", "Bond offered for sale.")
+                    } else if s.on_chain {
+                        ("sale-available", "Sale note confirmed. Ready to buy.")
                     } else {
-                        ("sale-available", "Bond offered to this fund.")
+                        (
+                            "sale-proposed",
+                            "Sale offered. Waiting for its note to confirm.",
+                        )
                     }
                 } else if l.claimable {
                     ("issued", "Bond ready to claim.")
@@ -424,10 +430,10 @@ impl Fund {
                     sale,
                     status_code: code,
                     status: status.into(),
-                    stage: if l.burned {
-                        "repaid"
-                    } else if code == "sold" {
+                    stage: if sold {
                         "sold"
+                    } else if l.burned {
+                        "repaid"
                     } else if l.reclaimed {
                         "closed"
                     } else {

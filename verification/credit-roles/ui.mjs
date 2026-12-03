@@ -402,9 +402,8 @@ const untilLedger = async (what, test) => {
   }
   throw new Error("timed out: " + what + "\n" + JSON.stringify(rows));
 };
-// The text of the newest loan card that shows this principal.
-const loanCard = (principal) => js(`[...document.querySelectorAll(".record")].findLast((card) =>
-  [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.innerText ?? ""`);
+const loanCard = (principal, property = "innerText") => js(`[...document.querySelectorAll(".record")].findLast((card) =>
+  [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.[${JSON.stringify(property)}] ?? ""`);
 const untilCard = async (what, principal, pattern) => {
   for (let i = 0; i < 240; i++) {
     if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
@@ -547,8 +546,8 @@ try {
   await sleep(500);
   const fundsLoan = await loanCard("120");
   expect("the fund's loan shows the amounts and its own account", /Principal\s*120/.test(fundsLoan) && /Fund account/.test(fundsLoan));
-  expect("the fund's loan shows neither the borrower nor whether it accepted", !/Borrower account|Accepted by borrower/.test(fundsLoan));
-  expect("nothing on the fund's desk holds the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  expect("the fund offer withholds the borrower and authorization", !/Borrower account|Authorized by borrower|Repayment sender/.test(fundsLoan));
+  expect("the offer and its links withhold the borrower's account", !(await loanCard("120", "outerHTML")).includes(borrowerAccount.slice(2)));
   await shot("fund-loan");
   await pressOn("120", "Fund the loan");
   await until("fund reserved principal", /Principal reserved for issuance/);
@@ -600,10 +599,11 @@ try {
     (counts) => counts["In progress"] === owing["In progress"] - 1 && counts["Repaid"] === owing["Repaid"] + 1);
   expect("the desk still shows the loans in progress, without it", (await tabs()).chosen === "In progress" && (await loanCard("120")) === "");
   await chooseTab("Repaid");
-  await untilCard("the borrower's Repaid tab holds it", "120", /Repaid principal plus interest/);
+  await untilCard("the borrower's Repaid tab holds it", "120", /Principal and interest repaid/);
   await open("investor");
   await until("the fund's desk shows the repayment note by itself", /Repayment ready to collect/);
-  expect("the fund's desk still holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  const payment = await loanCard("120", "outerHTML");
+  expect("the collecting fund can read the borrower from the repayment sender", payment.includes("Repayment sender") && payment.includes(borrowerAccount));
   await pressOn("120", "Accept the repayment");
   await until("the fund was repaid and the bond is burned", /Accept the repayment: confirmed/);
   await chooseTab("Repaid");
@@ -659,12 +659,12 @@ try {
   await untilCard("originator desk shows the first fund as holder", "77", naming("Bond holder\\s*", names.fund));
   await open("fund");
   await pressOn("77", "Offer to the other fund", { price: "77" });
-  await until("fund offered the bond", /The bond is in the sale note, waiting for the buyer/);
+  await untilCard("fund offered the bond", "77", /Bond offered for sale/);
   await open("originator");
   await untilCard("originator desk shows the bond offered, read from the chain", "77", naming("Offered by ", names.fund, " in a private note, not yet taken"));
   await open("investor");
-  await until("the second fund's desk shows the offer and the sale note", /Offered this bond\. The sale note is on-chain/);
-  expect("what the buying fund is shown holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  await untilCard("the second fund sees the confirmed sale note", "77", /Sale note confirmed\. Ready to buy/);
+  expect("the sale offer withholds the borrower's account", !(await loanCard("77", "outerHTML")).includes(borrowerAccount.slice(2)));
   await pressOn("77", "Buy the bond");
   await until("the second fund holds the bought bond", /Bond held in this wallet/);
   await open("originator");

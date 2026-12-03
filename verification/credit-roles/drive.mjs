@@ -446,6 +446,8 @@ for (const stage of stages) {
     check("the new holder alone received repayment metadata", [loanOf(collected.view,loan.id).repaymentSender, loanOf(await view("creditor"),loan.id).repaymentSender ?? null], [(await view("borrower")).account,null]);
     await until("originator", "the bond burned", (v) => loanOf(v, loan.id).bondStatus === "burned");
     await bondIs(loan.id, "burned", "investor");
+    const seller = await until("creditor", "the sold bond's final burn", (v) => loanOf(v, loan.id).burned);
+    check("the seller keeps a sale receipt after the buyer collects", [loanOf(seller, loan.id).stage, loanOf(seller, loan.id).redeemed], ["sold", false]);
     check("the originator learnt no amount", (await view("originator")).balance, null);
     const before = await reconcile("the sold and repaid loan");
 
