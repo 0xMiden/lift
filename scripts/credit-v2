@@ -12,6 +12,11 @@ export LIFT_NODE_DIR="${LIFT_NODE_DIR:-$root/.drex/credit-v2/node-cb483a65e9ad45
 export MIDEN_NODE_IMAGE="$ROLE_PROJECT-node" MIDEN_VALIDATOR_IMAGE="$ROLE_PROJECT-validator"
 export MIDEN_GENESIS_IMAGE="$ROLE_PROJECT-genesis" MIDEN_NTX_BUILDER_IMAGE="$ROLE_PROJECT-ntx-builder"
 export MIDEN_REMOTE_PROVER_IMAGE="$ROLE_PROJECT-remote-prover"
+# A cold proof on a laptop can outlast the builder's default ten-second RPC deadline.
+export MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT:-240s}"
+export MIDEN_PROVER_TIMEOUT="${MIDEN_PROVER_TIMEOUT:-240s}"
+export MIDEN_PROVER_CAPACITY="${MIDEN_PROVER_CAPACITY:-4}"
+export MIDEN_NODE_BLOCK_INTERVAL="${MIDEN_NODE_BLOCK_INTERVAL:-12s}"
 git submodule update --init deps/protocol
 ./scripts/prepare-credit-sdk.sh
 ./scripts/prepare-credit-node.sh "$LIFT_NODE_DIR"

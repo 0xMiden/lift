@@ -22,6 +22,7 @@ services:
       - --batch.builder.wallet-account-id=0xcc0000000000dd010000ee000000ff
     environment:
       MIDEN_NODE_RPC_NETWORK_TX_AUTH_HEADER_VALUE: ${LIFT_OPERATOR_TOKEN:?}
+      MIDEN_NODE_BLOCK_INTERVAL:
   ntx-builder:
     command:
       - miden-ntx-builder
@@ -32,6 +33,11 @@ services:
       - --data-directory=/data/ntx-builder
     environment:
       MIDEN_NODE_NTX_BUILDER_RPC_AUTH_HEADER_VALUE: ${LIFT_OPERATOR_TOKEN:?}
+      MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT:
+  tx-prover:
+    environment:
+      MIDEN_PROVER_TIMEOUT:
+      MIDEN_PROVER_CAPACITY:
   # Gateway's released indexer cannot decode the node's `next` blocks.
   explorer-indexer:
     build: { context: ., dockerfile: explorer/Dockerfile }
