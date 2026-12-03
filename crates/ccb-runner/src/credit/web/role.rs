@@ -6,10 +6,9 @@
 //! and between them syncs the client and lets the role look at the chain. Other roles run in
 //! their own processes and act at the same time.
 //!
-//! What the role knows is saved to `role-state.json` after every step and every message, so a
-//! restart resumes. A step that was running when the process stopped is not resumed: its
-//! transaction is in the wallet's store, and the role recovers what it can see on-chain (see
-//! each role's `observe`).
+//! The role checkpoints loan actions and outgoing handoffs in `role-state.json`. After a
+//! restart it reconciles an interrupted loan action with the wallet journal and the chain
+//! before completing the handoff. Each role's `observe` also follows confirmed spends.
 
 use std::{
     collections::BTreeSet,
