@@ -14,9 +14,9 @@
 
 use std::{fs, path::Path};
 
+use crate::credit::issuance::scd_account;
 use anyhow::{Context, Result, ensure};
 use drex_atomic_ccb::{cash::new_issuer_key, offer::decode_message};
-use drex_credit::faucets::create_nft_faucet;
 use drex_participant::{
     API_TOKEN_FILE,
     bootstrap::{create_wallet, load_or_create_account},
@@ -73,8 +73,18 @@ pub async fn bootstrap(
         Role::Holder | Role::Recovery => AccountType::Public,
         _ => AccountType::Private,
     };
-    let wallet =
-        load_or_create_account(state, WALLET, || create_wallet(rand::random(), kind, None))?;
+    let wallet = load_or_create_account(state, WALLET, || {
+        if role == Role::Originator {
+            let path = state.join(BOND_KEY);
+            if !path.try_exists()? {
+                save(&path, &new_issuer_key().to_bytes()[..])?;
+            }
+            let key = drex_atomic_ccb::cash::issuer_key_from_bytes(&fs::read(path)?)?;
+            scd_account(EncryptedAssetsIssuerKey::new(key.public_key()))
+        } else {
+            create_wallet(rand::random(), kind, None)
+        }
+    })?;
     let account = wallet.account().id();
     let contact = ContactFile::new(role, account, &identity.contact(), url);
     save_enrollment(
@@ -100,27 +110,7 @@ pub async fn bootstrap(
     }
 
     match role {
-        Role::Originator => {
-            // Save the key first. A faucet whose key was lost could never be followed.
-            let key_path = state.join(BOND_KEY);
-            if !key_path.try_exists()? {
-                save(&key_path, &new_issuer_key().to_bytes()[..])?;
-            }
-            let path = state.join(NFT_FAUCET);
-            if !path.try_exists()? {
-                let key = drex_atomic_ccb::cash::issuer_key_from_bytes(&fs::read(&key_path)?)?;
-                let faucet = create_nft_faucet(
-                    rand::random(),
-                    actor.id,
-                    EncryptedAssetsIssuerKey::new(key.public_key()),
-                    net.fee_faucet,
-                )?;
-                let faucet = net
-                    .deploy_network_account("nft-faucet", &mut actor, faucet)
-                    .await?;
-                save(&path, faucet.to_hex().as_bytes())?;
-            }
-        }
+        Role::Originator => save(&state.join(NFT_FAUCET), account.to_hex().as_bytes())?,
         Role::Authority => {
             // Save the key first. A faucet whose key was lost could never be read.
             let key_path = state.join(ISSUER_KEY);

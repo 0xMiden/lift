@@ -80,6 +80,10 @@ struct SavedRole {
     party: Value,
     notes: Value,
     processed: BTreeSet<String>,
+    #[serde(default)]
+    pending: Option<Request>,
+    #[serde(default)]
+    outgoing: Vec<super::messages::Handoff>,
 }
 
 impl SavedRole {
@@ -122,6 +126,8 @@ pub(super) struct Backend {
     processed: BTreeSet<String>,
     /// A reply was queued, but the application still needs a successful save before it is acknowledged.
     pending_message_save: bool,
+    pending: Option<Request>,
+    outgoing: Vec<super::messages::Handoff>,
     last: Snapshot,
 }
 
@@ -164,9 +170,10 @@ impl Backend {
                 originator.know(accounts);
                 Party::Originator(originator)
             }
-            Role::Creditor | Role::Investor => {
-                Party::Fund(Fund::new(Wallet::new(role, actor, token)))
-            }
+            Role::Creditor | Role::Investor => Party::Fund(Fund::new(
+                Wallet::new(role, actor, token),
+                directory.account(Role::Originator)?,
+            )),
             Role::Borrower => Party::Borrower(Borrower::new(Wallet::new(role, actor, token))),
             Role::Holder | Role::Recovery => Party::Holder(Wallet::new(role, actor, token)),
             Role::Authority => {
@@ -198,10 +205,19 @@ impl Backend {
                 .id(),
             processed: BTreeSet::new(),
             pending_message_save: false,
+            pending: None,
+            outgoing: vec![],
             last: Snapshot::default(),
         };
         if let Some(saved) = saved {
             backend.restore(saved)?;
+        }
+        backend.flush_outgoing()?;
+        if let Some(request) = backend.pending.clone() {
+            backend
+                .execute(&request)
+                .await
+                .context("reconciling interrupted loan action")?;
         }
         Ok(backend)
     }
@@ -228,7 +244,7 @@ impl Backend {
             Some(wallet) => wallet.save()?,
             None => Value::Null,
         };
-        let saved = json!({"party": party, "notes": notes, "processed": self.processed});
+        let saved = json!({"party": party, "notes": notes, "processed": self.processed, "pending":self.pending,"outgoing":self.outgoing});
         save(&self.state.join(STATE_FILE), &serde_json::to_vec(&saved)?)?;
         self.pending_message_save = false;
         Ok(())
@@ -240,6 +256,8 @@ impl Backend {
             party,
             notes,
             processed,
+            pending,
+            outgoing,
         }: SavedRole,
     ) -> Result<()> {
         match &mut self.party {
@@ -253,6 +271,8 @@ impl Backend {
             wallet.restore(notes)?;
         }
         self.processed = processed;
+        self.pending = pending;
+        self.outgoing = outgoing;
         Ok(())
     }
 
@@ -280,6 +300,61 @@ impl Backend {
         (queued, result)
     }
 
+    fn flush_outgoing(&mut self) -> Result<usize> {
+        let count = self.outgoing.len();
+        if count == 0 {
+            return Ok(0);
+        }
+        for handoff in &self.outgoing {
+            self.messenger.enqueue(&handoff.envelope()?)?;
+        }
+        self.outgoing.clear();
+        self.save()?;
+        Ok(count)
+    }
+    async fn execute(&mut self, request: &Request) -> Result<(Done, usize)> {
+        self.flush_outgoing()?;
+        ensure!(
+            self.pending
+                .as_ref()
+                .is_none_or(|pending| pending == request),
+            "An interrupted action must reconcile first."
+        );
+        if request.action.on_loan() {
+            self.pending = Some(request.clone());
+            self.save()?;
+        }
+        let (done, envelopes) = match self.run(request).await {
+            Ok(result) => result,
+            Err(error) => {
+                let account = self.messenger.directory.account(request.actor)?;
+                let definitive = matches!(
+                    error.downcast_ref::<miden_client::errors::ClientError>(),
+                    Some(miden_client::errors::ClientError::TransactionExecutorError(
+                        _
+                    ))
+                );
+                if definitive || !request.journal_exists(&self.net, account) {
+                    self.pending = None;
+                    self.save()?;
+                }
+                if definitive {
+                    return Ok((
+                        super::wallet::rejection(&self.net, request.action.name(), account, &error),
+                        0,
+                    ));
+                }
+                return Err(error);
+            }
+        };
+        self.outgoing = envelopes
+            .iter()
+            .map(super::messages::Handoff::capture)
+            .collect();
+        self.pending = None;
+        self.save()?;
+        Ok((done, self.flush_outgoing()?))
+    }
     /// Take one step of this role.
     async fn run(&mut self, request: &Request) -> Result<(Done, Vec<Envelope>)> {
         let Request { action, amount, .. } = *request;
@@ -312,23 +387,24 @@ impl Backend {
             });
         }
         Ok(match (&mut self.party, action) {
-            (Party::Originator(originator), Action::ProposeLoan) => originator.propose(
-                directory.account(Role::Borrower)?,
-                target()?,
-                amount,
-                request.percent,
-            )?,
+            (Party::Originator(originator), Action::ProposeLoan) => {
+                originator.propose(directory.account(Role::Borrower)?, amount, request.percent)?
+            }
+            (Party::Originator(o), Action::OfferLoan) => o.offer(loan()?, target()?)?,
+            (Party::Borrower(b), Action::CancelRequest) => (b.cancel(net, loan()?).await?, vec![]),
+            (Party::Fund(f), Action::ReclaimEscrow) => (f.reclaim(net, loan()?).await?, vec![]),
+            (Party::Fund(f), Action::ClaimBond) => (f.claim_bond(net, loan()?).await?, vec![]),
             (Party::Originator(originator), Action::IssueBond) => {
                 (originator.issue(net, loan()?).await?, vec![])
             }
-            (Party::Borrower(borrower), Action::AcceptTerms) => borrower.accept(loan()?)?,
+            (Party::Borrower(borrower), Action::AcceptTerms) => {
+                borrower.accept(net, loan()?).await?
+            }
             (Party::Borrower(borrower), Action::TakeLoan) => {
                 (borrower.take_loan(net, loan()?).await?, vec![])
             }
-            (Party::Borrower(borrower), Action::Repay) => {
-                (borrower.repay(net, loan()?).await?, vec![])
-            }
-            (Party::Fund(fund), Action::FundLoan) => (fund.fund_loan(net, loan()?).await?, vec![]),
+            (Party::Borrower(borrower), Action::Repay) => borrower.repay(net, loan()?).await?,
+            (Party::Fund(fund), Action::FundLoan) => fund.fund_loan(net, loan()?).await?,
             (Party::Fund(fund), Action::AcceptRepayment) => {
                 (fund.accept_repayment(net, loan()?).await?, vec![])
             }
@@ -374,24 +450,28 @@ impl Backend {
         let directory = &self.messenger.directory;
         match message {
             Message::Terms { terms } => ensure!(
-                terms.originator_id == directory.account(Role::Originator)?
-                    && terms.borrower_id == directory.account(Role::Borrower)?
-                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                terms.faucet == directory.account(Role::Originator)?
+                    && terms.borrower == directory.account(Role::Borrower)?
+                    && terms.cash == directory.stablecoin,
                 "the terms name accounts that are not enrolled"
             ),
             Message::Funding { terms } => ensure!(
-                terms.originator_id == directory.account(Role::Originator)?
+                terms.storage.faucet_id() == directory.account(Role::Originator)?
                     && terms.creditor_id == directory.account(self.role)?
-                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                    && terms.cash == directory.stablecoin,
                 "the loan names accounts that are not enrolled"
             ),
             Message::SaleOffer { terms, sale, .. } => ensure!(
                 sale.seller_id == directory.account(from)?
                     && sale.stablecoin_faucet_id == directory.stablecoin
-                    && terms.stablecoin_faucet_id == directory.stablecoin,
+                    && terms.cash == directory.stablecoin,
                 "the offer is not from the enrolled seller"
             ),
-            Message::Acceptance { .. } | Message::Payment { .. } => {}
+            Message::Escrow { .. }
+            | Message::Repayment { .. }
+            | Message::Cancelled { .. }
+            | Message::Acceptance { .. }
+            | Message::Payment { .. } => {}
         }
         Ok(())
     }
@@ -444,7 +524,7 @@ impl Backend {
     /// The step this role's account takes by itself now, if it claims by itself.
     fn auto_step(&self) -> Option<Request> {
         match &self.party {
-            Party::Fund(fund) => super::auto_step(&fund.wallet, None),
+            Party::Fund(fund) => super::auto_step(&fund.wallet, fund.bond_to_claim()),
             Party::Borrower(borrower) => {
                 super::auto_step(&borrower.wallet, borrower.loan_to_take())
             }
@@ -470,6 +550,11 @@ impl Backend {
                 Party::Originator(originator) => {
                     originator.actor.client.sync_state().await?;
                     let sync = originator.observe(net, tip).await?;
+                    let out = originator.settle(&mut self.net).await?;
+                    for envelope in &out {
+                        self.messenger.enqueue(envelope)?;
+                    }
+                    originator.enqueued(&out)?;
                     let view = originator.view()?;
                     snapshot.nft_faucet = originator.nft_faucet.to_hex();
                     snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
@@ -644,19 +729,16 @@ impl Service {
     async fn perform(&self, backend: &mut Backend, request: &Request) -> bool {
         backend.net.scope = request.action.name().to_owned();
         backend.net.records.step = self.lock().running.as_ref().map_or(0, |step| step.id);
-        let (messages, done) = match backend.run(request).await {
-            Ok((done, outbox)) => {
-                let (queued, result) = backend.send_counted(&outbox);
-                (queued, result.map(|()| done))
-            }
+        let (messages, done) = match backend.execute(request).await {
+            Ok((done, count)) => (count, Ok(done)),
             Err(error) => (0, Err(error)),
         };
         let saved = backend.save();
         // A failed step can still have a confirmed transaction, so read the state again
         // whatever happened.
-        let snapshot = backend.refresh().await;
-        // what the worker does between steps belongs to no step
         backend.net.records.step = 0;
+        backend.net.scope = "sync".into();
+        let snapshot = backend.refresh().await;
         let (outcome, mut message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
             Ok(Done::Rejected(message)) => ("rejected", message),
@@ -955,18 +1037,18 @@ pub async fn check_forgery(role: &str, state: &Path) -> Result<()> {
 
     if role.knows(Role::Creditor) && role != Role::Creditor {
         // the accounts only have to be enrolled ones: the fund rejects the envelope unopened
+        let terms = drex_credit::issuance::Proposal {
+            id: rand::random(),
+            faucet: directory.account(Role::Originator)?,
+            cash: directory.stablecoin,
+            borrower: own,
+            principal: AssetAmount::new(1)?,
+            interest_percent: 0,
+            salt: rand::random(),
+            private_seed: rand::random(),
+        };
         let funding = Message::Funding {
-            terms: drex_credit::terms::CreditTerms {
-                originator_id: directory.account(Role::Originator)?,
-                nft_faucet_id: directory.stablecoin,
-                stablecoin_faucet_id: directory.stablecoin,
-                borrower_id: own,
-                creditor_id: directory.account(Role::Creditor)?,
-                principal: AssetAmount::new(1)?,
-                interest_percent: 0,
-                salt: rand::random(),
-            }
-            .bond_terms(),
+            terms: terms.offer(directory.account(Role::Creditor)?, &terms.mint_request()?)?,
         };
         ensure!(
             !Message::allowed(funding.kind(), role, Role::Creditor),
@@ -1250,6 +1332,9 @@ mod tests {
                 to: Role::Originator,
                 message: Message::Acceptance {
                     loan: Word::from([index, 0, 0, 0]),
+                    note: super::super::messages::test_proposal()
+                        .mint_request()
+                        .unwrap(),
                 },
             })
             .collect();
@@ -1304,6 +1389,9 @@ mod tests {
             Role::Originator,
             &Message::Acceptance {
                 loan: Word::empty(),
+                note: super::super::messages::test_proposal()
+                    .mint_request()
+                    .unwrap(),
             },
         )?;
         let inbox = work.path().join("originator/inbox/acceptance");

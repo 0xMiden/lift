@@ -154,7 +154,7 @@ impl DirectoryFile {
                 "enrolled roles must have distinct accounts and message keys"
             );
             // the issuer reads the balances of the two public accounts from the chain
-            let public = matches!(peer.role, Role::Holder | Role::Recovery);
+            let public = matches!(peer.role, Role::Originator | Role::Holder | Role::Recovery);
             ensure!(
                 peer.account.is_public() == public,
                 "the {}'s account has the wrong visibility",
@@ -334,7 +334,11 @@ impl Messenger {
                 })?;
         let (kind, sender) = route.context("the envelope has no route")?;
         let message = Message::from_bytes(kind, &payload)?;
-        Ok((Hasher::hash(envelope), sender, message))
+        // Retries may have a new encryption nonce. Identify the authenticated logical
+        // message within this recipient's chain-specific store.
+        let mut identity = vec![message.tag(sender)];
+        identity.extend_from_slice(&payload);
+        Ok((Hasher::hash(&identity), sender, message))
     }
 
     /// Keep the authenticated message, by kind, next to the role's state.
@@ -350,7 +354,7 @@ impl Messenger {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use drex_credit::terms::CreditTerms;
+    use drex_credit::issuance::Proposal;
     use drex_participant::bootstrap::create_wallet;
     use miden_protocol::{account::AccountType, asset::AssetAmount};
 
@@ -363,7 +367,7 @@ pub(super) mod tests {
             let state = work.join(role.name());
             private_dir(&state)?;
             let kind = match role {
-                Role::Holder | Role::Recovery => AccountType::Public,
+                Role::Originator | Role::Holder | Role::Recovery => AccountType::Public,
                 _ => AccountType::Private,
             };
             let account = create_wallet(rand::random(), kind, None)?.account().id();
@@ -390,20 +394,10 @@ pub(super) mod tests {
             .collect()
     }
 
-    fn terms(roles: &[Messenger]) -> Result<CreditTerms> {
-        let directory = &roles[0].directory;
-        Ok({
-            CreditTerms {
-                originator_id: directory.account(Role::Originator)?,
-                nft_faucet_id: directory.stablecoin,
-                stablecoin_faucet_id: directory.stablecoin,
-                borrower_id: directory.account(Role::Borrower)?,
-                creditor_id: directory.account(Role::Creditor)?,
-                principal: AssetAmount::new(1000)?,
-                interest_percent: 5,
-                salt: Word::empty(),
-            }
-        })
+    fn terms(roles: &[Messenger]) -> Result<Proposal> {
+        let mut terms = super::super::messages::test_proposal();
+        terms.borrower = roles[0].directory.account(Role::Borrower)?;
+        Ok(terms)
     }
 
     #[test]
@@ -413,7 +407,10 @@ pub(super) mod tests {
         let role = |role: Role| &roles[role as usize];
         let terms = terms(&roles)?;
         let message = Message::Funding {
-            terms: terms.bond_terms(),
+            terms: terms.offer(
+                roles[0].directory.account(Role::Creditor)?,
+                &terms.mint_request()?,
+            )?,
         };
 
         // the originator tells the fund of the loan, and only the fund can open that
@@ -463,6 +460,7 @@ pub(super) mod tests {
         // only the borrower accepts, and only the originator hears it
         let acceptance = Message::Acceptance {
             loan: Word::empty(),
+            note: super::super::messages::test_proposal().mint_request()?,
         };
         let sealed = role(Role::Borrower).seal_as(Role::Borrower, Role::Originator, &acceptance)?;
         assert!(role(Role::Originator).open(&sealed).is_ok());
@@ -505,9 +503,11 @@ pub(super) mod tests {
         let terms = terms(&roles)?;
         let originator = &roles[Role::Originator as usize];
         let envelope = |from, to, message| Envelope { from, to, message };
-        let funding = || Message::Funding {
-            terms: terms.bond_terms(),
-        };
+        let offer = terms.offer(
+            roles[0].directory.account(Role::Creditor)?,
+            &terms.mint_request()?,
+        )?;
+        let funding = || Message::Funding { terms: offer };
         assert!(
             originator
                 .enqueue(&envelope(Role::Borrower, Role::Creditor, funding()))
@@ -551,14 +551,18 @@ pub(super) mod tests {
                     to,
                     &Message::Acceptance {
                         loan: Word::empty(),
+                        note: super::super::messages::test_proposal().mint_request()?,
                     },
                 )?;
                 assert!(role(to).open(&forged).is_err());
             }
         }
+        let proposal = terms(&roles)?;
         let funding = Message::Funding {
-            terms: terms(&roles[Role::Originator as usize..=Role::Originator as usize])?
-                .bond_terms(),
+            terms: proposal.offer(
+                roles[0].directory.account(Role::Creditor)?,
+                &proposal.mint_request()?,
+            )?,
         };
         // without the contact a role cannot seal anything for the other, whatever the kind
         assert!(

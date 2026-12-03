@@ -425,7 +425,7 @@ impl Net {
             &pending,
             &result,
             block.as_u32(),
-            proving,
+            Some(proving),
         );
         Ok(Ok(Receipt { result, block }))
     }

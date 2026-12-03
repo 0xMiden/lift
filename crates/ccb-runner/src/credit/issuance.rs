@@ -16,7 +16,6 @@ use miden_protocol::{
     transaction::OutputNote,
 };
 use miden_standards::{account::auth::Approver, note::EncryptedAssetsIssuerKey};
-use tokio::time::Instant;
 
 use super::{Net, Receipt, consume_request, non_fee_outputs, record, send_request};
 use crate::ledger::Actor;
@@ -44,10 +43,9 @@ impl Net {
     ) -> Result<Receipt> {
         let stage = format!("{}-{}-{label}", actor.id.to_hex(), id.to_hex());
         let pending = record::Pending::of(&request);
-        let started = Instant::now();
-        let result = self
+        let (result, proving) = self
             .ledger
-            .transaction(&stage, actor, request, expected)
+            .transaction_with_proving(&stage, actor, request, expected)
             .await?;
         let Some(TransactionStatus::Committed {
             block_number: block,
@@ -70,7 +68,7 @@ impl Net {
             &pending,
             &result,
             block.as_u32(),
-            started.elapsed(),
+            proving,
         );
         Ok(Receipt { result, block })
     }
@@ -151,6 +149,26 @@ impl Net {
             "issuance must deliver the bond and loan in the same transaction"
         );
         Ok(receipt)
+    }
+
+    pub(super) async fn credit_spender(
+        &self,
+        note: &Note,
+        from: BlockNumber,
+    ) -> Result<Option<miden_protocol::account::AccountId>> {
+        let nullifier = note.nullifier();
+        let Some(height) = self.spent_at(nullifier, from).await? else {
+            return Ok(None);
+        };
+        let block = self.block(height).await?;
+        let spender = block
+            .body()
+            .transactions()
+            .iter()
+            .flat_map(|b| b.as_slice())
+            .find(|tx| tx.input_notes().iter().any(|n| n.nullifier() == nullifier))
+            .context("note spend missing from its confirmed block")?;
+        Ok(Some(spender.account_id()))
     }
 
     /// The borrower can find its payment only after its mint request has been consumed.

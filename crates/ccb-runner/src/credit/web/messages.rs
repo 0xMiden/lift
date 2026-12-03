@@ -9,8 +9,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use drex_atomic_ccb::offer::decode_message;
 use drex_credit::{
+    issuance::{Offer, Proposal},
     sale::BondSale,
-    terms::{BondTerms, CreditTerms},
 };
 use miden_protocol::{Word, block::BlockNumber, note::Note, utils::serde::Serializable};
 use serde::{Deserialize, Serialize};
@@ -84,28 +84,59 @@ impl Role {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Message {
     /// Originator to the borrower: the terms it proposes. Nobody else gets them.
-    Terms { terms: CreditTerms },
+    Terms {
+        terms: Proposal,
+    },
     /// Borrower to the originator: it accepts the terms of this loan.
-    Acceptance { loan: Word },
+    Acceptance {
+        loan: Word,
+        note: Note,
+    },
     /// The fund selling a bond to the fund buying it: what the seller knows of the loan, the
     /// details of the sale, and the block from which the buyer has to watch for the repayment.
     SaleOffer {
-        terms: BondTerms,
+        terms: Offer,
         sale: BondSale,
         since: BlockNumber,
     },
     /// The creator of a note to its recipient: the note's details, which the chain does not
     /// hold for a private note. The authority sends it for a mint, a payer for a payment.
-    Payment { note: Note },
+    Payment {
+        note: Note,
+    },
     /// Originator to the fund it chose, once the borrower accepted: the loan without the
     /// borrower. A fund hears nothing of a loan the borrower has not accepted.
-    Funding { terms: BondTerms },
+    Funding {
+        terms: Offer,
+    },
+    Escrow {
+        loan: Word,
+        note: Note,
+    },
+    Repayment {
+        loan: Word,
+        note: Note,
+        burn_serial: Word,
+    },
+    Cancelled {
+        loan: Word,
+    },
 }
 
 /// The kinds of message, as the envelope names them.
-const KINDS: [&str; 5] = ["terms", "acceptance", "sale-offer", "payment", "funding"];
+const KINDS: [&str; 8] = [
+    "terms",
+    "acceptance",
+    "sale-offer",
+    "payment",
+    "funding",
+    "escrow",
+    "repayment",
+    "cancelled",
+];
 
 impl Message {
     /// Whether `sender` may send this kind of message to `recipient`. A recipient rejects
@@ -118,6 +149,12 @@ impl Message {
             "terms" => sender == Originator && recipient == Borrower,
             "funding" => sender == Originator && matches!(recipient, Creditor | Investor),
             "acceptance" => sender == Borrower && recipient == Originator,
+            "escrow" => matches!(sender, Creditor | Investor) && recipient == Originator,
+            "repayment" => {
+                (sender == Borrower && recipient == Originator)
+                    || (sender == Originator && matches!(recipient, Creditor | Investor))
+            }
+            "cancelled" => sender == Originator && matches!(recipient, Creditor | Investor),
             "sale-offer" => matches!(
                 (sender, recipient),
                 (Creditor, Investor) | (Investor, Creditor)
@@ -155,7 +192,15 @@ impl Message {
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
             Self::Terms { terms } => terms.to_bytes(),
-            Self::Acceptance { loan } => loan.to_bytes(),
+            Self::Acceptance { loan, note } | Self::Escrow { loan, note } => {
+                (loan, note).to_bytes()
+            }
+            Self::Repayment {
+                loan,
+                note,
+                burn_serial,
+            } => (loan, note, burn_serial).to_bytes(),
+            Self::Cancelled { loan } => loan.to_bytes(),
             Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
             Self::Payment { note } => note.to_bytes(),
             Self::Funding { terms } => terms.to_bytes(),
@@ -167,11 +212,27 @@ impl Message {
             "terms" => Self::Terms {
                 terms: decode_message(bytes)?,
             },
-            "acceptance" => Self::Acceptance {
+            "acceptance" => {
+                let (loan, note) = decode_message(bytes)?;
+                Self::Acceptance { loan, note }
+            }
+            "escrow" => {
+                let (loan, note) = decode_message(bytes)?;
+                Self::Escrow { loan, note }
+            }
+            "cancelled" => Self::Cancelled {
                 loan: decode_message(bytes)?,
             },
+            "repayment" => {
+                let (loan, note, burn_serial) = decode_message(bytes)?;
+                Self::Repayment {
+                    loan,
+                    note,
+                    burn_serial,
+                }
+            }
             "sale-offer" => {
-                let (terms, (sale, since)): (BondTerms, (BondSale, u32)) = decode_message(bytes)?;
+                let (terms, (sale, since)): (Offer, (BondSale, u32)) = decode_message(bytes)?;
                 ensure!(sale.bond == terms.bond(), "the sale is of another bond");
                 Self::SaleOffer {
                     terms,
@@ -193,6 +254,9 @@ impl Message {
         match self {
             Self::Terms { .. } => "terms",
             Self::Acceptance { .. } => "acceptance",
+            Self::Escrow { .. } => "escrow",
+            Self::Repayment { .. } => "repayment",
+            Self::Cancelled { .. } => "cancelled",
             Self::SaleOffer { .. } => "sale-offer",
             Self::Payment { .. } => "payment",
             Self::Funding { .. } => "funding",
@@ -202,20 +266,52 @@ impl Message {
     /// The loan or note the message is about.
     pub fn subject(&self) -> String {
         match self {
-            Self::Terms { terms } => terms.bond_commitment().to_hex(),
-            Self::Funding { terms } | Self::SaleOffer { terms, .. } => {
-                terms.bond_commitment.to_hex()
-            }
-            Self::Acceptance { loan } => loan.to_hex(),
+            Self::Terms { terms } => terms.id.to_hex(),
+            Self::Funding { terms } | Self::SaleOffer { terms, .. } => terms.id.to_hex(),
+            Self::Acceptance { loan, .. }
+            | Self::Escrow { loan, .. }
+            | Self::Repayment { loan, .. }
+            | Self::Cancelled { loan } => loan.to_hex(),
             Self::Payment { note } => note.id().to_hex(),
         }
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Envelope {
     pub from: Role,
     pub to: Role,
     pub message: Message,
+}
+
+/// A role's pending handoff, saved atomically alongside its loan state.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Handoff {
+    from: Role,
+    to: Role,
+    kind: String,
+    payload: Vec<u8>,
+}
+impl Handoff {
+    pub fn capture(e: &Envelope) -> Self {
+        Self {
+            from: e.from,
+            to: e.to,
+            kind: e.message.kind().into(),
+            payload: e.message.to_bytes(),
+        }
+    }
+    pub fn envelope(&self) -> Result<Envelope> {
+        ensure!(
+            Message::allowed(&self.kind, self.from, self.to),
+            "invalid saved handoff"
+        );
+        Ok(Envelope {
+            from: self.from,
+            to: self.to,
+            message: Message::from_bytes(&self.kind, &self.payload)?,
+        })
+    }
 }
 
 /// A delivered message as the timeline shows it. The content stays with the two roles.
@@ -226,4 +322,26 @@ pub(super) struct Delivered {
     pub kind: &'static str,
     pub subject: String,
     pub block: u32,
+}
+
+#[cfg(test)]
+pub(super) fn test_proposal() -> drex_credit::issuance::Proposal {
+    use miden_protocol::{
+        account::AccountId,
+        asset::AssetAmount,
+        testing::account_id::{
+            ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET, ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET,
+            ACCOUNT_ID_SENDER,
+        },
+    };
+    Proposal {
+        id: Word::from([10u32, 0, 0, 0]),
+        borrower: AccountId::try_from(ACCOUNT_ID_SENDER).unwrap(),
+        faucet: AccountId::try_from(ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET).unwrap(),
+        cash: AccountId::try_from(ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET).unwrap(),
+        principal: AssetAmount::from(1000u32),
+        interest_percent: 5,
+        salt: Word::empty(),
+        private_seed: Word::from([20u32, 0, 0, 0]),
+    }
 }

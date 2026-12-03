@@ -217,12 +217,19 @@ pub(super) fn newest(log: &Log) -> Vec<TxRecord> {
 /// of a note only where it is the fund itself, whatever the fund's wallet holds.
 pub(super) fn shown_to(role: Role, account: &str, mut records: Vec<TxRecord>) -> Vec<TxRecord> {
     if FUNDS.contains(&role) {
-        let notes = records
-            .iter_mut()
-            .flat_map(|record| record.inputs.iter_mut().chain(record.outputs.iter_mut()));
-        for note in notes {
-            if note.sender.as_deref() != Some(account) {
-                note.sender = None;
+        for record in &mut records {
+            for note in &mut record.outputs {
+                if note.sender.as_deref() != Some(account) {
+                    note.sender = None;
+                }
+            }
+            for note in &mut record.inputs {
+                let collection = record.action == "accept-repayment"
+                    && record.kind == "own"
+                    && note.script.as_deref() == Some("SWAP");
+                if !collection && note.sender.as_deref() != Some(account) {
+                    note.sender = None;
+                }
             }
         }
     }

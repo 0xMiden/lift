@@ -277,7 +277,7 @@ impl Ledger {
             .client
             .get_input_note(note.id())
             .await?
-            .is_some_and(|record| record.is_authenticated())
+            .is_some_and(|record| record.is_authenticated() || record.is_consumed())
         {
             actor
                 .client
@@ -314,6 +314,19 @@ impl Ledger {
         request: TransactionRequest,
         expected: &[Note],
     ) -> Result<TransactionResult> {
+        Ok(self
+            .transaction_with_proving(stage, actor, request, expected)
+            .await?
+            .0)
+    }
+
+    pub async fn transaction_with_proving(
+        &self,
+        stage: &str,
+        actor: &mut Actor,
+        request: TransactionRequest,
+        expected: &[Note],
+    ) -> Result<(TransactionResult, Option<Duration>)> {
         let path = self.journal.join(format!("{stage}.transaction"));
         let cached = match fs::read(&path) {
             Ok(bytes) => Some(decode_transaction(&bytes)?),
@@ -331,7 +344,7 @@ impl Ledger {
             match status {
                 Some(TransactionStatus::Committed { .. }) => {
                     actor.wait_for_commit(stage, result.id(), status).await?;
-                    return Ok(result);
+                    return Ok((result, None));
                 }
                 Some(TransactionStatus::Pending) => {
                     pending = true;
@@ -377,7 +390,9 @@ impl Ledger {
             }
         };
         println!("{stage}  proving {}", result.id());
+        let started = Instant::now();
         let proof = actor.client.prove_transaction(&result).await?;
+        let proving = started.elapsed();
         if !pending {
             // A wallet only scans new blocks. Record the exact pending payment before RPC
             // admission, so even an immediate inclusion is recognized after a restart.
@@ -394,6 +409,6 @@ impl Ledger {
             eprintln!("{stage} resubmission: {error}. Waiting for the recorded transaction.");
         }
         actor.wait_for_commit(stage, result.id(), None).await?;
-        Ok(result)
+        Ok((result, Some(proving)))
     }
 }

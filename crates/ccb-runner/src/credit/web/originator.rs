@@ -1,73 +1,60 @@
-//! The credit originator: it proposes the terms of a loan to the borrower, tells the fund it
-//! chose of the loan once the borrower accepted, issues the bond through the network faucet it
-//! controls, and follows each bond from holder to holder.
-//!
-//! The fund never gets the terms. It gets what it needs to finance the loan and to collect the
-//! repayment ([`drex_credit::terms::BondTerms`]): no account of the borrower, and the RECIPIENT
-//! of the loan note, which the originator and the borrower agreed on with the terms.
-//!
-//! The bond faucet's send policy attaches the details of every private note holding a bond,
-//! encrypted to the originator's key (protocol PR 4284). The originator reads every block with
-//! that key and keeps a ledger of its bonds ([`Tracker`]): which account holds each one, or
-//! which note it is in. Nobody tells it of a sale: it learns it from the chain. Its key opens
-//! no note that holds stablecoins, so it does not see what was paid.
-
-use anyhow::{Context, Result, bail, ensure};
-use drex_atomic_ccb::cash::issuer_public_key;
-use drex_credit::{
-    faucets::bond_status,
-    terms::{BondTerms, CreditTerms},
-    tracker::{NoteKind, Tracker, Whereabouts},
-};
-use miden_protocol::{
-    Word, account::AccountId, asset::AssetAmount, block::BlockNumber,
-    crypto::ecdh::ecgfp5::SecretKey,
-};
-use serde::{Deserialize, Serialize};
-
+//! SCD proposes a loan, chooses its fund, signs issuance and routes repayment to the settled holder.
 use super::{
-    super::{Net, send_request},
+    super::Net,
     authority::BLOCKS_PER_READ,
-    codec::{from_hex, to_hex, wire},
+    codec::{from_hex, to_hex, wire, wire_opt},
     messages::{Envelope, Message, Role},
     views::{BondView, LoanView, PartyView, SyncView},
     wallet::Done,
 };
 use crate::ledger::Actor;
+use anyhow::{Context, Result, bail, ensure};
+use drex_atomic_ccb::cash::issuer_public_key;
+use drex_credit::{
+    faucets::bond_status,
+    issuance::{Offer, Proposal, burn_note},
+    tracker::{NoteKind, Tracker, Whereabouts},
+};
+use miden_protocol::{
+    Word, account::AccountId, asset::AssetAmount, crypto::ecdh::ecgfp5::SecretKey, note::Note,
+};
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
 struct Loan {
     #[serde(with = "wire")]
-    terms: CreditTerms,
-    accepted: bool,
-    /// The block of the MINT note, once it is sent.
-    mint_block: Option<u32>,
-    /// How the faucet's public storage records the bond, as last read.
+    terms: Proposal,
+    #[serde(with = "wire_opt")]
+    mint: Option<Note>,
+    #[serde(with = "wire_opt")]
+    offer: Option<Offer>,
+    #[serde(with = "wire_opt")]
+    escrow: Option<Note>,
+    #[serde(with = "wire_opt")]
+    repayment: Option<Note>,
+    authorized: bool,
+    reserved: bool,
+    cancelled: bool,
+    reclaimed: bool,
+    cancel_sent: bool,
+    delivered: Option<Role>,
     #[serde(skip, default = "not_issued")]
     bond_status: &'static str,
 }
-
 fn not_issued() -> &'static str {
     "not issued"
 }
-
 pub(super) struct Originator {
     pub actor: Actor,
     pub nft_faucet: AccountId,
     stablecoin: AccountId,
-    /// The key that opens private notes holding a bond. The faucet's public storage holds its
-    /// public half.
     bond_key: SecretKey,
-    /// Where each bond is, read from the blocks with the key.
     ledger: Tracker,
     first: u32,
-    /// The accounts the originator can put a name to.
     pub directory: Vec<(Role, AccountId)>,
     loans: Vec<Loan>,
 }
-
 impl Originator {
-    /// `first` is the first block the originator reads, no later than its faucet's deployment.
     pub fn new(
         actor: Actor,
         nft_faucet: AccountId,
@@ -82,187 +69,273 @@ impl Originator {
             bond_key,
             ledger: Tracker::new(nft_faucet, first),
             first,
-            directory: Vec::new(),
-            loans: Vec::new(),
+            directory: vec![],
+            loans: vec![],
         }
     }
-
-    /// Tell the originator the accounts of the demo's roles, so that it names them.
     pub fn know(&mut self, directory: Vec<(Role, AccountId)>) {
-        for (_, account) in &directory {
-            self.ledger.know(*account);
+        for (_, id) in &directory {
+            self.ledger.know(*id);
         }
         self.directory = directory;
     }
-
     fn loan(&mut self, id: Word) -> Result<&mut Loan> {
         self.loans
             .iter_mut()
-            .find(|loan| loan.terms.bond_commitment() == id)
-            .context("the originator has no such loan")
+            .find(|l| l.terms.id == id)
+            .context("unknown proposal")
     }
-
-    /// What the originator has to keep across a restart.
     pub fn save(&self) -> Result<serde_json::Value> {
-        Ok(serde_json::json!({"loans": self.loans, "ledger": to_hex(&self.ledger)}))
+        Ok(serde_json::json!({"loans":self.loans,"ledger":to_hex(&self.ledger)}))
     }
-
     pub fn restore(&mut self, mut saved: serde_json::Value) -> Result<()> {
-        self.loans = serde_json::from_value(saved["loans"].take())?;
-        let ledger: Tracker = from_hex(&serde_json::from_value::<String>(saved["ledger"].take())?)?;
+        let ledger: Tracker = from_hex(saved["ledger"].as_str().context("missing bond tracker")?)?;
         ensure!(
             ledger.faucet() == self.nft_faucet,
-            "the saved ledger is of another faucet"
+            "bond tracker belongs to another faucet"
         );
         self.ledger = ledger;
-        let directory = std::mem::take(&mut self.directory);
-        self.know(directory);
+        self.loans = serde_json::from_value(saved["loans"].take())?;
         Ok(())
     }
-
-    /// Propose a loan to the borrower. Nothing goes on-chain, and the fund that is to finance
-    /// it hears of it only once the borrower accepted (see [`Self::receive`]).
     pub fn propose(
         &mut self,
         borrower: AccountId,
-        creditor: (Role, AccountId),
         principal: u64,
         interest_percent: u8,
     ) -> Result<(Done, Vec<Envelope>)> {
-        let terms = CreditTerms {
-            originator_id: self.actor.id,
-            nft_faucet_id: self.nft_faucet,
-            stablecoin_faucet_id: self.stablecoin,
-            borrower_id: borrower,
-            creditor_id: creditor.1,
+        let terms = Proposal {
+            id: rand::random(),
+            borrower,
+            faucet: self.nft_faucet,
+            cash: self.stablecoin,
             principal: AssetAmount::new(principal)?,
             interest_percent,
             salt: rand::random(),
+            private_seed: rand::random(),
         };
-        // the repayment must be a valid amount
         terms.repayment_amount()?;
-        // The faucet will mint the bond into the issue note, which carries no attachment. The
-        // originator derives it from the terms, so its ledger recognizes it on-chain.
-        self.ledger.expect(&terms.issue_note()?);
         self.loans.push(Loan {
             terms,
-            accepted: false,
-            mint_block: None,
-            bond_status: "not issued",
+            mint: None,
+            offer: None,
+            escrow: None,
+            repayment: None,
+            authorized: false,
+            reserved: false,
+            cancelled: false,
+            reclaimed: false,
+            cancel_sent: false,
+            delivered: None,
+            bond_status: not_issued(),
         });
-        let outbox = vec![Envelope {
-            from: Role::Originator,
-            to: Role::Borrower,
-            message: Message::Terms { terms },
-        }];
         Ok((
-            Done::Confirmed(format!(
-                "{} proposed loan {} to {}. Nothing is on-chain yet, and {} hears of the loan \
-                 only once the borrower accepted.",
-                Role::Originator.label(),
-                terms.bond_commitment().to_hex(),
-                Role::Borrower.label(),
-                creditor.0.label()
-            )),
-            outbox,
+            Done::Confirmed("Terms sent to the borrower.".into()),
+            vec![Envelope {
+                from: Role::Originator,
+                to: Role::Borrower,
+                message: Message::Terms { terms },
+            }],
         ))
     }
-
-    /// Apply a message, and return what the originator sends in answer: when the borrower
-    /// accepts, the chosen fund gets the loan without the borrower.
+    pub fn offer(&mut self, id: Word, fund: (Role, AccountId)) -> Result<(Done, Vec<Envelope>)> {
+        let l = self.loan(id)?;
+        ensure!(
+            l.authorized && !l.cancelled,
+            "authorization is not available"
+        );
+        let terms = l
+            .terms
+            .offer(fund.1, l.mint.as_ref().context("missing authorization")?)?;
+        ensure!(
+            l.offer.is_none_or(|prev| prev == terms),
+            "loan already offered to another fund"
+        );
+        l.offer = Some(terms);
+        Ok((
+            Done::Confirmed(format!("Offer sent to {}.", fund.0.label())),
+            vec![Envelope {
+                from: Role::Originator,
+                to: fund.0,
+                message: Message::Funding { terms },
+            }],
+        ))
+    }
     pub fn receive(&mut self, from: Role, message: Message) -> Result<Vec<Envelope>> {
         match (from, message) {
-            (Role::Borrower, Message::Acceptance { loan }) => {
-                let loan = self.loan(loan)?;
-                loan.accepted = true;
-                let terms = loan.terms;
-                // An acceptance that arrives again gets the same answer: the fund ignores a
-                // loan it already knows.
-                let fund = self
-                    .role_of(terms.creditor_id)
-                    .context("the terms name a fund the originator does not know")?;
-                Ok(vec![Envelope {
-                    from: Role::Originator,
-                    to: fund,
-                    message: Message::Funding {
-                        terms: terms.bond_terms(),
-                    },
-                }])
+            (Role::Borrower, Message::Acceptance { loan, note }) => {
+                let l = self.loan(loan)?;
+                ensure!(
+                    l.terms.mint_request()?.id() == note.id(),
+                    "authorization differs from the proposal"
+                );
+                l.mint = Some(note);
             }
-            (_, message) => bail!(
-                "the originator does not expect a {} message",
-                message.kind()
-            ),
+            (Role::Creditor | Role::Investor, Message::Escrow { loan, note }) => {
+                ensure!(
+                    self.role_of(note.metadata().sender()) == Some(from),
+                    "unexpected escrow sender"
+                );
+                let l = self.loan(loan)?;
+                let offer = l.offer.context("loan has no selected fund")?;
+                offer.validate_escrow(&note)?;
+                ensure!(
+                    note.has_attachments(),
+                    "escrow has no stablecoin attachment"
+                );
+                let payout = offer.bond_note(note.recipient().serial_num());
+                if let Some(prev) = &l.escrow {
+                    ensure!(prev.id() == note.id(), "conflicting escrow");
+                    return Ok(vec![]);
+                }
+                l.escrow = Some(note);
+                self.ledger.expect(&payout);
+            }
+            (
+                Role::Borrower,
+                Message::Repayment {
+                    loan,
+                    note,
+                    burn_serial,
+                },
+            ) => {
+                let l = self.loan(loan)?;
+                let expected = l.terms.repayment()?;
+                ensure!(
+                    l.terms.burn_serial() == burn_serial
+                        && drex_credit::terms::same_details(&expected, note.header()),
+                    "unexpected repayment"
+                );
+                if let Some(prev) = &l.repayment {
+                    ensure!(prev.id() == note.id(), "conflicting repayment");
+                }
+                l.repayment = Some(note);
+            }
+            (_, other) => bail!("unexpected {} from {}", other.kind(), from.name()),
         }
+        Ok(vec![])
     }
-
-    /// Send a public MINT note to the network faucet, which consumes it and mints the bond
-    /// into the private issue SWAP note.
     pub async fn issue(&mut self, net: &mut Net, id: Word) -> Result<Done> {
-        let nft_faucet = self.nft_faucet;
-        let (terms, accepted, mint_block) = {
-            let loan = self.loan(id)?;
-            (loan.terms, loan.accepted, loan.mint_block)
-        };
-        ensure!(accepted, "the borrower has not accepted the terms");
-        let issue_note = terms.issue_note()?;
-        let mint_note = terms.mint_note(&issue_note)?;
-        let published = net.rpc().get_note_by_id(mint_note.id()).await.ok();
-        let sent = match (mint_block, published) {
-            (Some(block), _) => BlockNumber::from(block),
-            // sent before a restart that lost the record of it
-            (None, Some(note)) => note.inclusion_proof().location().block_num(),
-            (None, None) => {
-                let request = send_request(
-                    std::slice::from_ref(&mint_note),
-                    self.actor.id,
-                    &[nft_faucet],
-                )?;
-                let sent = net
-                    .submit("originator-sends-mint-note", &mut self.actor, request)
-                    .await?;
-                net.verify_private_update(&self.actor, sent.block).await?;
-                sent.block
-            }
-        };
-        self.loan(id)?.mint_block = Some(sent.as_u32());
-        let (_, minted_at) = net
-            .network_transaction(
-                "faucet-mints-bond-into-issue-note",
-                &mint_note,
-                nft_faucet,
-                sent,
-            )
+        let l = self.loan(id)?;
+        ensure!(!l.cancelled && !l.reclaimed, "loan closed before issuance");
+        let (terms, offer, mint, escrow) = (
+            l.terms,
+            l.offer.context("loan has no fund")?,
+            l.mint.clone().context("missing authorization")?,
+            l.escrow.clone().context("missing escrow")?,
+        );
+        let receipt = net
+            .issue_credit(&mut self.actor, &terms, &offer, &mint, &escrow)
             .await?;
-        // the block shows the issue note's header, and the originator knows the note
-        net.reveal(&issue_note);
+        self.loan(id)?.bond_status = "issued";
         Ok(Done::Confirmed(format!(
-            "The MINT note was included in block {sent}. The network faucet consumed it in \
-             block {minted_at} and minted the bond into private issue note {}.",
-            issue_note.id()
+            "Bond and principal issued in block {}.",
+            receipt.block
         )))
     }
-
-    /// Read how the faucet's public storage records each bond, and read the new blocks into
-    /// the ledger with the originator's key.
     pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<SyncView> {
         let faucet = net.public_account(self.nft_faucet).await?;
         ensure!(
             issuer_public_key(&faucet)? == self.bond_key.public_key(),
-            "the bond faucet encrypts to another key than the originator's"
+            "unexpected bond tracking key"
         );
-        for loan in &mut self.loans {
-            loan.bond_status = bond_status(&faucet, loan.terms.bond_commitment())?;
+        for l in &mut self.loans {
+            l.bond_status = bond_status(&faucet, l.terms.bond()?.to_value_word())?;
+            if l.bond_status != "not issued" {
+                continue;
+            }
+            if let Some(n) = &l.mint {
+                net.rpc().get_note_by_id(n.id()).await?;
+                l.cancelled =
+                    net.credit_spender(n, self.first.into()).await? == Some(l.terms.borrower);
+                l.authorized = !l.cancelled;
+            }
+            if let Some(n) = &l.escrow {
+                net.rpc().get_note_by_id(n.id()).await?;
+                l.reclaimed =
+                    net.credit_spender(n, self.first.into()).await? == Some(n.metadata().sender());
+                l.reserved = !l.reclaimed;
+            }
         }
         let next = self.ledger.next_block();
-        for number in next..=tip.min(next.saturating_add(BLOCKS_PER_READ - 1)) {
-            let block = net.block(number.into()).await?;
-            self.ledger
-                .read_block(number, block.body(), &self.bond_key)?;
+        for height in next..=tip.min(next.saturating_add(BLOCKS_PER_READ - 1)) {
+            self.ledger.read_block(
+                height,
+                net.block(height.into()).await?.body(),
+                &self.bond_key,
+            )?;
         }
         Ok(SyncView::scanned(self.first, self.ledger.next_block(), tip))
     }
-
+    /// Called after scanning. Unsettled sale and delivery notes have no current wallet holder.
+    pub async fn settle(&mut self, net: &mut Net) -> Result<Vec<Envelope>> {
+        if self.ledger.next_block() <= net.tip().await?.as_u32() {
+            return Ok(vec![]);
+        }
+        let mut out = Vec::new();
+        for l in &mut self.loans {
+            let role_of = |account: AccountId| {
+                self.directory
+                    .iter()
+                    .find(|(_, id)| *id == account)
+                    .map(|(role, _)| *role)
+                    .context("holder is not enrolled")
+            };
+            if l.cancelled
+                && !l.cancel_sent
+                && let Some(offer) = l.offer
+            {
+                out.push(Envelope {
+                    from: Role::Originator,
+                    to: role_of(offer.creditor_id)?,
+                    message: Message::Cancelled { loan: l.terms.id },
+                });
+            }
+            let item = l.terms.bond()?.to_value_word();
+            match self.ledger.whereabouts(item) {
+                Whereabouts::Held(id) if l.repayment.is_some() => {
+                    let role = role_of(id)?;
+                    if l.delivered != Some(role) {
+                        let note = l.repayment.clone().context("missing repayment")?;
+                        net.rpc().get_note_by_id(note.id()).await?;
+                        if net
+                            .spent_at(note.nullifier(), self.first.into())
+                            .await?
+                            .is_none()
+                        {
+                            out.push(Envelope {
+                                from: Role::Originator,
+                                to: role,
+                                message: Message::Repayment {
+                                    loan: l.terms.id,
+                                    note,
+                                    burn_serial: l.terms.burn_serial(),
+                                },
+                            });
+                        }
+                    }
+                }
+                Whereabouts::InNote(record) if record.kind == NoteKind::Burn => {
+                    let burn = burn_note(record.sender, l.terms.bond()?, l.terms.burn_serial())?;
+                    ensure!(burn.id() == record.note, "unexpected BURN note for bond");
+                    net.take_credit_note("burn-bond", l.terms.id, &mut self.actor, &burn, &[])
+                        .await?;
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+    pub fn enqueued(&mut self, out: &[Envelope]) -> Result<()> {
+        for e in out {
+            match &e.message {
+                Message::Repayment { loan, .. } => self.loan(*loan)?.delivered = Some(e.to),
+                Message::Cancelled { loan } => self.loan(*loan)?.cancel_sent = true,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
     fn role_of(&self, account: AccountId) -> Option<Role> {
         self.directory
             .iter()
@@ -271,8 +344,7 @@ impl Originator {
     }
 
     /// Where the bond of these terms is, by the originator's ledger.
-    fn bond(&self, terms: &CreditTerms) -> BondView {
-        let item = terms.bond_commitment();
+    fn bond(&self, item: Word) -> BondView {
         let of = |state, account: AccountId, block| BondView {
             state,
             account: Some(account.to_hex()),
@@ -297,7 +369,7 @@ impl Originator {
                 },
             },
             Whereabouts::InNote(note) if note.sender == self.nft_faucet => BondView {
-                state: "issue-note",
+                state: "awaiting-claim",
                 block: Some(note.created),
                 ..BondView::default()
             },
@@ -321,52 +393,54 @@ impl Originator {
         let loans = self
             .loans
             .iter()
-            .map(|loan| {
-                let bond = self.bond(&loan.terms);
-                let status = match (loan.accepted, loan.mint_block, loan.bond_status) {
-                    (false, ..) => "Proposed. Waiting for the borrower to accept.",
-                    (true, None, _) => {
-                        "Accepted by the borrower, and the fund was told. The bond is not issued."
+            .map(|l| {
+                let bond = self.bond(l.terms.bond()?.to_value_word());
+                let (code, status) = if l.bond_status == "burned" {
+                    ("burned", "Bond burned after collection.")
+                } else if l.bond_status == "issued" {
+                    match bond.state {
+                        "held" => ("funded", "Bond held by the fund."),
+                        "offered" | "in-transit" => {
+                            ("changing-hands", "Bond transfer in progress.")
+                        }
+                        "returning" => ("repaid", "Repayment collected."),
+                        _ => ("issued", "Bond and principal issued."),
                     }
-                    (true, Some(_), "not issued") => {
-                        "MINT note sent. Waiting for the network faucet."
-                    }
-                    (_, _, "burned") => "The faucet records the bond as burned.",
-                    // from here on the originator reads the chain with its key
-                    _ => match bond.state {
-                        "held" => "Funded. The bond is with its holder.",
-                        "in-transit" | "offered" => "The bond is changing hands.",
-                        "returning" => "Repaid. The bond is on its way back to the faucet.",
-                        _ => "The faucet minted the bond into the issue note.",
-                    },
-                };
-                let stage = match loan.bond_status {
-                    "not issued" => "proposed",
-                    "burned" => "repaid",
-                    _ => "issued",
-                };
-                // the same order as the status
-                let status_code = match (loan.accepted, loan.mint_block, loan.bond_status) {
-                    (false, ..) => "proposed",
-                    (true, None, _) => "accepted",
-                    (true, Some(_), "not issued") => "mint-sent",
-                    (_, _, "burned") => "burned",
-                    _ => match bond.state {
-                        "held" => "funded",
-                        "in-transit" | "offered" => "changing-hands",
-                        "returning" => "repaid",
-                        _ => "issued",
-                    },
+                } else if l.reclaimed {
+                    ("reclaimed", "Fund reclaimed its principal.")
+                } else if l.cancelled {
+                    ("cancelled", "Borrower cancelled authorization.")
+                } else if l.reserved {
+                    ("reserved", "Principal reserved. Ready to issue.")
+                } else if l.offer.is_some() {
+                    ("offered", "Waiting for the fund to reserve principal.")
+                } else if l.authorized {
+                    ("authorized", "Authorized. Choose a fund.")
+                } else {
+                    ("proposed", "Waiting for borrower authorization.")
                 };
                 Ok(LoanView {
-                    accepted: Some(loan.accepted),
-                    stage,
-                    mint_sent: loan.mint_block.is_some(),
-                    bond_status: Some(loan.bond_status),
+                    accepted: Some(l.authorized || l.bond_status != "not issued"),
+                    offered: l.offer.is_some(),
+                    escrowed: l.reserved,
+                    cancelled: l.cancelled,
+                    reclaimed: l.reclaimed,
+                    creditor: l.offer.map(|o| o.creditor_id.to_hex()).unwrap_or_default(),
+                    mint_sent: l.bond_status != "not issued",
+                    bond_status: Some(l.bond_status),
+                    stage: if l.bond_status == "burned" {
+                        "repaid"
+                    } else if l.bond_status == "issued" {
+                        "issued"
+                    } else if l.cancelled || l.reclaimed {
+                        "closed"
+                    } else {
+                        "proposed"
+                    },
                     bond: Some(bond),
                     status: status.into(),
-                    status_code,
-                    ..terms_view(&loan.terms)?
+                    status_code: code,
+                    ..terms_view(&l.terms)?
                 })
             })
             .collect::<Result<_>>()?;
@@ -377,25 +451,29 @@ impl Originator {
         })
     }
 }
-
-/// The terms of a loan, as the originator and the borrower know them.
-pub(super) fn terms_view(terms: &CreditTerms) -> Result<LoanView> {
+pub(super) fn terms_view(t: &Proposal) -> Result<LoanView> {
+    let principal = t.principal.as_u64();
+    let repayment = t.repayment_amount()?.as_u64();
     Ok(LoanView {
-        borrower: Some(terms.borrower_id.to_hex()),
-        ..bond_terms_view(&terms.bond_terms())?
+        id: t.id.to_hex(),
+        borrower: Some(t.borrower.to_hex()),
+        principal,
+        interest_percent: t.interest_percent,
+        interest: repayment - principal,
+        repayment,
+        ..LoanView::default()
     })
 }
-
-/// A loan as a fund knows it: without the borrower.
-pub(super) fn bond_terms_view(terms: &BondTerms) -> Result<LoanView> {
+pub(super) fn bond_terms_view(t: &Offer) -> Result<LoanView> {
+    let principal = t.principal.as_u64();
+    let repayment = t.repayment_amount()?.as_u64();
     Ok(LoanView {
-        id: terms.bond_commitment.to_hex(),
-        principal: terms.principal.as_u64(),
-        interest_percent: terms.interest_percent,
-        interest: terms.interest()?.as_u64(),
-        repayment: terms.repayment_amount()?.as_u64(),
-        creditor: terms.creditor_id.to_hex(),
-        stage: "open",
+        id: t.id.to_hex(),
+        creditor: t.creditor_id.to_hex(),
+        principal,
+        interest_percent: t.interest_percent,
+        interest: repayment - principal,
+        repayment,
         ..LoanView::default()
     })
 }
