@@ -149,12 +149,22 @@ impl Net {
         let receipt = self
             .loan_transaction("issue-credit", terms.id, actor, request, &expected)
             .await?;
+        ensure!(
+            receipt
+                .result
+                .consumed_notes()
+                .iter()
+                .map(|input| (input.id(), input.proof().is_some()))
+                .eq([(mint.id(), true), (escrow.id(), true)]),
+            "issuance must consume the authenticated mint request followed by the authenticated escrow"
+        );
         let outputs = non_fee_outputs(&receipt.result);
         ensure!(
             outputs.len() == 2
+                && outputs.iter().all(|output| output.metadata().is_private())
                 && outputs[0].id() == expected[0].id()
                 && same_details(&expected[1], outputs[1].header())
-                && outputs[1].metadata().is_private(),
+                && !outputs[1].attachments().is_empty(),
             "issuance must deliver the bond and loan in the same transaction"
         );
         Ok(receipt)
