@@ -41,7 +41,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
-    runtime::Handle,
     sync::{
         mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
         oneshot,
@@ -781,34 +780,32 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
     // The SDK's futures are not Send, so one thread opens the role and keeps working on it.
     let (opened, ready) = oneshot::channel();
     let worker_state = state.clone();
-    tokio::task::spawn_blocking(move || {
-        Handle::current().block_on(async move {
-            let mut backend = match Backend::open(&worker_state, role, &rpc).await {
-                Ok(backend) => backend,
-                Err(error) => {
-                    let _ = opened.send(Err(error));
-                    return;
-                }
-            };
-            let events = backend.net.events.clone();
-            let records = backend.net.records.log();
-            let snapshot = backend.refresh().await;
-            let service = Arc::new(Service {
-                role,
-                inner: Mutex::new(Inner {
-                    snapshot,
-                    events,
-                    records,
-                    ..Inner::default()
-                }),
-                commands,
-                messenger: backend.messenger.clone(),
-            });
-            if opened.send(Ok(service.clone())).is_ok() {
-                service.work(backend, received).await;
+    super::spawn_wallet_worker(move || async move {
+        let mut backend = match Backend::open(&worker_state, role, &rpc).await {
+            Ok(backend) => backend,
+            Err(error) => {
+                let _ = opened.send(Err(error));
+                return;
             }
+        };
+        let events = backend.net.events.clone();
+        let records = backend.net.records.log();
+        let snapshot = backend.refresh().await;
+        let service = Arc::new(Service {
+            role,
+            inner: Mutex::new(Inner {
+                snapshot,
+                events,
+                records,
+                ..Inner::default()
+            }),
+            commands,
+            messenger: backend.messenger.clone(),
         });
-    });
+        if opened.send(Ok(service.clone())).is_ok() {
+            service.work(backend, received).await;
+        }
+    })?;
     let service = ready.await.context("the role's worker stopped")??;
 
     // deliver the role's own messages until each recipient acknowledges

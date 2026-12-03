@@ -1290,6 +1290,19 @@ pub struct Service {
     commands: UnboundedSender<Request>,
 }
 
+/// Each desk runs its non-Send SDK futures on one thread. Executing the borrower’s
+/// authorization can exhaust the default blocking-pool stack in an unoptimized build.
+fn spawn_wallet_worker<F: Future<Output = ()> + 'static>(
+    work: impl FnOnce() -> F + Send + 'static,
+) -> std::io::Result<()> {
+    let runtime = Handle::current();
+    std::thread::Builder::new()
+        .name("credit-wallet".into())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || runtime.block_on(work()))?;
+    Ok(())
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1306,10 +1319,8 @@ impl Service {
             commands,
         });
         let worker = service.clone();
-        // The SDK's futures are not Send, so the worker keeps them on one thread.
-        tokio::task::spawn_blocking(move || {
-            Handle::current().block_on(worker.work(config, requests));
-        });
+        spawn_wallet_worker(move || worker.work(config, requests))
+            .expect("creating the shared credit wallet worker");
         service
     }
 
