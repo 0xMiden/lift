@@ -246,6 +246,8 @@ The demo follows Marti’s borrower-originated credit flow at protocol revision 
 
 The launcher uses Compose project `lift-credit-v2`, a fresh network, project-scoped wallets and faucets, a separate operator credential and separate host ports. Build and verify a loan before changing the entry point shared with participants. Keep the prior project running for its open loans and rollback.
 
+If the demo runs on its own Docker daemon, its client configuration can live under `.drex/credit-v2/docker-client`. Select the demo context with `docker --config .drex/credit-v2/docker-client context use <context>`. The launcher uses this checkout’s configuration when `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` are unset. Run the verification commands in sequence when they share a local prover host.
+
 ```sh
 ./scripts/credit-v2 build-node
 CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e

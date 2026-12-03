@@ -3,6 +3,11 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
+# An operator can select a Docker daemon for this checkout alone.
+client_config="$root/.drex/credit-v2/docker-client"
+if [ -z "${DOCKER_CONFIG:-}${DOCKER_CONTEXT:-}${DOCKER_HOST:-}" ] && [ -f "$client_config/config.json" ]; then
+    export DOCKER_CONFIG="$client_config"
+fi
 export ROLE_PROJECT=lift-credit-v2 ROLE_DIR="$root/.drex/credit-v2/roles" ROLE_RPC_PORT=57494
 export CREDIT_WALK_RESTART_PROJECT="$ROLE_PROJECT"
 export COMPOSE_PROJECT_NAME="$ROLE_PROJECT" LIFT_DIR="$ROLE_DIR" LIFT_RPC_PORT="$ROLE_RPC_PORT" LIFT_FUNDING_PORT=58401
