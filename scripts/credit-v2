@@ -20,6 +20,8 @@ export MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_NTX_P
 export MIDEN_PROVER_TIMEOUT="${MIDEN_PROVER_TIMEOUT:-240s}"
 export MIDEN_PROVER_CAPACITY="${MIDEN_PROVER_CAPACITY:-4}"
 export MIDEN_NODE_BLOCK_INTERVAL="${MIDEN_NODE_BLOCK_INTERVAL:-12s}"
+# The isolated wallets can prove claims concurrently on the same machine.
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-2}"
 git submodule update --init deps/protocol
 ./scripts/prepare-credit-sdk.sh
 ./scripts/prepare-credit-node.sh "$LIFT_NODE_DIR"

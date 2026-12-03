@@ -227,6 +227,7 @@ services:
     environment:
       LIFT_RPC_URL: *rpc-url
       CREDIT_SCENARIO: ${CREDIT_SCENARIO:-all}
+      RAYON_NUM_THREADS:
     volumes:
       - credit-state:/var/lib/lift/credit
       - type: volume
@@ -248,12 +249,14 @@ services:
   # reaches it, on the Compose network.
   credit-api:
     <<: *runner
+    restart: on-failure
     build:
       <<: *build
       target: credit-api
     user: "10001:11000"
     environment:
       LIFT_RPC_URL: *rpc-url
+      RAYON_NUM_THREADS:
     volumes:
       - credit-web-state:/var/lib/lift/credit-web
       - type: volume

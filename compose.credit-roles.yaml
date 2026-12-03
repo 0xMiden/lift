@@ -13,15 +13,16 @@ x-credit-runner: &credit-runner
   tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  environment:
+  environment: &credit-wallet-environment
     LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+    RAYON_NUM_THREADS:
 
 # Prepares a role in its volume and exits. Only this container and the provisioner mount the
 # role's enrolment volume.
 x-credit-bootstrap: &credit-bootstrap
   <<: *credit-runner
   environment:
-    LIFT_RPC_URL: ${LIFT_RPC_URL:-http://sequencer:57291}
+    <<: *credit-wallet-environment
     # The roles claim their funding one after the other, because each proof needs memory.
     CREDIT_BOOTSTRAP_STAGGER_SECONDS: ${CREDIT_BOOTSTRAP_STAGGER_SECONDS:-15}
   entrypoint:
@@ -37,6 +38,7 @@ x-credit-bootstrap: &credit-bootstrap
 
 x-credit-role: &credit-role
   <<: *credit-runner
+  restart: on-failure
   entrypoint:
     - sh
     - -ec
