@@ -1,112 +1,100 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index 121b119..07b5b73 100644
+index 121b119..c68699f 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -4181,7 +4181,7 @@ dependencies = [
+@@ -4181,7 +4181,6 @@ dependencies = [
  [[package]]
  name = "miden-agglayer"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "alloy-sol-types",
   "fs-err",
-@@ -4314,7 +4314,7 @@ dependencies = [
+@@ -4314,7 +4313,6 @@ dependencies = [
  [[package]]
  name = "miden-block-prover"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "miden-processor",
   "miden-protocol",
-@@ -5065,7 +5065,7 @@ dependencies = [
+@@ -5065,7 +5063,6 @@ dependencies = [
  [[package]]
  name = "miden-objects"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "miden-protobuf",
   "miden-protocol",
-@@ -5167,7 +5167,7 @@ dependencies = [
+@@ -5167,7 +5164,6 @@ dependencies = [
  [[package]]
  name = "miden-protobuf"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "miden-protobuf-derive",
   "proc-macro-crate",
-@@ -5180,7 +5180,7 @@ dependencies = [
+@@ -5180,7 +5176,6 @@ dependencies = [
  [[package]]
  name = "miden-protobuf-derive"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "heck",
   "proc-macro-crate",
-@@ -5192,7 +5192,7 @@ dependencies = [
+@@ -5192,7 +5187,6 @@ dependencies = [
  [[package]]
  name = "miden-protocol"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "bech32",
   "bon",
-@@ -5224,7 +5224,7 @@ dependencies = [
+@@ -5224,7 +5218,6 @@ dependencies = [
  [[package]]
  name = "miden-protocol-build-utils"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "fs-err",
   "miden-assembly",
-@@ -5303,7 +5303,7 @@ dependencies = [
+@@ -5303,7 +5296,6 @@ dependencies = [
  [[package]]
  name = "miden-standards"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "bon",
   "miden-assembly",
-@@ -5345,7 +5345,7 @@ dependencies = [
+@@ -5345,7 +5337,6 @@ dependencies = [
  [[package]]
  name = "miden-testing"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "anyhow",
   "itertools 0.15.0",
-@@ -5366,7 +5366,7 @@ dependencies = [
+@@ -5366,7 +5357,6 @@ dependencies = [
  [[package]]
  name = "miden-tx"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "bon",
   "miden-agglayer",
-@@ -5381,7 +5381,7 @@ dependencies = [
+@@ -5381,7 +5371,6 @@ dependencies = [
  [[package]]
  name = "miden-tx-batch"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "miden-processor",
   "miden-protocol",
-@@ -5393,7 +5393,7 @@ dependencies = [
+@@ -5393,7 +5382,6 @@ dependencies = [
  [[package]]
  name = "miden-usdcx"
  version = "1.0.0-rc.1"
 -source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
  dependencies = [
   "bon",
   "miden-assembly",
@@ -265,3 +253,60 @@ index 0b6ec4e..a77656c 100644
      fn get_note_script(
          &self,
          _script_root: NoteScriptRoot,
+diff --git a/crates/db/src/sqlite/codec.rs b/crates/db/src/sqlite/codec.rs
+index d3845ae..319dd3b 100644
+--- a/crates/db/src/sqlite/codec.rs
++++ b/crates/db/src/sqlite/codec.rs
+@@ -371,8 +371,6 @@ macro_rules! impl_protobuf_codec {
+ impl_raw_blob_codec!(
+     miden_protocol::account::AccountId,
+     miden_protocol::account::StorageMapKey,
+-    miden_protocol::note::NoteId,
+-    miden_protocol::note::Nullifier,
+     miden_protocol::Word,
+ );
+ 
+@@ -392,6 +390,30 @@ impl FromSqlValue for TransactionId {
+     }
+ }
+ 
++impl ToSqlValue for miden_protocol::note::NoteId {
++    fn to_sql_value(&self) -> DbValue {
++        self.as_word().to_sql_value()
++    }
++}
++
++impl FromSqlValue for miden_protocol::note::NoteId {
++    fn from_sql_value(value: DbValueRef<'_>) -> Result<Self, DatabaseError> {
++        Word::from_sql_value(value).map(miden_protocol::note::NoteId::from_raw)
++    }
++}
++
++impl ToSqlValue for miden_protocol::note::Nullifier {
++    fn to_sql_value(&self) -> DbValue {
++        self.as_word().to_sql_value()
++    }
++}
++
++impl FromSqlValue for miden_protocol::note::Nullifier {
++    fn from_sql_value(value: DbValueRef<'_>) -> Result<Self, DatabaseError> {
++        Word::from_sql_value(value).map(miden_protocol::note::Nullifier::from_raw)
++    }
++}
++
+ impl_protobuf_codec!(
+     miden_protocol::block::BlockHeader,
+     miden_protocol::block::SignedBlock,
+diff --git a/crates/store/src/db/queries/select_nullifiers_paged/mod.rs b/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
+index a182947..beb0c39 100644
+--- a/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
++++ b/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
+@@ -34,7 +34,7 @@ impl Paginated for NullifiersPaged {
+         let limit = i64::try_from(self.page_size.get() + 1).expect("page size fits within i64");
+ 
+         let nullifiers =
+-            tx.query(SQL, &[&limit, &key_cursor(next.as_ref())], nullifier_info_from_row)?;
++            tx.query(SQL, &[&limit, &key_cursor(next.map(|n|n.as_word()).as_ref())], nullifier_info_from_row)?;
+ 
+         Ok(Page::from_overflow(nullifiers, self.page_size, |info| Some(info.nullifier)))
+     }
