@@ -9,7 +9,7 @@ index b024ff8..5d87558 100644
 -miden-node-proto = { git = "https://github.com/0xMiden/miden-node", tag = "v0.18.0" }
 -miden-protocol = { version = "=0.18.0" }
 -miden-standards = { version = "=0.18.0" }
-+miden-client-grpc = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
++miden-client-grpc = { git = "https://github.com/0xMiden/miden-client", rev = "706173c6c4d025c3deafdd59738db417b5c8c9f8" }
 +miden-protocol = { path = "deps/protocol/crates/miden-protocol" }
 +miden-standards = { path = "deps/protocol/crates/miden-standards" }
  sqlx = { version = "0.8.6", features = [ "runtime-tokio", "postgres", "bigdecimal", "uuid", "json" ] }

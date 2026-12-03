@@ -4,6 +4,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo ./.cargo
 COPY deps/protocol ./deps/protocol
+COPY deps/client-credit.patch ./deps/client-credit.patch
+COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh
+RUN ./scripts/prepare-credit-sdk.sh
 COPY crates ./crates
 COPY verification/atomic-ccb ./verification/atomic-ccb
 # Keep dependency downloads and builds across targets. Each target installs only its binaries.

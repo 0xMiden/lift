@@ -3,7 +3,7 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 node_dir=${1:-"$root/.drex/credit-v2/node"}
-node_rev=1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac
+node_rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053
 patch="$root/deps/node-credit.patch"
 if [ ! -e "$node_dir/.git" ]; then
     mkdir -p "$node_dir"

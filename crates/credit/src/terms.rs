@@ -23,6 +23,13 @@ use miden_standards::note::{BurnNote, MintNote, MintNoteStorage, SwapNote, SwapN
 
 use crate::payment::{self, BlindedRecipient};
 
+pub(crate) fn read_amount(
+    reader: &mut impl ByteReader,
+) -> Result<AssetAmount, DeserializationError> {
+    AssetAmount::new(reader.read_u64()?)
+        .map_err(|error| DeserializationError::InvalidValue(error.to_string()))
+}
+
 /// The terms of the loan. They are the contract between the originator and the borrower: each
 /// derives the notes it creates or watches the chain for from them. The fund named as creditor
 /// gets [`BondTerms`] instead, once the borrower accepted.
@@ -48,7 +55,7 @@ impl Serializable for CreditTerms {
         self.stablecoin_faucet_id.write_into(target);
         self.borrower_id.write_into(target);
         self.creditor_id.write_into(target);
-        self.principal.write_into(target);
+        target.write_u64(self.principal.as_u64());
         target.write_u8(self.interest_percent);
         self.salt.write_into(target);
     }
@@ -62,7 +69,7 @@ impl Deserializable for CreditTerms {
             stablecoin_faucet_id: AccountId::read_from(source)?,
             borrower_id: AccountId::read_from(source)?,
             creditor_id: AccountId::read_from(source)?,
-            principal: AssetAmount::read_from(source)?,
+            principal: read_amount(source)?,
             interest_percent: source.read_u8()?,
             salt: Word::read_from(source)?,
         })
@@ -282,7 +289,7 @@ impl Serializable for BondTerms {
         self.nft_faucet_id.write_into(target);
         self.stablecoin_faucet_id.write_into(target);
         self.creditor_id.write_into(target);
-        self.principal.write_into(target);
+        target.write_u64(self.principal.as_u64());
         target.write_u8(self.interest_percent);
         self.bond_commitment.write_into(target);
         self.issue_serial.write_into(target);
@@ -300,7 +307,7 @@ impl Deserializable for BondTerms {
             nft_faucet_id: AccountId::read_from(source)?,
             stablecoin_faucet_id: AccountId::read_from(source)?,
             creditor_id: AccountId::read_from(source)?,
-            principal: AssetAmount::read_from(source)?,
+            principal: read_amount(source)?,
             interest_percent: source.read_u8()?,
             bond_commitment: Word::read_from(source)?,
             issue_serial: Word::read_from(source)?,

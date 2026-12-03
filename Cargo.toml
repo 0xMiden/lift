@@ -9,7 +9,7 @@ members = [
     "crates/scd",
     "verification/atomic-ccb",
 ]
-exclude = ["deps/protocol"]
+exclude = ["deps/protocol", "deps/client"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -17,10 +17,10 @@ anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 clap = { version = "4", features = ["derive"] }
 # The protocol gitlink pins the demo contracts and VM types used by the SDK and node.
-miden-client = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e", features = ["tonic"] }
-miden-client-proto = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
-miden-client-sqlite-store = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
-miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac" }
+miden-client = { path = "deps/client/crates/rust-client", features = ["tonic"] }
+miden-client-proto = { path = "deps/client/crates/proto" }
+miden-client-sqlite-store = { path = "deps/client/crates/sqlite-store" }
+miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "cb483a65e9ad45cdfe5a1297fb2c8b779ede3053" }
 miden-objects = { path = "deps/protocol/crates/miden-objects" }
 miden-protocol = { path = "deps/protocol/crates/miden-protocol" }
 miden-standards = { path = "deps/protocol/crates/miden-standards" }

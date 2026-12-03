@@ -153,19 +153,17 @@ pub struct LoanTerms {
 /// The separately supplied FIDC agreement consists of a chain commitment and these terms.
 impl Serializable for LoanTerms {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        (
-            self.principal,
-            self.bond,
-            self.refund_height,
-            self.offer_commitment,
-        )
-            .write_into(target);
+        crate::wire::write_cash(target, self.principal);
+        crate::wire::write_bond(target, self.bond);
+        (self.refund_height, self.offer_commitment).write_into(target);
     }
 }
 
 impl Deserializable for LoanTerms {
     fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
-        let (principal, bond, refund_height, offer_commitment) = source.read()?;
+        let principal = crate::wire::read_cash(source)?;
+        let bond = crate::wire::read_bond(source)?;
+        let (refund_height, offer_commitment) = source.read()?;
         Ok(Self {
             principal,
             bond,

@@ -2579,7 +2579,7 @@ dependencies = [
 [[package]]
 name = "miden-client-core"
 version = "0.18.2"
-source = "git+https://github.com/0xMiden/miden-client?rev=f72b9eaba65002d3e47af1ced9042fdbd39cfb4e#f72b9eaba65002d3e47af1ced9042fdbd39cfb4e"
+source = "git+https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6c4d025c3deafdd59738db417b5c8c9f8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2594,7 +2594,7 @@ dependencies = [
 [[package]]
 name = "miden-client-grpc"
 version = "0.18.2"
-source = "git+https://github.com/0xMiden/miden-client?rev=f72b9eaba65002d3e47af1ced9042fdbd39cfb4e#f72b9eaba65002d3e47af1ced9042fdbd39cfb4e"
+source = "git+https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6c4d025c3deafdd59738db417b5c8c9f8"
 dependencies = [
  "async-trait",
  "futures",
@@ -2831,7 +2831,7 @@ dependencies = [
 [[package]]
 name = "miden-node-proto-build"
 version = "0.18.3"
-source = "git+https://github.com/0xMiden/node?rev=1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac#1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac"
+source = "git+https://github.com/0xMiden/node?rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053#cb483a65e9ad45cdfe5a1297fb2c8b779ede3053"
 dependencies = [
  "build-rs",
  "codegen",
@@ -6461,3 +6461,27 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "miden-agglayer"
+version = "1.0.0-rc.1"
+
+[[patch.unused]]
+name = "miden-block-prover"
+version = "1.0.0-rc.1"
+
+[[patch.unused]]
+name = "miden-testing"
+version = "1.0.0-rc.1"
+
+[[patch.unused]]
+name = "miden-tx"
+version = "1.0.0-rc.1"
+
+[[patch.unused]]
+name = "miden-tx-batch"
+version = "1.0.0-rc.1"
+
+[[patch.unused]]
+name = "miden-usdcx"
+version = "1.0.0-rc.1"

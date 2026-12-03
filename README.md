@@ -2,10 +2,11 @@
 
 This executable demonstrates a primary loan of 1,000 BRL. In a single Miden transaction, the SCD's NFT faucet consumes the FIDC's reserve, pays the debtor and mints the CCB into a note for the FIDC. The two wallets can claim their notes independently. [LIFT scope and kickoff](https://midengroup.slack.com/archives/C0CFQ5R27K2/p1794574051225069)
 
-Initialize the pinned protocol source before building the workspace:
+Prepare the pinned protocol and Rust client before building the workspace.
 
 ```sh
 git submodule update --init deps/protocol
+./scripts/prepare-credit-sdk.sh
 ```
 
 ## Run the demo

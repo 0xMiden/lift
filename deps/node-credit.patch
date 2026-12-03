@@ -1,18 +1,132 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 121b119..07b5b73 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4181,7 +4181,7 @@ dependencies = [
+ [[package]]
+ name = "miden-agglayer"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "alloy-sol-types",
+  "fs-err",
+@@ -4314,7 +4314,7 @@ dependencies = [
+ [[package]]
+ name = "miden-block-prover"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5065,7 +5065,7 @@ dependencies = [
+ [[package]]
+ name = "miden-objects"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-protobuf",
+  "miden-protocol",
+@@ -5167,7 +5167,7 @@ dependencies = [
+ [[package]]
+ name = "miden-protobuf"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-protobuf-derive",
+  "proc-macro-crate",
+@@ -5180,7 +5180,7 @@ dependencies = [
+ [[package]]
+ name = "miden-protobuf-derive"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "heck",
+  "proc-macro-crate",
+@@ -5192,7 +5192,7 @@ dependencies = [
+ [[package]]
+ name = "miden-protocol"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bech32",
+  "bon",
+@@ -5224,7 +5224,7 @@ dependencies = [
+ [[package]]
+ name = "miden-protocol-build-utils"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "fs-err",
+  "miden-assembly",
+@@ -5303,7 +5303,7 @@ dependencies = [
+ [[package]]
+ name = "miden-standards"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-assembly",
+@@ -5345,7 +5345,7 @@ dependencies = [
+ [[package]]
+ name = "miden-testing"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "anyhow",
+  "itertools 0.15.0",
+@@ -5366,7 +5366,7 @@ dependencies = [
+ [[package]]
+ name = "miden-tx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-agglayer",
+@@ -5381,7 +5381,7 @@ dependencies = [
+ [[package]]
+ name = "miden-tx-batch"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5393,7 +5393,7 @@ dependencies = [
+ [[package]]
+ name = "miden-usdcx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
++source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
+ dependencies = [
+  "bon",
+  "miden-assembly",
+diff --git a/Cargo.toml b/Cargo.toml
+index b2e3c77..0b98db2 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -62,15 +62,15 @@
+@@ -62,15 +62,15 @@ miden-node-tracing-macro    = { path = "crates/tracing-macro", version = "0.18.3
  miden-node-utils            = { path = "crates/utils", version = "0.18.3" }
-
+ 
  # miden-protocol dependencies. These should be updated in sync.
--miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
--miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
+-miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 +miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
@@ -22,116 +136,132 @@
 +miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
 +miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-
+ 
  # Other miden dependencies. These should align with those expected by miden-protocol.
  miden-crypto    = { version = "=1.0.0-rc.1" }
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -4181,7 +4181,7 @@
- [[package]]
- name = "miden-agglayer"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "alloy-sol-types",
-  "fs-err",
-@@ -4314,7 +4314,7 @@
- [[package]]
- name = "miden-block-prover"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "miden-processor",
-  "miden-protocol",
-@@ -5065,7 +5065,7 @@
- [[package]]
- name = "miden-objects"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "miden-protobuf",
-  "miden-protocol",
-@@ -5167,7 +5167,7 @@
- [[package]]
- name = "miden-protobuf"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "miden-protobuf-derive",
-  "proc-macro-crate",
-@@ -5180,7 +5180,7 @@
- [[package]]
- name = "miden-protobuf-derive"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "heck",
-  "proc-macro-crate",
-@@ -5192,7 +5192,7 @@
- [[package]]
- name = "miden-protocol"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "bech32",
-  "bon",
-@@ -5224,7 +5224,7 @@
- [[package]]
- name = "miden-protocol-build-utils"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "fs-err",
-  "miden-assembly",
-@@ -5303,7 +5303,7 @@
- [[package]]
- name = "miden-standards"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "bon",
-  "miden-assembly",
-@@ -5345,7 +5345,7 @@
- [[package]]
- name = "miden-testing"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "anyhow",
-  "itertools 0.15.0",
-@@ -5366,7 +5366,7 @@
- [[package]]
- name = "miden-tx"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "bon",
-  "miden-agglayer",
-@@ -5381,7 +5381,7 @@
- [[package]]
- name = "miden-tx-batch"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "miden-processor",
-  "miden-protocol",
-@@ -5393,7 +5393,7 @@
- [[package]]
- name = "miden-usdcx"
- version = "1.0.0-rc.1"
--source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
-+source = "git+https://github.com/0xMiden/protocol?rev=deb4cd1b224016bec751ca7d8a0630ed4e23c2a1#deb4cd1b224016bec751ca7d8a0630ed4e23c2a1"
- dependencies = [
-  "bon",
-  "miden-assembly",
+diff --git a/bin/benchmark/src/create_proofs.rs b/bin/benchmark/src/create_proofs.rs
+index 6f1dc63..e9a5bc6 100644
+--- a/bin/benchmark/src/create_proofs.rs
++++ b/bin/benchmark/src/create_proofs.rs
+@@ -583,6 +583,13 @@ impl DataStore for BenchmarkDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/funding-service/src/data_store.rs b/bin/funding-service/src/data_store.rs
+index 6056f01..0d25dd4 100644
+--- a/bin/funding-service/src/data_store.rs
++++ b/bin/funding-service/src/data_store.rs
+@@ -212,6 +212,13 @@ impl DataStore for InMemoryDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/large-account-benchmark/src/increment.rs b/bin/large-account-benchmark/src/increment.rs
+index df7c72b..c80be3c 100644
+--- a/bin/large-account-benchmark/src/increment.rs
++++ b/bin/large-account-benchmark/src/increment.rs
+@@ -515,6 +515,13 @@ impl DataStore for DriverDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/network-monitor/src/deploy/mod.rs b/bin/network-monitor/src/deploy/mod.rs
+index bee67af..9530307 100644
+--- a/bin/network-monitor/src/deploy/mod.rs
++++ b/bin/network-monitor/src/deploy/mod.rs
+@@ -1333,6 +1333,13 @@ impl DataStore for MonitorDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/ntx-builder/src/execute.rs b/bin/ntx-builder/src/execute.rs
+index 062cf74..868f1c7 100644
+--- a/bin/ntx-builder/src/execute.rs
++++ b/bin/ntx-builder/src/execute.rs
+@@ -966,6 +966,13 @@ impl DataStore for NtxDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         script_root: NoteScriptRoot,
+diff --git a/bin/validator/src/tx_validation/data_store.rs b/bin/validator/src/tx_validation/data_store.rs
+index 92cc007..3bdaaa6 100644
+--- a/bin/validator/src/tx_validation/data_store.rs
++++ b/bin/validator/src/tx_validation/data_store.rs
+@@ -167,6 +167,13 @@ impl DataStore for TransactionInputsDataStore {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         script_root: NoteScriptRoot,
+diff --git a/crates/block-producer/src/fee_collector/transaction.rs b/crates/block-producer/src/fee_collector/transaction.rs
+index 0b6ec4e..a77656c 100644
+--- a/crates/block-producer/src/fee_collector/transaction.rs
++++ b/crates/block-producer/src/fee_collector/transaction.rs
+@@ -285,6 +285,13 @@ impl DataStore for FeeCollectorDataStore<'_> {
+         async move { Ok(Vec::new()) }
+     }
+ 
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,

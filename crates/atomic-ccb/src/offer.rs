@@ -35,7 +35,9 @@ impl Serializable for Offer {
         target.write_bytes(FORMAT);
         self.nonce.write_into(target);
         (self.genesis, self.scd, self.borrower).write_into(target);
-        (self.bond, self.principal, self.installment).write_into(target);
+        crate::wire::write_bond(target, self.bond);
+        crate::wire::write_cash(target, self.principal);
+        target.write_u64(self.installment);
         (self.maturity_unix, self.accept_before, self.refund_height).write_into(target);
     }
 }
@@ -52,8 +54,8 @@ impl Deserializable for Offer {
             genesis: source.read()?,
             scd: source.read()?,
             borrower: source.read()?,
-            bond: source.read()?,
-            principal: source.read()?,
+            bond: crate::wire::read_bond(source)?,
+            principal: crate::wire::read_cash(source)?,
             installment: source.read()?,
             maturity_unix: source.read()?,
             accept_before: source.read()?,
@@ -160,7 +162,8 @@ impl SignedOffer {
 
 impl Serializable for SignedOffer {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        (&self.offer, &self.key, &self.signature, &self.witness).write_into(target);
+        (&self.offer, &self.key, &self.signature).write_into(target);
+        crate::wire::write_witness(target, &self.witness);
     }
 }
 
@@ -170,7 +173,7 @@ impl Deserializable for SignedOffer {
             offer: source.read()?,
             key: source.read()?,
             signature: source.read()?,
-            witness: source.read()?,
+            witness: crate::wire::read_witness(source)?,
         })
     }
 }
@@ -182,7 +185,8 @@ pub struct BorrowerAcceptance {
 
 impl Serializable for BorrowerAcceptance {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        (&self.signature, &self.witness).write_into(target);
+        self.signature.write_into(target);
+        crate::wire::write_witness(target, &self.witness);
     }
 }
 
@@ -190,7 +194,7 @@ impl Deserializable for BorrowerAcceptance {
     fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
         Ok(Self {
             signature: source.read()?,
-            witness: source.read()?,
+            witness: crate::wire::read_witness(source)?,
         })
     }
 }
