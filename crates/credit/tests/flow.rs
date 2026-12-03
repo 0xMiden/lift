@@ -793,3 +793,55 @@ async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Re
     assert_eq!(repayment.metadata().sender(), borrower.id());
     Ok(())
 }
+
+#[test]
+fn a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers() -> Result<()> {
+    use drex_credit::issuance::{Offer, Proposal};
+    use miden_protocol::testing::account_id::{
+        ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
+        ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET, ACCOUNT_ID_SENDER,
+    };
+
+    let proposal = Proposal {
+        id: Word::from([13u32, 29, 71, 107]),
+        faucet: ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET.try_into()?,
+        borrower: ACCOUNT_ID_PRIVATE_SENDER.try_into()?,
+        cash: ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET.try_into()?,
+        principal: AssetAmount::new(1_000)?,
+        interest_percent: 5,
+        salt: Word::from([2u32, 3, 17, 19]),
+        private_seed: Word::from([31u32, 37, 41, 43]),
+    };
+    let mint = proposal.mint_request()?;
+    let offer = proposal.offer(ACCOUNT_ID_SENDER.try_into()?, &mint)?;
+    let wire = offer.to_bytes();
+    let stored = Offer::read_from_bytes(&wire)?;
+    stored.validate(proposal.faucet, proposal.cash)?;
+    assert_eq!(stored.bond(), proposal.bond()?);
+    for secret in [
+        proposal.borrower.to_bytes(),
+        mint.recipient().serial_num().to_bytes(),
+        mint.id().as_word().to_bytes(),
+        proposal.private_seed.to_bytes(),
+        proposal.burn_serial().to_bytes(),
+    ] {
+        assert!(!wire.windows(secret.len()).any(|window| window == secret));
+    }
+    for changed in [
+        Offer {
+            principal: AssetAmount::new(999)?,
+            ..stored
+        },
+        Offer {
+            interest_percent: 6,
+            ..stored
+        },
+        Offer {
+            salt: Word::default(),
+            ..stored
+        },
+    ] {
+        assert!(changed.validate(proposal.faucet, proposal.cash).is_err());
+    }
+    Ok(())
+}
