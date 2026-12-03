@@ -88,6 +88,9 @@ fn verify_result(
     for output in result.created_notes().iter() {
         if let RawOutputNote::Full(note) = output
             && note.metadata().is_public()
+            && !expected
+                .iter()
+                .any(|agreed| same_details(agreed, output.header()))
         {
             let [asset] = note.assets().as_slice() else {
                 bail!("{stage} created a public note with unexpected assets");
@@ -128,7 +131,7 @@ fn verify_result(
                 agreed.contains(&output.id())
                     && expected.iter().any(|note| same_details(note, output))
             }),
-        "{stage} did not produce the exact private notes agreed by the parties"
+        "{stage} did not produce the exact notes agreed by the parties"
     );
     Ok(())
 }

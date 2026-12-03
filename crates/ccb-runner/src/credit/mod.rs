@@ -4,8 +4,8 @@
 //! Each party still has its own SDK store and key store, and learns about the others only from
 //! what they hand over explicitly or from the chain.
 mod bond;
-mod bond_tracking;
 mod confiscation;
+mod issuance;
 mod record;
 mod tracking;
 pub mod web;
@@ -76,6 +76,7 @@ const BLOCK_CACHE: usize = 4096;
 pub enum Scenario {
     /// `credit_issuance_and_repayment`
     Bond,
+    EscrowReclaim,
     /// `stablecoin_confiscation_and_remint`
     Confiscation,
     /// `issuer_tracks_private_stablecoin_transfers`
@@ -85,8 +86,9 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Bond,
+        Self::EscrowReclaim,
         Self::Confiscation,
         Self::Tracking,
         Self::BondTracking,
@@ -95,6 +97,7 @@ impl Scenario {
     fn name(self) -> &'static str {
         match self {
             Self::Bond => "bond",
+            Self::EscrowReclaim => "escrow-reclaim",
             Self::Confiscation => "confiscation",
             Self::Tracking => "tracking",
             Self::BondTracking => "bond-tracking",
@@ -122,10 +125,11 @@ pub async fn run(
         println!("== {} ==", scenario.name());
         let mut net = Net::connect(rpc, &dir, funding_account).await?;
         match scenario {
-            Scenario::Bond => bond::run(&mut net).await,
+            Scenario::Bond => bond::run(&mut net, bond::Outcome::Issue).await,
+            Scenario::EscrowReclaim => bond::run(&mut net, bond::Outcome::Reclaim).await,
             Scenario::Confiscation => confiscation::run(&mut net).await,
             Scenario::Tracking => tracking::run(&mut net).await,
-            Scenario::BondTracking => bond_tracking::run(&mut net).await,
+            Scenario::BondTracking => bond::run(&mut net, bond::Outcome::Sale).await,
         }
         .with_context(|| format!("scenario {}", scenario.name()))?;
         println!("== {} passed ==", scenario.name());

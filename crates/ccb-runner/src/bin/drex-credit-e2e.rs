@@ -32,13 +32,15 @@ struct Options {
 enum Run {
     /// credit_issuance_and_repayment
     Bond,
+    /// Cancellation and return of the escrowed principal.
+    EscrowReclaim,
     /// stablecoin_confiscation_and_remint
     Confiscation,
     /// issuer_tracks_private_stablecoin_transfers
     Tracking,
     /// issuer_tracks_private_bond_transfers
     BondTracking,
-    /// All four, in this order.
+    /// All credit scenarios.
     All,
 }
 
@@ -47,6 +49,7 @@ async fn main() -> Result<()> {
     let options = Options::parse();
     let scenarios: &[Scenario] = match options.scenario {
         Run::Bond => &[Scenario::Bond],
+        Run::EscrowReclaim => &[Scenario::EscrowReclaim],
         Run::Confiscation => &[Scenario::Confiscation],
         Run::Tracking => &[Scenario::Tracking],
         Run::BondTracking => &[Scenario::BondTracking],

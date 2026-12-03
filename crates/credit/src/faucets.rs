@@ -57,6 +57,38 @@ fn zero_fee_policy(
         .build()
 }
 
+/// The SCD's public transaction account signs issuance and burns. Its bond transfers
+/// carry attachments decryptable by the SCD's tracking key.
+pub fn create_scd_faucet(
+    seed: [u8; 32],
+    approver: miden_standards::account::auth::Approver,
+    tracking_key: EncryptedAssetsIssuerKey,
+) -> Result<Account> {
+    use miden_protocol::account::AccountType;
+    use miden_standards::{
+        account::{auth::AuthSingleSig, faucets::create_singlesig_user_non_fungible_faucet},
+        note::MintOnPaymentNote,
+    };
+    let faucet = NonFungibleFaucet::builder()
+        .name(TokenName::new("BOND")?)
+        .symbol(TokenSymbol::new("BOND")?)
+        .build()?;
+    let policies = TokenPolicyManager::builder()
+        .active_mint_policy(MintPolicy::note_script_only(
+            MintOnPaymentNote::script_root(),
+        ))
+        .active_burn_policy(BurnPolicy::allow_all())
+        .active_send_policy(SendPolicy::with_encrypted_assets(tracking_key))
+        .build();
+    Ok(create_singlesig_user_non_fungible_faucet(
+        seed,
+        faucet,
+        AuthSingleSig::new(approver),
+        policies,
+        AccountType::Public,
+    )?)
+}
+
 /// A new public non-fungible network faucet controlled by `owner`, which is the only account
 /// allowed to mint. Anyone can burn.
 ///

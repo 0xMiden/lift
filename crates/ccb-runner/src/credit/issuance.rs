@@ -1,0 +1,235 @@
+//! Real-client submission and committed-block discovery for the credit desks and the runner.
+use anyhow::{Context, Result, ensure};
+use drex_credit::{
+    faucets::create_scd_faucet,
+    issuance::{Offer, Proposal},
+    terms::{same_details, sealed},
+};
+use drex_participant::wallet::transaction_status;
+use miden_client::transaction::{TransactionRequest, TransactionStatus};
+use miden_objects::account_file::AccountFile;
+use miden_protocol::{
+    Word,
+    account::auth::AuthSecretKey,
+    block::BlockNumber,
+    note::{Note, NoteDetails, NoteId},
+    transaction::OutputNote,
+};
+use miden_standards::{account::auth::Approver, note::EncryptedAssetsIssuerKey};
+use tokio::time::Instant;
+
+use super::{Net, Receipt, consume_request, non_fee_outputs, record, send_request};
+use crate::ledger::Actor;
+
+pub(super) fn scd_account(key: EncryptedAssetsIssuerKey) -> Result<AccountFile> {
+    let signing_key = AuthSecretKey::new_falcon512_eidos();
+    let account = create_scd_faucet(
+        rand::random(),
+        Approver::from(&signing_key.public_key()),
+        key,
+    )?;
+    Ok(AccountFile::new(account, vec![signing_key]))
+}
+
+impl Net {
+    /// The journal key identifies a business action across restarts. Before creating another
+    /// transaction the ledger resolves the original transaction in the SDK store and on chain.
+    pub(super) async fn loan_transaction(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        request: TransactionRequest,
+        expected: &[Note],
+    ) -> Result<Receipt> {
+        let stage = format!("{}-{}-{label}", actor.id.to_hex(), id.to_hex());
+        let pending = record::Pending::of(&request);
+        let started = Instant::now();
+        let result = self
+            .ledger
+            .transaction(&stage, actor, request, expected)
+            .await?;
+        let Some(TransactionStatus::Committed {
+            block_number: block,
+            ..
+        }) = transaction_status(&actor.client, result.id()).await?
+        else {
+            anyhow::bail!("confirmed {label} is missing from the wallet");
+        };
+        self.step += 1;
+        self.record(
+            label,
+            "transaction",
+            actor.id,
+            Some(result.id()),
+            Some(block),
+            None,
+        );
+        self.records.own(
+            self.frame(label),
+            &pending,
+            &result,
+            block.as_u32(),
+            started.elapsed(),
+        );
+        Ok(Receipt { result, block })
+    }
+
+    pub(super) async fn post_loan_note(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        note: &Note,
+    ) -> Result<Note> {
+        let notes = std::slice::from_ref(note);
+        let request = send_request(notes, actor.id, &[])?;
+        let receipt = self
+            .loan_transaction(label, id, actor, request, notes)
+            .await?;
+        super::sealed_by(note, &receipt.result)
+    }
+
+    pub(super) async fn take_credit_note(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        note: &Note,
+        outputs: &[Note],
+    ) -> Result<Receipt> {
+        let input = self.input(actor, note).await?;
+        let request = consume_request(
+            vec![input],
+            std::slice::from_ref(note),
+            actor.id,
+            &[],
+            outputs.to_vec(),
+        )?;
+        self.loan_transaction(label, id, actor, request, outputs)
+            .await
+    }
+
+    pub(super) async fn issue_credit(
+        &mut self,
+        actor: &mut Actor,
+        terms: &Proposal,
+        offer: &Offer,
+        mint: &Note,
+        escrow: &Note,
+    ) -> Result<Receipt> {
+        ensure!(
+            actor.id == terms.faucet && terms.offer(offer.creditor_id, mint)? == *offer,
+            "request differs from the authorized offer"
+        );
+        offer.validate(actor.id, terms.cash)?;
+        offer.validate_escrow(escrow)?;
+        let expected = [
+            offer.bond_note(escrow.recipient().serial_num()),
+            terms.loan_note()?,
+        ];
+        let inputs = vec![
+            self.input(actor, mint).await?,
+            self.input(actor, escrow).await?,
+        ];
+        let request = consume_request(
+            inputs,
+            &[mint.clone(), escrow.clone()],
+            actor.id,
+            &[],
+            expected.to_vec(),
+        )?;
+        let receipt = self
+            .loan_transaction("issue-credit", terms.id, actor, request, &expected)
+            .await?;
+        let outputs = non_fee_outputs(&receipt.result);
+        ensure!(
+            outputs.len() == 2
+                && outputs[0].id() == expected[0].id()
+                && same_details(&expected[1], outputs[1].header())
+                && outputs[1].metadata().is_private(),
+            "issuance must deliver the bond and loan in the same transaction"
+        );
+        Ok(receipt)
+    }
+
+    /// The borrower can find its payment only after its mint request has been consumed.
+    pub(super) async fn issued_loan(
+        &self,
+        mint: &Note,
+        terms: &Proposal,
+        from: BlockNumber,
+    ) -> Result<Option<Note>> {
+        let Some(number) = self.spent_at(mint.nullifier(), from).await? else {
+            return Ok(None);
+        };
+        let block = self.block(number).await?;
+        let tx = block
+            .body()
+            .transactions()
+            .iter()
+            .flat_map(|b| b.as_slice())
+            .find(|tx| {
+                tx.input_notes()
+                    .iter()
+                    .any(|input| input.nullifier() == mint.nullifier())
+            })
+            .context("mint request spend is missing from its block")?;
+        if tx.account_id() == terms.borrower {
+            return Ok(None);
+        }
+        ensure!(
+            tx.account_id() == terms.faucet,
+            "unexpected account consumed the request"
+        );
+        let expected = terms.loan_note()?;
+        let header = tx
+            .output_notes()
+            .iter()
+            .find(|h| same_details(&expected, h))
+            .context("the issuing transaction lacks the agreed loan")?;
+        let output = block
+            .body()
+            .output_notes()
+            .find_map(|(_, n)| match n {
+                OutputNote::Private(n) if n.header() == header => Some(n),
+                _ => None,
+            })
+            .context("missing private loan output")?;
+        let actual = sealed(&expected, output.attachments());
+        ensure!(
+            actual.id() == header.id(),
+            "loan attachments differ from the issuing transaction"
+        );
+        Ok(Some(actual))
+    }
+
+    /// A holder persists the repayment's details and ID. Its sender and attachments can be
+    /// recovered from the committed block when the holder decides to collect.
+    pub(super) async fn private_note(&self, id: NoteId, details: &NoteDetails) -> Result<Note> {
+        let record = self.rpc().get_note_by_id(id).await?;
+        let block = self
+            .block(record.inclusion_proof().location().block_num())
+            .await?;
+        let output = block
+            .body()
+            .output_notes()
+            .find_map(|(_, n)| match n {
+                OutputNote::Private(n) if n.id() == id => Some(n),
+                _ => None,
+            })
+            .context("private note missing from its commitment block")?;
+        let (assets, recipient) = details.clone().into_parts();
+        let note = Note::with_attachments(
+            assets,
+            *output.metadata().partial_metadata(),
+            recipient,
+            output.attachments().clone(),
+        );
+        ensure!(
+            note.id() == id,
+            "private note details do not match its on-chain commitment"
+        );
+        Ok(note)
+    }
+}
