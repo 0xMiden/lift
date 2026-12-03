@@ -411,13 +411,15 @@ Use the fresh project launcher for this migration. Previous wallet data and open
 
 ### Desks on the internet
 
-The local desks are published on loopback and open without a sign-in. `make credit-public-up` serves the desks and Midenscan over HTTPS for people on other machines. It uses the three settings below. [Compose overlay](compose.credit-public.yaml)
+The local desks open on loopback. The v2 launcher can also serve the seven desks and Midenscan over HTTPS. On a host shared with the previous demo, give the new deployment its own hostname and free HTTP and HTTPS ports using `CREDIT_PUBLIC_HTTP_PORT` and `CREDIT_PUBLIC_HTTPS_PORT`. Keep the old URL available for its open loans. [Compose overlay](compose.credit-public.yaml)
 
 ```sh
-CREDIT_PUBLIC_DOMAIN=203-0-113-7.sslip.io CREDIT_DESK_ENV_FILE=/path/to/credit-desk.env \
-  CREDIT_EXPLORER_PASSWORD=... make credit-public-up
-make credit-public-check   # the isolation check, with the front door's part
-make credit-public-down    # back to loopback without a sign-in
+export CREDIT_PUBLIC_DOMAIN=credit-v2.example.org
+export CREDIT_DESK_ENV_FILE=/path/to/credit-v2-desk.env
+# Supply CREDIT_EXPLORER_PASSWORD through the deployment environment.
+./scripts/credit-v2 credit-public-up
+./scripts/credit-v2 credit-public-check
+./scripts/credit-v2 credit-public-down  # restore this project's loopback desks
 ```
 
 `CREDIT_PUBLIC_DOMAIN` is the parent domain for the seven desk hostnames (listed as `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, and `recovery.`) and the `network.` hostname for Midenscan. An sslip.io hostname such as `<a-b-c-d>.sslip.io` resolves to the server's public IPv4 address `a.b.c.d`. One Caddy container terminates TLS and obtains a certificate per hostname (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact and lets Caddy fall back to ZeroSSL. `CREDIT_CADDY_OPTIONS=local_certs` uses Caddy's CA for local checks. [Caddyfile](frontends/Caddyfile.credit)
@@ -433,9 +435,9 @@ CREDIT_PRESENTER_PASSWORD=...   # to take over a desk somebody holds
 
 **Nobody is signed out without asking.** A seat is given up by "Leave desk" or taken by a presenter, and by nothing else. There is no timeout: a closed page, a background tab whose timers the browser slows down, or a laptop that sleeps change nothing. The cookie is not a session cookie and lasts 400 days, so closing the browser does not give the seat up, and the same browser coming back still holds it. Each desk keeps its seat in a volume of its own (`credit-<role>-seat`, the file `CREDIT_SEAT_FILE`), so restarting or updating a desk signs nobody out. The file holds a display name and the SHA-256 of a session per seat, no password and no session. A holder who lost the cookie cannot get the seat back by itself: a presenter takes the desk over. Without `CREDIT_SEAT_FILE`, as on loopback where there is no sign-in at all, the seats would be in memory, and the desk's footer says so.
 
-**Midenscan has a password of its own.** `CREDIT_EXPLORER_PASSWORD` is read from the environment of `make credit-public-up`, which refuses to start without it or if it equals the desk or the presenter password. At the Midenscan sign-in prompt, use `viewer` and that password. Multiple people can browse Midenscan at the same time. The password is separate because HTTP Basic authentication has no limit on wrong attempts: a password shared with the desks could be guessed at the explorer without the desks' limit. Caddy gets an Argon2id hash, and the password reaches the containers that hash and compare it on their standard input, never as an argument. Each `make credit-public-up` makes a new hash, so it restarts Caddy.
+**Midenscan has a password of its own.** `CREDIT_EXPLORER_PASSWORD` is read from the environment of `./scripts/credit-v2 credit-public-up`, which refuses to start without it or if it equals the desk or the presenter password. At the Midenscan sign-in prompt, use `viewer` and that password. Multiple people can browse Midenscan at the same time. The password is separate because HTTP Basic authentication has no limit on wrong attempts: a password shared with the desks could be guessed at the explorer without the desks' limit. Caddy gets an Argon2id hash, and the password reaches the containers that hash and compare it on their standard input, never as an argument. Each `./scripts/credit-v2 credit-public-up` makes a new hash, so it restarts Caddy.
 
-`./scripts/credit-v2 credit-roles-up`, `./scripts/credit-v2 credit-web-up` and `make frontends-up` leave Midenscan's frontend and API alone while the front door is up and say so. They bring the node and the indexer up to date. `./scripts/credit-v2 credit-roles-up` starts the desks without the overlay, so run `make credit-public-up` after it.
+`./scripts/credit-v2 credit-roles-up`, `./scripts/credit-v2 credit-web-up` and `./scripts/credit-v2 frontends-up` leave Midenscan's frontend and API alone while the front door is up and say so. They bring the node and the indexer up to date. `./scripts/credit-v2 credit-roles-up` starts the desks without the overlay, so run `./scripts/credit-v2 credit-public-up` after it.
 
 **What is reachable from the internet in this mode, and what protects it.**
 

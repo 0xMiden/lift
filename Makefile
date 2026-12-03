@@ -114,7 +114,7 @@ CREDIT_FRONT_DOOR = docker ps -q --filter "label=com.docker.compose.project=$(RO
 roles-midenscan-up: $(ROLE_TOKEN)
 	@if test -n "$$($(CREDIT_FRONT_DOOR))"; then \
 		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer; \
-		echo "The public front door is up: Midenscan's frontend and API were left as they are. make credit-public-up restarts them."; \
+		echo "Midenscan is serving the public desks. Run credit-public-up for this Compose project to restart its frontend and API."; \
 	else \
 		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer explorer-frontend; \
 	fi
