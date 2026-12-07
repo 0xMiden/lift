@@ -8,8 +8,12 @@ patch="$root/deps/node-credit.patch"
 if [ ! -e "$node_dir/.git" ]; then
     mkdir -p "$node_dir"
     git -C "$node_dir" init --quiet
-    git -C "$node_dir" fetch --depth=1 https://github.com/0xMiden/node.git "$node_rev"
-    git -C "$node_dir" checkout --quiet --detach FETCH_HEAD
+fi
+if ! git -C "$node_dir" rev-parse --verify --quiet HEAD >/dev/null; then
+    if ! git -C "$node_dir" cat-file -e "$node_rev^{commit}" 2>/dev/null; then
+        git -C "$node_dir" fetch --depth=1 https://github.com/0xMiden/node.git "$node_rev"
+    fi
+    git -C "$node_dir" checkout --quiet --detach "$node_rev"
 fi
 test "$(git -C "$node_dir" rev-parse HEAD)" = "$node_rev"
 if ! git -C "$node_dir" apply --reverse --check "$patch" 2>/dev/null; then

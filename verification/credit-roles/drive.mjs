@@ -373,6 +373,7 @@ for (const stage of stages) {
     check("authority's ledger: the repayment names no recipient", waiting.totals.inTransitUnnamed, loan.repayment);
     await until("creditor", "the repayment note on-chain", (v) => loanOf(v, loan.id).repaymentSeen);
     check("collecting holder learns the borrower", loanOf(await view("creditor"),loan.id).repaymentSender, (await view("borrower")).account);
+    await refused("creditor", "offer-sale", id, "reserved for repayment collection");
     const accepted = await act("creditor", "accept-repayment", id);
     const closed = await until("creditor", "SCD burned the paid bond", (v) => loanOf(v,loan.id)?.burned);
     const mine = loanOf(closed, loan.id);

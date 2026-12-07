@@ -58,6 +58,7 @@ use serde_json::{Value, json};
 use tokio::{
     runtime::Handle,
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::oneshot,
 };
 
 use self::{
@@ -503,6 +504,10 @@ impl Action {
             (Self::OfferSale, Some(loan)) => {
                 needs(loan.holds_bond, "The fund does not hold the bond.")?;
                 needs(
+                    !loan.collection_reserved,
+                    "The bond is reserved for repayment collection.",
+                )?;
+                needs(
                     !loan.sale.as_ref().is_some_and(|sale| sale.selling),
                     "The fund already offered this bond.",
                 )?;
@@ -919,8 +924,8 @@ impl Desk {
             match (to, message) {
                 (Role::Originator, message) => return self.originator.receive(from, message),
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
-                (Role::Creditor, message) => self.creditor.receive(from, message, tip)?,
-                (Role::Investor, message) => self.investor.receive(from, message, tip)?,
+                (Role::Creditor, message) => return self.creditor.receive(from, message, tip),
+                (Role::Investor, message) => return self.investor.receive(from, message, tip),
                 (Role::Holder, Message::Payment { note }) => self.holder.accept(note),
                 (Role::Recovery, Message::Payment { note }) => self.recovery.accept(note),
                 (to, message) => {
@@ -1004,8 +1009,11 @@ impl Desk {
         };
         self.outgoing = outbox.iter().map(messages::Handoff::capture).collect();
         self.pending = None;
-        self.checkpoint()?;
-        self.flush_outgoing().await?;
+        if self.outgoing.is_empty() {
+            self.checkpoint()?;
+        } else {
+            self.flush_outgoing().await?;
+        }
         Ok(done)
     }
 
@@ -1157,6 +1165,11 @@ impl Desk {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         snapshot.nft_faucet = self.originator.nft_faucet.to_hex();
+        if let Err(error) = self.flush_outgoing().await {
+            snapshot.network_sync.error = Some(format!("Delivering saved handoffs: {error:#}"));
+            self.last = snapshot.clone();
+            return snapshot;
+        }
         if let Some(request) = self.pending.clone()
             && let Err(error) = self.run(&request).await
         {
@@ -1177,8 +1190,9 @@ impl Desk {
             let sync = self.originator.observe(&self.net, tip).await?;
             let out = self.originator.settle(&mut self.net).await?;
             if !out.is_empty() {
-                self.deliver(out.clone()).await?;
                 self.originator.enqueued(&out)?;
+                self.outgoing = out.iter().map(messages::Handoff::capture).collect();
+                self.flush_outgoing().await?;
             }
             Ok((self.originator.view()?, sync))
         };
@@ -1312,16 +1326,24 @@ fn now() -> u64 {
 impl Service {
     /// Start the worker that provisions a scenario and then executes one action at a time.
     /// Call it inside a multi-threaded Tokio runtime.
-    pub fn start(config: Config) -> Arc<Self> {
+    pub async fn start(config: Config) -> Result<Arc<Self>> {
         let (commands, requests) = unbounded_channel();
         let service = Arc::new(Self {
             inner: Mutex::default(),
             commands,
         });
+        let active = checkpoint::active_dir(&config.state)?;
+        let (opened, ready) = oneshot::channel();
+        let restore = active.map(|dir| (dir, opened));
+        let restoring = restore.is_some();
         let worker = service.clone();
-        spawn_wallet_worker(move || worker.work(config, requests))
-            .expect("creating the shared credit wallet worker");
-        service
+        spawn_wallet_worker(move || worker.work(config, requests, restore))?;
+        if restoring {
+            ready
+                .await
+                .context("the shared credit wallet worker stopped")??;
+        }
+        Ok(service)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -1355,8 +1377,12 @@ impl Service {
         }
     }
 
-    async fn work(self: Arc<Self>, config: Config, mut requests: UnboundedReceiver<Request>) {
-        let mut resume = true;
+    async fn work(
+        self: Arc<Self>,
+        config: Config,
+        mut requests: UnboundedReceiver<Request>,
+        mut restore: Option<(PathBuf, oneshot::Sender<Result<()>>)>,
+    ) {
         loop {
             let events = Arc::<Mutex<Vec<Event>>>::default();
             let mut records = record::Records::default();
@@ -1380,9 +1406,10 @@ impl Service {
                     facts: json!({}),
                 });
             }
-            let mut desk = match provision_desk(&config, events, records, resume).await {
-                Ok((desk, snapshot, restored)) => {
-                    let message = if restored {
+            let active = restore.as_ref().map(|(dir, _)| dir.clone());
+            let mut desk = match provision_desk(&config, events, records, active).await {
+                Ok((desk, snapshot)) => {
+                    let message = if restore.is_some() {
                         // The messages shown on reopening were counted when first delivered.
                         self.lock().delivered.clone_from(&desk.delivered);
                         "The wallets and active loans were restored."
@@ -1391,9 +1418,16 @@ impl Service {
                          starting balances."
                     };
                     self.finish("confirmed", message.into(), Some((snapshot, &desk)));
+                    if let Some((_, opened)) = restore.take() {
+                        let _ = opened.send(Ok(()));
+                    }
                     Some(desk)
                 }
                 Err(error) => {
+                    if let Some((_, opened)) = restore.take() {
+                        let _ = opened.send(Err(error.context("reopening the active credit run")));
+                        return;
+                    }
                     let message = format!("{error:#}");
                     eprintln!("provisioning failed: {message}");
                     self.lock().snapshot = Snapshot {
@@ -1414,7 +1448,12 @@ impl Service {
                         // account that claims by itself take what is addressed to it
                         if let Some(desk) = &mut desk {
                             let snapshot = desk.refresh().await;
-                            self.lock().snapshot = snapshot;
+                            {
+                                let mut inner = self.lock();
+                                inner.snapshot = snapshot;
+                                let shown = inner.delivered.len();
+                                inner.delivered.extend_from_slice(&desk.delivered[shown..]);
+                            }
                             if let Some(request) = desk.auto_step()
                                 && self.begin_auto(&request)
                             {
@@ -1428,8 +1467,6 @@ impl Service {
                     }
                 };
                 let (Some(desk), false) = (&mut desk, request.action == Action::Reset) else {
-                    // Only an explicit reset selects a fresh run.
-                    resume = false;
                     break;
                 };
                 self.perform(desk, &request).await;
@@ -1491,14 +1528,9 @@ async fn provision_desk(
     config: &Config,
     events: Arc<Mutex<Vec<Event>>>,
     records: record::Records,
-    resume: bool,
-) -> Result<(Desk, Snapshot, bool)> {
+    active: Option<PathBuf>,
+) -> Result<(Desk, Snapshot)> {
     private_dir(&config.state)?;
-    let active = if resume {
-        checkpoint::active_dir(&config.state)?
-    } else {
-        None
-    };
     let dir = active.clone().unwrap_or_else(|| {
         config
             .state
@@ -1523,7 +1555,7 @@ async fn provision_desk(
     };
     desk.net.records.step = 0;
     let snapshot = desk.refresh().await;
-    Ok((desk, snapshot, active.is_some()))
+    Ok((desk, snapshot))
 }
 
 #[derive(Deserialize)]
@@ -3288,6 +3320,36 @@ mod tests {
                 .request(&snapshot, &Params::default())
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn starting_with_a_saved_run_reports_a_failed_reopen() -> Result<()> {
+        let state = tempfile::tempdir()?;
+        let saved = state.path().join("run-existing");
+        std::fs::create_dir(&saved)?;
+        std::fs::write(state.path().join("active-credit-run"), "run-existing")?;
+        let result = Service::start(Config {
+            rpc: "http://127.0.0.1:invalid-port".into(),
+            state: state.path().to_owned(),
+            funding_account: state.path().join("distributor.mac"),
+            starting: Starting {
+                creditor: 0,
+                investor: 0,
+                borrower: 0,
+                holder: 0,
+            },
+        })
+        .await;
+        let error = result
+            .err()
+            .context("the service started with an unavailable saved run")?;
+        assert!(
+            error
+                .to_string()
+                .contains("reopening the active credit run")
+        );
+        assert_eq!(checkpoint::active_dir(state.path())?, Some(saved));
+        Ok(())
     }
 
     #[test]

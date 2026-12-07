@@ -122,8 +122,8 @@ pub(super) struct Backend {
     outside: AccountId,
     /// The envelopes already applied, so that a message sent again changes nothing.
     processed: BTreeSet<String>,
-    /// A reply was queued, but the application still needs a successful save before it is acknowledged.
-    pending_message_save: bool,
+    /// The role's decision and handoffs still need an atomic checkpoint.
+    pending_save: bool,
     pending: Option<Request>,
     outgoing: Vec<super::messages::Handoff>,
     last: Snapshot,
@@ -202,7 +202,7 @@ impl Backend {
                 .account()
                 .id(),
             processed: BTreeSet::new(),
-            pending_message_save: false,
+            pending_save: false,
             pending: None,
             outgoing: vec![],
             last: Snapshot::default(),
@@ -238,7 +238,7 @@ impl Backend {
         };
         let saved = json!({"party": party, "notes": notes, "processed": self.processed, "pending":self.pending,"outgoing":self.outgoing});
         save(&self.state.join(STATE_FILE), &serde_json::to_vec(&saved)?)?;
-        self.pending_message_save = false;
+        self.pending_save = false;
         Ok(())
     }
 
@@ -292,7 +292,18 @@ impl Backend {
         (queued, result)
     }
 
+    fn stage_handoffs(&mut self, messages: &[Envelope]) {
+        self.outgoing
+            .extend(messages.iter().map(super::messages::Handoff::capture));
+        self.pending_save = true;
+    }
+
     fn flush_outgoing(&mut self) -> Result<usize> {
+        // A reply may authorize disclosure. Persist the role's decision and the handoff
+        // together before a peer can receive it.
+        if self.pending_save {
+            self.save()?;
+        }
         let count = self.outgoing.len();
         if count == 0 {
             return Ok(0);
@@ -301,6 +312,7 @@ impl Backend {
             self.messenger.enqueue(&handoff.envelope()?)?;
         }
         self.outgoing.clear();
+        self.pending_save = true;
         self.save()?;
         Ok(count)
     }
@@ -339,12 +351,8 @@ impl Backend {
                 return Err(error);
             }
         };
-        self.outgoing = envelopes
-            .iter()
-            .map(super::messages::Handoff::capture)
-            .collect();
         self.pending = None;
-        self.save()?;
+        self.stage_handoffs(&envelopes);
         Ok((done, self.flush_outgoing()?))
     }
     /// Take one step of this role.
@@ -461,6 +469,8 @@ impl Backend {
             ),
             Message::Escrow { .. }
             | Message::Repayment { .. }
+            | Message::ReserveCollection { .. }
+            | Message::CollectionReserved { .. }
             | Message::Cancelled { .. }
             | Message::Acceptance { .. }
             | Message::Payment { .. } => {}
@@ -472,7 +482,7 @@ impl Backend {
     fn apply(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
         match &mut self.party {
             Party::Originator(originator) => return originator.receive(from, message),
-            Party::Fund(fund) => fund.receive(from, message, tip)?,
+            Party::Fund(fund) => return fund.receive(from, message, tip),
             Party::Borrower(borrower) => borrower.receive(from, message, tip)?,
             Party::Holder(wallet) => match message {
                 Message::Payment { note } => wallet.accept(note),
@@ -496,20 +506,23 @@ impl Backend {
         if !self.processed.contains(&id) {
             self.check_message(from, &message)
                 .map_err(MessageError::Rejected)?;
+            if let Message::ReserveCollection { loan } = &message
+                && self.pending.as_ref().is_some_and(|request| {
+                    request.action == Action::OfferSale && request.loan == Some(*loan)
+                })
+            {
+                return Err(MessageError::Retry(anyhow::anyhow!(
+                    "reconciling bond sale"
+                )));
+            }
             let tip = self.net.tip().await.map_err(MessageError::Retry)?.as_u32();
             let outbox = self
                 .apply(from, message, tip)
                 .map_err(MessageError::Rejected)?;
-            // Retry an enqueue failure before marking the message processed. Reapplying an
-            // acceptance recreates its reply.
-            self.send(&outbox).map_err(MessageError::Retry)?;
             self.processed.insert(id);
-            self.pending_message_save = true;
+            self.stage_handoffs(&outbox);
         }
-        // A retry after a failed save must finish the save without applying the message again.
-        if self.pending_message_save {
-            self.save().map_err(MessageError::Retry)?;
-        }
+        self.flush_outgoing().map_err(MessageError::Retry)?;
         Ok(())
     }
 
@@ -532,6 +545,7 @@ impl Backend {
         let mut snapshot = std::mem::take(&mut self.last);
         snapshot.phase = Phase::Ready;
         let read: Result<SyncView> = async {
+            self.flush_outgoing().context("delivering saved handoffs")?;
             if let Some(request) = self.pending.clone() {
                 self.execute(&request)
                     .await
@@ -548,14 +562,15 @@ impl Backend {
                     originator.actor.client.sync_state().await?;
                     let sync = originator.observe(net, tip).await?;
                     let out = originator.settle(&mut self.net).await?;
-                    for envelope in &out {
-                        self.messenger.enqueue(envelope)?;
-                    }
-                    originator.enqueued(&out)?;
                     let view = originator.view()?;
                     snapshot.nft_faucet = originator.nft_faucet.to_hex();
                     snapshot.authority.faucet = self.messenger.directory.stablecoin.to_hex();
                     snapshot.parties.insert(role, view);
+                    if !out.is_empty() {
+                        originator.enqueued(&out)?;
+                        self.stage_handoffs(&out);
+                        self.flush_outgoing()?;
+                    }
                     sync
                 }
                 Party::Fund(fund) => {

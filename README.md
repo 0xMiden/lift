@@ -335,10 +335,12 @@ Business shows the proposal, authorization, funds reserved, issuance and collect
 | `escrow` | Fund → SCD | Sealed escrow with the stablecoin issuer’s attachment |
 | `cancelled` | SCD → fund | Cancellation observed for the proposal |
 | `sale-offer` | Seller → buyer | Bond, sale price and sale-note details |
-| `repayment` | Borrower → SCD → current holder | Sealed repayment and the information to return the bond |
+| `reserve-collection` | SCD → current holder | Loan ID for the bond to reserve |
+| `collection-reserved` | Current holder → SCD | Confirmation that the fund has reserved the bond for collection |
+| `repayment` | Borrower → SCD → reserving holder | Sealed repayment and the information to return the bond |
 | `payment` | Issuer or payer → payee | Transfer details for the receiving wallet |
 
-The fund’s offer, saved terms and issuance-stage cards omit the borrower’s account, mint serial and identifying transaction links. Only the collecting holder receives the borrower’s identity from the repayment metadata. SCD registers the initially minted bond note and uses encrypted attachments on later transfers to identify its current owner.
+The fund’s offer, saved terms and issuance-stage cards omit the borrower’s account, mint serial and identifying transaction links. SCD tracks the bond from its initial note through encrypted transfer attachments. When repayment is ready, SCD asks the current holder to reserve its bond for collection. A fund that has already offered the bond for sale leaves collection to the buyer. A fund that reserves it can no longer sell it. Only then does SCD send that fund the repayment note, whose metadata identifies the borrower.
 
 ### API
 
@@ -419,6 +421,8 @@ The sender and recipient matrix is listed under **Roles and private messages**. 
 Each isolated role keeps its own signing material, SDK store, private notes and message queues on its volume. The shared process keeps the same role state in its active run directory. A generated serial is saved before the transaction is submitted. The submission journal records the exact transaction, and restart reconciliation checks the SDK store and chain before submitting again. Envelopes enter the outbox with the role state and recipients recognize repeated delivery of the same authenticated message.
 
 Use the fresh project launcher for this migration. Previous wallet data and open loans belong to the deployment that created them.
+
+When rolling out collection reservations to existing v2 desks, update both funds before SCD so they can acknowledge its requests.
 
 ### Desks on the internet
 

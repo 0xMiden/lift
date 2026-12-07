@@ -85,6 +85,8 @@ pub(super) struct LoanView {
     pub issue_note_seen: bool,
     pub funded: bool,
     pub holds_bond: bool,
+    #[serde(skip)]
+    pub collection_reserved: bool,
     pub repayment_seen: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repayment_sender: Option<String>,

@@ -124,10 +124,18 @@ pub(super) enum Message {
     Cancelled {
         loan: Word,
     },
+    /// SCD asks the settled holder to reserve its bond without identifying the borrower.
+    ReserveCollection {
+        loan: Word,
+    },
+    /// The fund has durably excluded a sale and can receive the private repayment note.
+    CollectionReserved {
+        loan: Word,
+    },
 }
 
 /// The kinds of message, as the envelope names them.
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 10] = [
     "terms",
     "acceptance",
     "sale-offer",
@@ -136,6 +144,8 @@ const KINDS: [&str; 8] = [
     "escrow",
     "repayment",
     "cancelled",
+    "reserve-collection",
+    "collection-reserved",
 ];
 
 impl Message {
@@ -154,7 +164,12 @@ impl Message {
                 (sender == Borrower && recipient == Originator)
                     || (sender == Originator && matches!(recipient, Creditor | Investor))
             }
-            "cancelled" => sender == Originator && matches!(recipient, Creditor | Investor),
+            "cancelled" | "reserve-collection" => {
+                sender == Originator && matches!(recipient, Creditor | Investor)
+            }
+            "collection-reserved" => {
+                matches!(sender, Creditor | Investor) && recipient == Originator
+            }
             "sale-offer" => matches!(
                 (sender, recipient),
                 (Creditor, Investor) | (Investor, Creditor)
@@ -200,7 +215,9 @@ impl Message {
                 note,
                 burn_serial,
             } => (loan, note, burn_serial).to_bytes(),
-            Self::Cancelled { loan } => loan.to_bytes(),
+            Self::Cancelled { loan }
+            | Self::ReserveCollection { loan }
+            | Self::CollectionReserved { loan } => loan.to_bytes(),
             Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
             Self::Payment { note } => note.to_bytes(),
             Self::Funding { terms } => terms.to_bytes(),
@@ -221,6 +238,12 @@ impl Message {
                 Self::Escrow { loan, note }
             }
             "cancelled" => Self::Cancelled {
+                loan: decode_message(bytes)?,
+            },
+            "reserve-collection" => Self::ReserveCollection {
+                loan: decode_message(bytes)?,
+            },
+            "collection-reserved" => Self::CollectionReserved {
                 loan: decode_message(bytes)?,
             },
             "repayment" => {
@@ -257,6 +280,8 @@ impl Message {
             Self::Escrow { .. } => "escrow",
             Self::Repayment { .. } => "repayment",
             Self::Cancelled { .. } => "cancelled",
+            Self::ReserveCollection { .. } => "reserve-collection",
+            Self::CollectionReserved { .. } => "collection-reserved",
             Self::SaleOffer { .. } => "sale-offer",
             Self::Payment { .. } => "payment",
             Self::Funding { .. } => "funding",
@@ -271,6 +296,8 @@ impl Message {
             Self::Acceptance { loan, .. }
             | Self::Escrow { loan, .. }
             | Self::Repayment { loan, .. }
+            | Self::ReserveCollection { loan }
+            | Self::CollectionReserved { loan }
             | Self::Cancelled { loan } => loan.to_hex(),
             Self::Payment { note } => note.id().to_hex(),
         }

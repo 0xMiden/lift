@@ -55,10 +55,17 @@ struct Loan {
     claimable: bool,
     issued: bool,
     holds: bool,
+    #[serde(default)]
+    collection_reserved: bool,
     repayment: Option<Repayment>,
     redeemed: bool,
     burned: bool,
     sale: Option<Sale>,
+}
+impl Loan {
+    fn reserved_for_collection(&self) -> bool {
+        self.collection_reserved || self.repayment.is_some()
+    }
 }
 pub(super) struct Fund {
     pub wallet: Wallet,
@@ -92,6 +99,7 @@ impl Fund {
                 claimable: false,
                 issued: false,
                 holds: false,
+                collection_reserved: false,
                 repayment: None,
                 redeemed: false,
                 burned: false,
@@ -112,8 +120,9 @@ impl Fund {
         }
         Ok(())
     }
-    pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<()> {
+    pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
         let me = self.wallet.id();
+        let role = self.wallet.role;
         match (from, message) {
             (Role::Originator, Message::Funding { terms }) => {
                 ensure!(terms.creditor_id == me, "offer names another fund");
@@ -121,6 +130,17 @@ impl Fund {
             }
             (Role::Originator, Message::Cancelled { loan }) => {
                 self.loan(loan)?.cancelled = true;
+            }
+            (Role::Originator, Message::ReserveCollection { loan }) => {
+                let l = self.loan(loan)?;
+                if !l.sale.as_ref().is_some_and(|s| s.terms.seller_id == me) {
+                    l.collection_reserved = true;
+                    return Ok(vec![Envelope {
+                        from: role,
+                        to: Role::Originator,
+                        message: Message::CollectionReserved { loan },
+                    }]);
+                }
             }
             (
                 Role::Originator,
@@ -167,7 +187,7 @@ impl Fund {
             (_, Message::Payment { note }) => self.wallet.accept(note),
             (_, other) => bail!("unexpected {} from {}", other.kind(), from.name()),
         }
-        Ok(())
+        Ok(vec![])
     }
     pub async fn fund_loan(&mut self, net: &mut Net, id: Word) -> Result<(Done, Vec<Envelope>)> {
         let l = self.loan(id)?;
@@ -252,6 +272,10 @@ impl Fund {
         let me = self.wallet.id();
         let role = self.wallet.role;
         let l = self.loan(id)?;
+        ensure!(
+            !l.reserved_for_collection(),
+            "The bond is reserved for repayment collection."
+        );
         let terms = l.terms;
         let sale = BondSale {
             seller_id: me,
@@ -423,6 +447,7 @@ impl Fund {
                     issue_note_seen: l.issued,
                     funded: l.escrow.is_some(),
                     holds_bond: l.holds,
+                    collection_reserved: l.reserved_for_collection(),
                     repayment_seen: l.repayment.is_some(),
                     repayment_sender: l.repayment.as_ref().map(|p| p.sender.to_hex()),
                     redeemed: l.redeemed,

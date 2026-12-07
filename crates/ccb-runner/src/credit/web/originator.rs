@@ -37,6 +37,7 @@ struct Loan {
     cancelled: bool,
     reclaimed: bool,
     cancel_sent: bool,
+    /// Last holder sent a collection request (the repayment itself in older checkpoints).
     delivered: Option<Role>,
     #[serde(skip, default = "not_issued")]
     bond_status: &'static str,
@@ -214,6 +215,29 @@ impl Originator {
                 }
                 l.repayment = Some(note);
             }
+            (Role::Creditor | Role::Investor, Message::CollectionReserved { loan }) => {
+                let l = self
+                    .loans
+                    .iter()
+                    .find(|l| l.terms.id == loan)
+                    .context("unknown proposal")?;
+                let offer = l.offer.context("loan has no selected fund")?;
+                if l.delivered == Some(from)
+                    && let Whereabouts::Held(holder) =
+                        self.ledger.whereabouts(offer.bond().to_value_word())
+                    && self.role_of(holder) == Some(from)
+                {
+                    return Ok(vec![Envelope {
+                        from: Role::Originator,
+                        to: from,
+                        message: Message::Repayment {
+                            loan,
+                            note: l.repayment.clone().context("missing repayment")?,
+                            burn_serial: l.terms.burn_serial(),
+                        },
+                    }]);
+                }
+            }
             (_, other) => bail!("unexpected {} from {}", other.kind(), from.name()),
         }
         Ok(vec![])
@@ -302,7 +326,7 @@ impl Originator {
                 Whereabouts::Held(id) if l.repayment.is_some() => {
                     let role = role_of(id)?;
                     if l.delivered != Some(role) {
-                        let note = l.repayment.clone().context("missing repayment")?;
+                        let note = l.repayment.as_ref().context("missing repayment")?;
                         net.rpc().get_note_by_id(note.id()).await?;
                         if net
                             .spent_at(note.nullifier(), self.first.into())
@@ -312,11 +336,7 @@ impl Originator {
                             out.push(Envelope {
                                 from: Role::Originator,
                                 to: role,
-                                message: Message::Repayment {
-                                    loan: l.terms.id,
-                                    note,
-                                    burn_serial: l.terms.burn_serial(),
-                                },
+                                message: Message::ReserveCollection { loan: l.terms.id },
                             });
                         }
                     }
@@ -335,7 +355,7 @@ impl Originator {
     pub fn enqueued(&mut self, out: &[Envelope]) -> Result<()> {
         for e in out {
             match &e.message {
-                Message::Repayment { loan, .. } => self.loan(*loan)?.delivered = Some(e.to),
+                Message::ReserveCollection { loan } => self.loan(*loan)?.delivered = Some(e.to),
                 Message::Cancelled { loan } => self.loan(*loan)?.cancel_sent = true,
                 _ => {}
             }

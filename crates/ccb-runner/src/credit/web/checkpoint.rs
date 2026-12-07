@@ -199,6 +199,8 @@ impl Desk {
         if self.outgoing.is_empty() {
             return Ok(());
         }
+        // A crash during dispatch must replay the same handoffs before another action can run.
+        self.checkpoint()?;
         let out = self
             .outgoing
             .iter()
