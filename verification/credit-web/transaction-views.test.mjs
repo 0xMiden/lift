@@ -164,6 +164,7 @@ test("every desk polls for the transaction cards its layout uses", async (t) => 
               assert.equal(cards.includes(`title="${record.id}"`), expected.includes(role), path);
             }
           }
+          assert.doesNotMatch(cards, /tx-atomic|tx-frame/, "a payment's card carries no atomic mark");
           assert.equal((cards.match(/class="pill tx-shape ready">1 transaction</g) ?? []).length,
             history === "network" ? results.length : expected.length, path);
         }
