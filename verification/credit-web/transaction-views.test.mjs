@@ -164,7 +164,7 @@ test("every desk polls for the transaction cards its layout uses", async (t) => 
               assert.equal(cards.includes(`title="${record.id}"`), expected.includes(role), path);
             }
           }
-          assert.equal((cards.match(/class="pill tx-shape ready">1 transaction · atomic/g) ?? []).length,
+          assert.equal((cards.match(/class="pill tx-shape ready">1 transaction</g) ?? []).length,
             history === "network" ? results.length : expected.length, path);
         }
       }
@@ -277,7 +277,7 @@ test("the shared credit desks render transaction history and sync status", async
   for (const [shape, expected] of [
     [{ transactions: 0, kinds: [] }, /No transaction/],
     [{ transactions: 0, kinds: [], rejected: 1 }, /nothing was submitted/i],
-    [{ transactions: 1, kinds: ["own"] }, /1 transaction · atomic/],
+    [{ transactions: 1, kinds: ["own"] }, /1 transaction(?! · atomic)/],
     [{ transactions: 1, kinds: ["network"] }, /executed by the network/i],
     [{ transactions: 2, kinds: ["own", "network"], second: "network" }, /2 transactions/i],
   ]) {
@@ -288,6 +288,7 @@ test("the shared credit desks render transaction history and sync status", async
   await t.test("SCD's signed issuance delivers the bond and principal together", async () => {
     state.roles.originator = { loans: [], actions: [{ name: "propose-loan", available: true }], sync: { block: 42 } };
     state.results = [{ ...payment, role: "originator", action: "issue-bond", code: "issue-bond.confirmed", shape: { transactions: 1, kinds: ["own"] } }];
+    assert.match((await page("/originator?view=advanced")).text, /1 transaction · atomic/, "only issuance, purchase and collection are marked atomic");
     const issued = await page("/originator?view=business");
     assert.match(issued.settlement, /Bond and principal were delivered in one operation/);
     assert.deepEqual(offences(issued.text), []);
