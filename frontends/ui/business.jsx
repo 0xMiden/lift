@@ -98,7 +98,11 @@ function Account({ title, children }) {
 const action = (view, name) => view.actions.find((candidate) => candidate.name === name);
 const loanActions = {
   "accept-terms": "Accept the terms",
-  "issue-bond": "Issue the bond",
+  "issue-bond": "Issue",
+  "offer-loan": "Offer loan",
+  "cancel-request": "Cancel request",
+  "reclaim-escrow": "Reclaim escrow",
+  "claim-bond": "Claim bond",
   "fund-loan": "Fund the loan",
   "take-loan": "Receive the loan",
   repay: "Repay",
@@ -159,7 +163,7 @@ export function BusinessStatus({ state, roles = [] }) {
 function Loan({ loan, role, kind, submit, automatic }) {
   const sale = loan.sale;
   // an account that accepts payments by itself receives the loan without a click
-  const actions = loan.actions.filter((name) => !(automatic && name === "take-loan"));
+  const actions = loan.actions.filter((name) => !(automatic && ["take-loan", "claim-bond"].includes(name)));
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -206,16 +210,25 @@ function Loan({ loan, role, kind, submit, automatic }) {
         <details>
           <summary>Details</summary>
           <dl className="details">
-            {loan.accepted != null && <Fact label="Accepted by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
+            {loan.accepted != null && <Fact label="Authorized by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
             {loan.bondStatus && <Fact label="Bond in the public register">{registerStatus(loan.bondStatus)}</Fact>}
           </dl>
         </details>
       )}
       {actions.length < loan.actions.length && (
-        <p className="hint">This account receives the loan by itself, as it accepts every incoming payment.</p>
+        <p className="hint">Incoming loan payments and bonds are claimed automatically.</p>
       )}
       {actions.map((name) => (
         <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+          {name === "offer-loan" && (
+            <label>
+              Fund
+              <select name="creditor" defaultValue="creditor">
+                <option value="creditor">{names.creditor}</option>
+                <option value="investor">{names.investor}</option>
+              </select>
+            </label>
+          )}
           {name === "offer-sale" && (
             <label>
               Price
@@ -319,14 +332,13 @@ function Originator({ view, submit, query, examples, tabs }) {
   const propose = action(view, "propose-loan");
   const principal = /^[0-9]{1,10}$/.test(query?.principal ?? "") ? query.principal : "1000";
   const interest = /^[0-9]{1,3}$/.test(query?.interest ?? "") ? query.interest : "5";
-  const creditor = query?.creditor === "investor" ? "investor" : "creditor";
   const count = (stage) => view.loans.filter((loan) => loan.stage === stage).length;
   return (
     <>
       <section className="overview" aria-label="Overview">
         <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay between the originator and the borrower" />
         <Account title="Originator's loans">
-          <Fact label="Waiting for their bond">{quantity.format(count("proposed"))}</Fact>
+          <Fact label="Waiting for their bond">{quantity.format(count("open"))}</Fact>
           <Fact label="Bond issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
           <Fact label="Repaid">{quantity.format(count("repaid"))}</Fact>
         </Account>
@@ -335,12 +347,10 @@ function Originator({ view, submit, query, examples, tabs }) {
         <Heading>Propose a loan</Heading>
         <div className="panel">
           <p>
-            Every loan starts here. Entering the terms sends them to the borrower, confidentially. Nothing is registered
-            publicly until the borrower accepts and the bond is issued. The chosen fund hears of the loan only once the
-            borrower accepted, and then gets the amounts and where to pay the principal, without learning who borrows.
+            Send the terms privately to the borrower. Once the borrower authorizes the loan, select a fund.
           </p>
           <Step
-            key={`${principal}-${interest}-${creditor}`}
+            key={`${principal}-${interest}`}
             submit={submit}
             name="propose-loan"
             label="Send the terms"
@@ -358,13 +368,6 @@ function Originator({ view, submit, query, examples, tabs }) {
               Borrower
               <select name="borrower" defaultValue="borrower">
                 <option value="borrower">{names.borrower}</option>
-              </select>
-            </label>
-            <label>
-              Fund
-              <select name="creditor" defaultValue={creditor}>
-                <option value="creditor">{names.creditor}</option>
-                <option value="investor">{names.investor}</option>
               </select>
             </label>
           </Step>
@@ -414,10 +417,7 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
       {role !== "borrower" && (
         <div className="notice">
           <Eye size={17} />
-          A fund is not told who borrows. It hears of a loan from the originator once the borrower has accepted, and
-          pays the principal to a recipient the originator and the borrower agreed on, without learning who that is. It
-          recognizes the repayment by its amount and the bond it asks for, whoever sends it. A fund and the borrower
-          exchange no message and do not pay each other by name: the originator stands between them.
+          Funding uses a private offer. When the holder receives repayment from SCD, the payment identifies its sender.
         </div>
       )}
       <Loans

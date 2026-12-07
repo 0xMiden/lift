@@ -242,6 +242,7 @@ impl Market {
             .serial_number(Word::from([11u32, 12, 13, 14]))
             .build()?
             .into();
+        let note = drex_atomic_ccb::cash::attach_issuer_to_mint(&note, &BRL.0)?;
         let script = SendNotesTransactionScript::new(
             &BRL.0.code_interface(),
             &[PartialNote::from(note.clone())],

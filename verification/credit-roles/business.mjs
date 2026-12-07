@@ -2,8 +2,8 @@
 // DevTools protocol, and read every desk's text against the words that view never shows
 // (banned-terms.mjs): after every step at the desk that took it, and at every desk before the
 // loan, once it is funded and once it is repaid. It also checks what the business view says
-// instead: that funding a loan is one indivisible operation, and that a bond is confirmed a
-// moment after it is requested. Needs Node 22 or later.
+// while principal is reserved, when SCD delivers the bond and principal, and at collection.
+// Needs Node 22 or later.
 //
 //   CHROME=<chrome binary> node business.mjs http://localhost <directory for screenshots>
 //
@@ -14,42 +14,27 @@
 //
 // Behind the HTTPS front door, give the address with the desk's place marked and the desk
 // password in the environment, as for ui.mjs.
-import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { launchChrome } from "../credit-web/chrome.mjs";
+import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
-const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
 const desks = Object.keys(ports).filter((desk) => !(single && desk === "recovery"));
-const port = 9349;
-const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const chrome = spawn(binary, [
-  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
-  ...(process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []),
-  "--user-data-dir=" + out + "/chrome-profile-business", "about:blank",
-], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
-}
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let next = 0; const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const { send, close } = await launchChrome(`${out}/chrome-profile-business`,
+  process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const js = async (expression, readOnly = false) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
-await send("Page.enable");
 const address = (desk) =>
   single ? `${base}/${desk}` : base.includes("{desk}") ? base.replace("{desk}", desk) + "/" : `${base}:${ports[desk]}/`;
 const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
-const text = () => js("document.body.innerText");
+const text = () => js("document.body.innerText", true);
 // What a person can read at the open desk: its text, and what its controls say on hover or to
 // a screen reader.
 const readable = async () => (await text()) + "\n" +
@@ -125,7 +110,7 @@ const click = (label, values = {}, loan = null, row = null) => js(`(() => {
   return "clicked " + ${JSON.stringify(label)};
 })()`);
 const press = async (label, values, loan, row) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     const done = await click(label, values, loan, row);
     if (done.startsWith("clicked")) {
       console.log("     " + done);
@@ -137,7 +122,7 @@ const press = async (label, values, loan, row) => {
 };
 // Wait on the open page, which reloads itself, until its text matches. While it waits, the
 // page shows a step settling, which is read against the banned words too.
-const until = async (what, pattern, seconds = 300) => {
+const until = async (what, pattern, seconds = proofWaitSeconds) => {
   let settling = false;
   for (let i = 0; i < seconds; i++) {
     const page = await text();
@@ -158,7 +143,7 @@ const chooseTab = async (label) => {
 const loanCard = (principal) => js(`[...document.querySelectorAll(".record")].findLast((card) =>
   [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.innerText ?? ""`);
 const untilCard = async (what, principal, pattern) => {
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
@@ -193,31 +178,35 @@ try {
   }
 
   await open("originator");
-  await press("Send the terms", { principal, interestPercent: "10", creditor: "creditor" });
+  await press("Send the terms", { principal, interestPercent: "10" });
   await until("the originator sent the terms", /Propose a loan: done\.[\s\S]*Outgoing messages only\. Nothing was registered publicly\./);
-  await untilCard("the loan waits for the borrower", principal, /Proposed\. Waiting for the borrower to accept\./);
+  await untilCard("the loan waits for the borrower", principal, /Waiting for borrower authorization\./);
   expect("the loan has a reference and no identifier", /Reference CCB-[0-9]{6}/.test(await loanCard(principal)));
   await clean("after proposing");
 
   await open("borrower");
-  await untilCard("the borrower sees the proposal", principal, /Proposed by the originator\. Not accepted yet\./);
+  await untilCard("the borrower sees the proposal", principal, /Terms ready for acceptance\./);
   await press("Accept the terms", {}, principal);
-  await untilCard("the borrower accepted", principal, /Accepted\. Waiting for the fund to pay the principal\./);
+  await untilCard("the borrower accepted", principal, /Authorized\. Waiting for funding and issuance\./);
   await clean("after accepting");
 
   await open("originator");
-  await untilCard("the originator learnt of the acceptance", principal, /Accepted by the borrower, and the fund was told\./);
-  await press("Issue the bond", {}, principal);
-  await until("the bond is issued, confirmed by the registry a moment after it was requested", /Issue the bond: done\.[\s\S]*Requested; confirmed by the registry a moment later\./);
-  await clean("after issuing the bond");
-  await shot("originator-issued");
-
+  await untilCard("SCD can choose a fund", principal, /Authorized\. Choose a fund/);
+  await press("Offer loan", {creditor:"creditor"}, principal);
+  await untilCard("SCD offered the loan", principal, /Loan offered to the fund/);
   await open("fund");
-  await untilCard("the fund can finance the loan", principal, /Ready to fund\. Paying the principal delivers the bond\./);
-  expect("the fund's loan shows no borrower", !/Borrower|Company A/.test(await loanCard(principal)));
-  await clean("before funding");
+  await untilCard("fund received the offer", principal, /Loan offered for funding/);
+  expect("fund offer keeps borrower private", !/Borrower|Company A/.test(await loanCard(principal)));
   await press("Fund the loan", {}, principal);
-  await until("funding is one indivisible operation", /Fund the loan: done\.[\s\S]*Bond received and loan paid out in a single, indivisible operation\./);
+  await untilCard("the fund reserved principal",principal,/Funds reserved for issuance/);
+  await clean("after reserving principal");
+  await open("originator");
+  await untilCard("both instructions are ready",principal,/Funds reserved\. Ready to issue/);
+  await press("Issue",{},principal);
+  await until("SCD delivered both payments", /Issue: done\.[\s\S]*Bond and principal were delivered in one operation/);
+  await clean("after issuance");
+  await shot("originator-issued");
+  await open("fund");
   await untilCard("the fund holds the bond", principal, /Holds the bond\. Waiting for the repayment\./);
   await clean("after funding");
   await shot("fund-funded");
@@ -239,7 +228,7 @@ try {
   await clean("with the supervisory view open");
   await shot("authority");
   await open("borrower");
-  for (let i = 0; i < 300 && (await amount()) < held + interest; i++) await sleep(1000);
+  for (let i = 0; i < proofWaitSeconds && (await amount()) < held + interest; i++) await sleep(1000);
   expect("the borrower's account accepted the interest by itself", (await amount()) >= held + interest);
   await press("Repay", {}, principal);
   await until("the borrower repaid", /Repay: done\./);
@@ -248,8 +237,7 @@ try {
   await open("fund");
   await untilCard("the fund can collect the repayment", principal, /Holds the bond\. The repayment is ready to collect\./);
   await press("Accept the repayment", {}, principal);
-  await until("collecting is one indivisible operation, and the registry cancels the bond after it",
-    /Accept the repayment: done\.[\s\S]*Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later\./);
+  await until("fund collected principal and interest", /Principal and interest collected\. The bond was returned to SCD/);
   await chooseTab("Repaid");
   await untilCard("the loan is among the fund's repaid ones", principal, /Repaid with interest\. The bond is cancelled\./);
   await clean("after the repayment");
@@ -275,7 +263,7 @@ try {
     await press("Issue", { amount: "5", target: "holder" });
     await until("the issuer issued the account something to spend", /Issue: done\. 5 stablecoins issued to Company B/);
     await open("holder");
-    for (let i = 0; i < 300 && (await available()) < 1; i++) await sleep(1000);
+    for (let i = 0; i < proofWaitSeconds && (await available()) < 1; i++) await sleep(1000);
     expect("the account accepted it by itself and can spend it", (await available()) >= 1);
   }
   await clean("with held and available amounts");
@@ -295,5 +283,5 @@ try {
   await sweep("once the loan is repaid");
   console.log(`business passed: ${read} readings of the desks' text, none with a banned word`);
 } finally {
-  ws.close(); chrome.kill();
+  close();
 }

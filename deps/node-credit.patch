@@ -1,0 +1,343 @@
+diff --git a/.dockerignore b/.dockerignore
+index fe89e6c..cb9b9c9 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -39,3 +39,7 @@ genesis.dat
+ miden-store.*
+ store.*
+ /rust-toolchain.toml
++
++!deps/
++!deps/protocol/
++!deps/protocol/**
+diff --git a/Cargo.lock b/Cargo.lock
+index 121b119..c68699f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4181,7 +4181,6 @@ dependencies = [
+ [[package]]
+ name = "miden-agglayer"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "alloy-sol-types",
+  "fs-err",
+@@ -4314,7 +4313,6 @@ dependencies = [
+ [[package]]
+ name = "miden-block-prover"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5065,7 +5063,6 @@ dependencies = [
+ [[package]]
+ name = "miden-objects"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "miden-protobuf",
+  "miden-protocol",
+@@ -5167,7 +5164,6 @@ dependencies = [
+ [[package]]
+ name = "miden-protobuf"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "miden-protobuf-derive",
+  "proc-macro-crate",
+@@ -5180,7 +5176,6 @@ dependencies = [
+ [[package]]
+ name = "miden-protobuf-derive"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "heck",
+  "proc-macro-crate",
+@@ -5192,7 +5187,6 @@ dependencies = [
+ [[package]]
+ name = "miden-protocol"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "bech32",
+  "bon",
+@@ -5224,7 +5218,6 @@ dependencies = [
+ [[package]]
+ name = "miden-protocol-build-utils"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "fs-err",
+  "miden-assembly",
+@@ -5303,7 +5296,6 @@ dependencies = [
+ [[package]]
+ name = "miden-standards"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "bon",
+  "miden-assembly",
+@@ -5345,7 +5337,6 @@ dependencies = [
+ [[package]]
+ name = "miden-testing"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "anyhow",
+  "itertools 0.15.0",
+@@ -5366,7 +5357,6 @@ dependencies = [
+ [[package]]
+ name = "miden-tx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "bon",
+  "miden-agglayer",
+@@ -5381,7 +5371,6 @@ dependencies = [
+ [[package]]
+ name = "miden-tx-batch"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "miden-processor",
+  "miden-protocol",
+@@ -5393,7 +5382,6 @@ dependencies = [
+ [[package]]
+ name = "miden-usdcx"
+ version = "1.0.0-rc.1"
+-source = "git+https://github.com/0xMiden/protocol?rev=0a5cbc49dd5e61782e779da4741b74ebe24ab108#0a5cbc49dd5e61782e779da4741b74ebe24ab108"
+ dependencies = [
+  "bon",
+  "miden-assembly",
+diff --git a/Cargo.toml b/Cargo.toml
+index b2e3c77..80bac05 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,5 +1,5 @@
+ [workspace]
+-exclude = ["xtask"]
++exclude = ["xtask", "deps/protocol"]
+ members = [
+   "bin/benchmark",
+   "bin/funding-service",
+@@ -62,15 +62,15 @@ miden-node-tracing-macro    = { path = "crates/tracing-macro", version = "0.18.3
+ miden-node-utils            = { path = "crates/utils", version = "0.18.3" }
+
+ # miden-protocol dependencies. These should be updated in sync.
+-miden-block-prover = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-objects      = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-protobuf     = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-protocol     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-standards    = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-testing      = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-tx           = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-tx-batch     = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+-miden-usdcx        = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
++miden-block-prover = { path = "deps/protocol/crates/miden-block-prover" }
++miden-objects = { path = "deps/protocol/crates/miden-objects" }
++miden-protobuf = { path = "deps/protocol/crates/miden-protobuf" }
++miden-protocol = { default-features = false, path = "deps/protocol/crates/miden-protocol" }
++miden-standards = { path = "deps/protocol/crates/miden-standards" }
++miden-testing = { path = "deps/protocol/crates/miden-testing" }
++miden-tx = { default-features = false, path = "deps/protocol/crates/miden-tx" }
++miden-tx-batch = { path = "deps/protocol/crates/miden-tx-batch" }
++miden-usdcx = { path = "deps/protocol/crates/miden-usdcx" }
+
+ # Other miden dependencies. These should align with those expected by miden-protocol.
+ miden-crypto    = { version = "=1.0.0-rc.1" }
+diff --git a/Dockerfile b/Dockerfile
+index c68b6de..17ce635 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -38,6 +38,7 @@ COPY Cargo.toml Cargo.lock ./
+ COPY .cargo/config.toml .cargo/config.toml
+ COPY bin/ bin/
+ COPY crates/ crates/
++COPY deps/protocol/ deps/protocol/
+ COPY proto/ proto/
+ # Cargo loads each workspace member before it selects the requested binaries.
+ COPY xtask/Cargo.toml xtask/Cargo.toml
+diff --git a/bin/benchmark/src/create_proofs.rs b/bin/benchmark/src/create_proofs.rs
+index 6f1dc63..e9a5bc6 100644
+--- a/bin/benchmark/src/create_proofs.rs
++++ b/bin/benchmark/src/create_proofs.rs
+@@ -583,6 +583,13 @@ impl DataStore for BenchmarkDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/funding-service/src/data_store.rs b/bin/funding-service/src/data_store.rs
+index 6056f01..0d25dd4 100644
+--- a/bin/funding-service/src/data_store.rs
++++ b/bin/funding-service/src/data_store.rs
+@@ -212,6 +212,13 @@ impl DataStore for InMemoryDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/large-account-benchmark/src/increment.rs b/bin/large-account-benchmark/src/increment.rs
+index df7c72b..c80be3c 100644
+--- a/bin/large-account-benchmark/src/increment.rs
++++ b/bin/large-account-benchmark/src/increment.rs
+@@ -515,6 +515,13 @@ impl DataStore for DriverDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/network-monitor/src/deploy/mod.rs b/bin/network-monitor/src/deploy/mod.rs
+index bee67af..9530307 100644
+--- a/bin/network-monitor/src/deploy/mod.rs
++++ b/bin/network-monitor/src/deploy/mod.rs
+@@ -1333,6 +1333,13 @@ impl DataStore for MonitorDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/bin/ntx-builder/src/execute.rs b/bin/ntx-builder/src/execute.rs
+index 062cf74..868f1c7 100644
+--- a/bin/ntx-builder/src/execute.rs
++++ b/bin/ntx-builder/src/execute.rs
+@@ -966,6 +966,13 @@ impl DataStore for NtxDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         script_root: NoteScriptRoot,
+diff --git a/bin/validator/src/tx_validation/data_store.rs b/bin/validator/src/tx_validation/data_store.rs
+index 92cc007..3bdaaa6 100644
+--- a/bin/validator/src/tx_validation/data_store.rs
++++ b/bin/validator/src/tx_validation/data_store.rs
+@@ -167,6 +167,13 @@ impl DataStore for TransactionInputsDataStore {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         script_root: NoteScriptRoot,
+diff --git a/crates/block-producer/src/fee_collector/transaction.rs b/crates/block-producer/src/fee_collector/transaction.rs
+index 0b6ec4e..a77656c 100644
+--- a/crates/block-producer/src/fee_collector/transaction.rs
++++ b/crates/block-producer/src/fee_collector/transaction.rs
+@@ -285,6 +285,13 @@ impl DataStore for FeeCollectorDataStore<'_> {
+         async move { Ok(Vec::new()) }
+     }
+
++    async fn get_mast_forest(
++        &self,
++        procedure_root: ProcedureRoot,
++    ) -> Result<Option<LoadedMastForest>, DataStoreError> {
++        Ok(self.get(&procedure_root.as_word()))
++    }
++
+     fn get_note_script(
+         &self,
+         _script_root: NoteScriptRoot,
+diff --git a/crates/db/src/sqlite/codec.rs b/crates/db/src/sqlite/codec.rs
+index d3845ae..319dd3b 100644
+--- a/crates/db/src/sqlite/codec.rs
++++ b/crates/db/src/sqlite/codec.rs
+@@ -371,8 +371,6 @@ macro_rules! impl_protobuf_codec {
+ impl_raw_blob_codec!(
+     miden_protocol::account::AccountId,
+     miden_protocol::account::StorageMapKey,
+-    miden_protocol::note::NoteId,
+-    miden_protocol::note::Nullifier,
+     miden_protocol::Word,
+ );
+
+@@ -392,6 +390,30 @@ impl FromSqlValue for TransactionId {
+     }
+ }
+
++impl ToSqlValue for miden_protocol::note::NoteId {
++    fn to_sql_value(&self) -> DbValue {
++        self.as_word().to_sql_value()
++    }
++}
++
++impl FromSqlValue for miden_protocol::note::NoteId {
++    fn from_sql_value(value: DbValueRef<'_>) -> Result<Self, DatabaseError> {
++        Word::from_sql_value(value).map(miden_protocol::note::NoteId::from_raw)
++    }
++}
++
++impl ToSqlValue for miden_protocol::note::Nullifier {
++    fn to_sql_value(&self) -> DbValue {
++        self.as_word().to_sql_value()
++    }
++}
++
++impl FromSqlValue for miden_protocol::note::Nullifier {
++    fn from_sql_value(value: DbValueRef<'_>) -> Result<Self, DatabaseError> {
++        Word::from_sql_value(value).map(miden_protocol::note::Nullifier::from_raw)
++    }
++}
++
+ impl_protobuf_codec!(
+     miden_protocol::block::BlockHeader,
+     miden_protocol::block::SignedBlock,
+diff --git a/crates/store/src/db/queries/select_nullifiers_paged/mod.rs b/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
+index a182947..beb0c39 100644
+--- a/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
++++ b/crates/store/src/db/queries/select_nullifiers_paged/mod.rs
+@@ -34,7 +34,7 @@ impl Paginated for NullifiersPaged {
+         let limit = i64::try_from(self.page_size.get() + 1).expect("page size fits within i64");
+
+         let nullifiers =
+-            tx.query(SQL, &[&limit, &key_cursor(next.as_ref())], nullifier_info_from_row)?;
++            tx.query(SQL, &[&limit, &key_cursor(next.map(|n|n.as_word()).as_ref())], nullifier_info_from_row)?;
+
+         Ok(Page::from_overflow(nullifiers, self.page_size, |info| Some(info.nullifier)))
+     }

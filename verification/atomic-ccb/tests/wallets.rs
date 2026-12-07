@@ -6,7 +6,9 @@ mod support;
 use std::{path::Path, sync::Arc};
 
 use anyhow::{Context, Result};
-use drex_atomic_ccb::cash::{check_cash_note, check_issuer_key, same_details};
+use drex_atomic_ccb::cash::{
+    attach_issuer_to_mint, check_cash_note, check_issuer_key, same_details,
+};
 use drex_atomic_ccb::loan::{open_reserve, private_brl_note};
 use drex_ccb_runner::ledger::sealed;
 use drex_ccb_runner::reserve::ReserveVerifier;
@@ -179,6 +181,7 @@ async fn wallet_requests_mint_fund_settle_and_claim_through_sdk_clients() -> Res
         .serial_number(rand::random())
         .build()?
         .into();
+    let minted = attach_issuer_to_mint(&minted, &faucet)?;
     let request = seed_request(vec![], vec![], std::slice::from_ref(&minted), brl_faucet())?;
     let mint = brl_issuer.submit(&rpc, request).await?;
     let minted = sealed(&mint, &minted)?;

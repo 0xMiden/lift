@@ -106,52 +106,22 @@ for role in $parties; do
     uid=$((uid + 1))
 done
 
-# A fund is not told who borrows: the originator sends it a loan without the borrower's account,
-# and only once the borrower accepted. So neither what a fund's API shows nor what it saved of
-# its loans holds that account. The borrower's own saved loans are the control: they do, as
-# soon as it has one. A fund's list of contacts does not name the borrower either.
+# Read the offer, state and contacts independently of the desk application. A collecting
+# holder may see the sender of its repayment. The original offer remains anonymous.
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 state_of() {
     "$@" exec -T "credit-$role" drex-credit-role call --state "/var/lib/lift/credit-roles/$role" GET /state
 }
 role=borrower
-borrower=$(state_of "$@" | sed -n 's/.*"roles":{"borrower":{"account":"0x\([0-9a-f]*\)".*/\1/p')
-test "${#borrower}" = 30
-check_loans=$(cat <<'SH'
-role=$1
-borrower=$2
-# the loans are the "party" part of what the role saved
-loans=$(sed -n 's/.*"party":\(.*\),"processed":.*/\1/p' "/var/lib/lift/credit-roles/$role/role-state.json" 2>/dev/null || true)
-held=no
-if printf '%s' "$loans" | grep -q -i "$borrower"; then held=yes; fi
-if [ "$role" = borrower ]; then
-    # nothing to compare with before the first loan
-    if [ -n "$loans" ] && [ "$loans" != '[]' ] && [ "$held" != yes ]; then
-        echo "the control failed: the borrower's saved loans do not hold its account" >&2
-        exit 1
-    fi
-elif [ "$held" = yes ]; then
-    echo "the $role's saved loans hold the borrower's account" >&2
-    exit 1
-fi
-SH
-)
+borrower=$(state_of "$@" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).roles.borrower.account)')
 for role in creditor investor; do
-    if state_of "$@" | grep -q -i "$borrower"; then
-        echo "the $role's API shows the borrower's account" >&2
-        exit 1
-    fi
-    if state_of "$@" | grep -q -e '"borrower":"0x' -e '"accepted":'; then
-        echo "the $role's API shows a borrower or an acceptance" >&2
-        exit 1
-    fi
-    "$@" exec -T "credit-$role" sh -ec "$check_loans" sh "$role" "$borrower"
-    if "$@" exec -T "credit-$role" grep -q -i "$borrower" "/var/lib/lift/credit-roles/$role/peers.json"; then
-        echo "the $role's contacts hold the borrower's account" >&2
-        exit 1
-    fi
-    printf '%s keeps and shows no account of the borrower in its loans or its contacts\n' "$role"
+    state_of "$@" | node "$here/offer-privacy.mjs" "$role" "$borrower" api
+    "$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/role-state.json" |
+        node "$here/offer-privacy.mjs" "$role" "$borrower" saved
+    "$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/peers.json" |
+        node "$here/offer-privacy.mjs" "$role" "$borrower" contacts
+    printf '%s verified private offers and repayment disclosure\n' "$role"
 done
-"$@" exec -T credit-borrower sh -ec "$check_loans" sh borrower "$borrower"
 
 # A desk mounts its backend's token and nothing else, and no other backend is on its network.
 check_desk=$(cat <<'SH'

@@ -1,361 +1,393 @@
-//! `credit_issuance_and_repayment`: issuance of the bond NFT against the principal, and
-//! repayment of the principal plus interest against burning the bond.
-
-use anyhow::{Context, Result, bail, ensure};
+//! Borrower authorization and creditor escrow settle together at the signing SCD faucet.
+use anyhow::{Context, Result, ensure};
 use drex_credit::{
-    faucets::{create_nft_faucet, is_burned},
-    terms::CreditTerms,
+    faucets::bond_status,
+    issuance::{Proposal, burn_note},
+    sale::BondSale,
+    tracker::{Tracker, Whereabouts},
 };
-use miden_protocol::{
-    account::AccountType,
-    asset::{Asset, AssetAmount},
-    crypto::ecdh::ecgfp5::SecretKey,
-    transaction::RawOutputNote,
-};
-use miden_standards::note::{EncryptedAssetsIssuerKey, NetworkNoteExt};
-use tokio::time::{Instant, sleep};
+use miden_protocol::{account::AccountType, asset::AssetAmount, crypto::ecdh::ecgfp5::SecretKey};
+use miden_standards::note::EncryptedAssetsIssuerKey;
 
 use super::{
-    NETWORK_TIMEOUT, Net, POLL, Stablecoin, balance, check, consume_request, non_fee_outputs,
-    send_request,
+    Net, Stablecoin, balance, check, check_ledger, consume_request, follow, issuance::scd_account,
+    non_fee_outputs, sealed_by,
 };
 
-const PRINCIPAL: u64 = 1000;
-const INTEREST_PERCENT: u8 = 5;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Issue,
+    Reclaim,
+    Sale,
+}
 
-pub(super) async fn run(net: &mut Net) -> Result<()> {
-    // SETUP: private wallets, the stablecoin and the network faucet of the bond
-    // --------------------------------------------------------------------------------------------
-
+pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
+    let first = net.tip().await?.as_u32();
+    let key = SecretKey::with_rng(&mut rand::rng());
+    let mut scd = net
+        .party(
+            "scd",
+            &scd_account(EncryptedAssetsIssuerKey::new(key.public_key()))?,
+        )
+        .await?;
     let issuer = net.wallet("issuer", AccountType::Private).await?;
-    let mut originator = net.wallet("originator", AccountType::Private).await?;
-    let mut creditor = net.wallet("creditor", AccountType::Private).await?;
+    let mut fund = net.wallet("creditor", AccountType::Private).await?;
+    let mut buyer = net.wallet("investor", AccountType::Private).await?;
     let mut borrower = net.wallet("borrower", AccountType::Private).await?;
     let fees = net
-        .fund(&[issuer.id, originator.id, creditor.id, borrower.id])
+        .fund(&[issuer.id, scd.id, fund.id, borrower.id, buyer.id])
         .await?;
-    let [issuer_fees, originator_fees, creditor_fees, borrower_fees] = fees.as_slice() else {
-        bail!("the distributor must fund four wallets");
+    let [issuer_fee, scd_fee, fund_fee, borrower_fee, buyer_fee] = fees.as_slice() else {
+        anyhow::bail!("expected fee funding for five accounts");
     };
-    let mut stablecoin = Stablecoin::deploy(net, issuer, issuer_fees.clone()).await?;
-    let stablecoin_id = stablecoin.asset_id();
-
-    net.claim(
-        "originator-claims-fees",
-        &mut originator,
-        std::slice::from_ref(originator_fees),
-    )
-    .await?;
-    // The faucet encrypts the details of private notes holding the bond to the originator's key.
-    // This scenario does not read them: `bond-tracking` does.
-    let originator_key = SecretKey::with_rng(&mut rand::rng());
-    let nft_faucet = create_nft_faucet(
-        rand::random(),
-        originator.id,
-        EncryptedAssetsIssuerKey::new(originator_key.public_key()),
-        net.fee_faucet,
-    )?;
-    let nft_faucet_id = net
-        .deploy_network_account("nft-faucet", &mut originator, nft_faucet)
-        .await?;
-
-    let terms = CreditTerms {
-        originator_id: originator.id,
-        nft_faucet_id,
-        stablecoin_faucet_id: stablecoin.faucet_id,
-        borrower_id: borrower.id,
-        creditor_id: creditor.id,
-        principal: AssetAmount::new(PRINCIPAL)?,
-        interest_percent: INTEREST_PERCENT,
+    let mut cash = Stablecoin::deploy(net, issuer, issuer_fee.clone()).await?;
+    let mut money = Tracker::new(cash.faucet_id, first);
+    let mut bonds = Tracker::new(scd.id, first);
+    for id in [fund.id, buyer.id] {
+        bonds.know(id);
+    }
+    let id = rand::random();
+    let terms = Proposal {
+        id,
+        faucet: scd.id,
+        borrower: borrower.id,
+        cash: cash.faucet_id,
+        principal: AssetAmount::new(1000)?,
+        interest_percent: 5,
         salt: rand::random(),
+        private_seed: rand::random(),
     };
-    let repayment_amount = terms.repayment_amount()?;
-    let bond = Asset::from(terms.bond());
-
-    // The creditor holds the principal and the borrower holds the interest upfront, so it can
-    // repay the full amount after receiving the principal.
-    let principal = stablecoin
-        .mint(net, "mint-principal", creditor.id, PRINCIPAL)
-        .await?;
-    let interest = stablecoin
-        .mint(
-            net,
-            "mint-interest",
-            borrower.id,
-            terms.interest()?.as_u64(),
-        )
-        .await?;
+    let asset = cash.asset_id();
+    let principal = terms.principal.as_u64();
+    let repayment = terms.repayment_amount()?;
+    let interest = repayment.as_u64() - principal;
+    let purchase = 900;
     net.claim(
-        "creditor-claims-fees-and-principal",
-        &mut creditor,
-        &[creditor_fees.clone(), principal],
+        "scd-deploys-faucet",
+        &mut scd,
+        std::slice::from_ref(scd_fee),
     )
     .await?;
+    let capital = cash.mint(net, "mint-principal", fund.id, principal).await?;
     net.claim(
-        "borrower-claims-fees-and-interest",
+        "fund-receives-principal",
+        &mut fund,
+        &[fund_fee.clone(), capital],
+    )
+    .await?;
+    let interest_note = cash
+        .mint(net, "mint-interest", borrower.id, interest)
+        .await?;
+    net.claim(
+        "borrower-receives-interest",
         &mut borrower,
-        &[borrower_fees.clone(), interest],
+        &[borrower_fee.clone(), interest_note],
     )
     .await?;
-    check(
-        "creditor holds the principal",
-        balance(&creditor, stablecoin_id).await?,
-        terms.principal,
-    )?;
-    check(
-        "borrower holds the interest",
-        balance(&borrower, stablecoin_id).await?,
-        terms.interest()?,
-    )?;
+    let mut capital = vec![buyer_fee.clone()];
+    if outcome == Outcome::Sale {
+        capital.push(
+            cash.mint(net, "mint-purchase-price", buyer.id, purchase)
+                .await?,
+        );
+    }
+    net.claim("fund-buyer", &mut buyer, &capital).await?;
 
-    // STEP 1: the parties agree on the terms off-chain
-    // --------------------------------------------------------------------------------------------
-
-    // The originator and the borrower hold the terms. The creditor gets them without the
-    // borrower's account and without the salt: the amounts, the bond, and the recipient of the
-    // loan note it will pay the principal into, whose target is behind a commitment. From here
-    // on the creditor uses only these.
-    let funding = terms.bond_terms();
-    // the creditor derives the ID of the issue note it will watch the chain for
-    let issue_note = funding.issue_note()?;
-    let issue_id = issue_note.id();
-    check(
-        "creditor derives the originator's issue note",
-        issue_id,
-        terms.issue_note()?.id(),
-    )?;
-
-    // STEP 2: the credit originator issues a public MINT note to the network faucet
-    // --------------------------------------------------------------------------------------------
-
-    let mint_note = terms.mint_note(&terms.issue_note()?)?;
-    let request = send_request(
-        std::slice::from_ref(&mint_note),
-        originator.id,
-        &[nft_faucet_id],
-    )?;
-    let sent = net
-        .submit("originator-sends-mint-note", &mut originator, request)
-        .await?;
-    net.verify_private_update(&originator, sent.block).await?;
-
-    // STEP 3: the network faucet consumes the MINT note, creating the private issue SWAP note
-    // --------------------------------------------------------------------------------------------
-
-    let (_, minted_at) = net
-        .network_transaction(
-            "faucet-mints-bond-into-issue-note",
-            &mint_note,
-            nft_faucet_id,
-            sent.block,
-        )
-        .await?;
-
-    // STEP 4: the creditor sees the issue note on-chain and consumes it
-    // --------------------------------------------------------------------------------------------
-
-    // The chain holds no details of the private note. The creditor asks for the ID it derived
-    // and provides its own copy of the note.
-    let deadline = Instant::now() + NETWORK_TIMEOUT;
-    let published = loop {
-        match net.rpc().get_note_by_id(issue_id).await {
-            Ok(note) => break note,
-            Err(error) => ensure!(
-                Instant::now() < deadline,
-                "the issue note {issue_id} is not on-chain: {error}"
-            ),
-        }
-        sleep(POLL).await;
-    };
-    ensure!(
-        published.metadata().is_private() && published.metadata() == issue_note.metadata(),
-        "the faucet must create exactly the private issue note"
-    );
-    check(
-        "issue note is committed in the faucet's block",
-        published.inclusion_proof().location().block_num(),
-        minted_at,
-    )?;
-
-    // Filling the note creates the loan note for the RECIPIENT in the issue note's storage.
-    // The loan note holds the stablecoin, whose policy encrypts what the RECIPIENT hashes to
-    // the issuer, so the transaction provides the recipient. The creditor built it from the
-    // serial number and the commitment it was told: it names no account.
-    let expected_loan = funding.loan_note_from(creditor.id)?;
-    let input = net.input(&mut creditor, &issue_note).await?;
-    let request = consume_request(
-        vec![input],
-        std::slice::from_ref(&issue_note),
-        creditor.id,
-        &[],
-        vec![expected_loan.clone()],
-    )?;
-    let filled = net
-        .submit("creditor-fills-issue-note", &mut creditor, request)
-        .await?;
-    net.verify_private_update(&creditor, filled.block).await?;
-
-    // the chain only commits to the creditor's state, so the creditor checks its own copy
-    check(
-        "creditor holds the bond",
-        creditor.account().await?.vault().get(bond.id()),
-        Some(bond),
-    )?;
-    check(
-        "creditor paid the principal",
-        balance(&creditor, stablecoin_id).await?,
-        AssetAmount::ZERO,
-    )?;
-
-    // STEP 5: the payback is a private loan note paying the principal to the agreed RECIPIENT
-    // --------------------------------------------------------------------------------------------
-
-    let [loan_header] = non_fee_outputs(&filled.result)[..] else {
-        bail!("filling the issue note must create exactly the loan note");
-    };
-    ensure!(
-        loan_header.metadata().is_private()
-            && loan_header.header().details_commitment() == funding.loan_details_commitment()?
-            && loan_header.metadata().tag() == funding.loan_tag,
-        "the loan note must be the private note for the agreed RECIPIENT"
-    );
-
-    // The borrower derives the loan note from the terms, finds it on-chain and consumes it,
-    // opening the commitment to its own account.
-    check(
-        "the creditor's loan note is the one the borrower expects",
-        expected_loan.id(),
-        terms.expected_loan_note()?.id(),
-    )?;
-    let (loan_note, loan_block) = net
-        .watch_for("borrower-finds-loan-note", &expected_loan, sent.block)
-        .await?;
-    check("loan note ID", loan_note.id(), loan_header.id())?;
-    check("loan note block", loan_block, filled.block)?;
-    ensure!(
-        terms
-            .loan_note(loan_header.metadata())?
-            .details_commitment()
-            == loan_note.details_commitment(),
-        "the loan note differs from the terms"
-    );
-
-    let consumed = net
-        .claim_opening(
-            "borrower-consumes-loan-note",
+    let mint = net
+        .post_loan_note(
+            "authorize-loan",
+            id,
             &mut borrower,
-            std::slice::from_ref(&loan_note),
-            vec![terms.loan_opening()],
+            &terms.mint_request(rand::random())?,
         )
         .await?;
-    net.verify_private_update(&borrower, consumed.block).await?;
-    check(
-        "borrower holds principal plus interest",
-        balance(&borrower, stablecoin_id).await?,
-        repayment_amount,
-    )?;
-
-    // STEP 6: the borrower repays the loan with a private repayment SWAP note
-    // --------------------------------------------------------------------------------------------
-
-    let expected_repayment = terms.repayment_note()?;
-    let request = send_request(std::slice::from_ref(&expected_repayment), borrower.id, &[])?;
-    let repaid = net
-        .submit("borrower-sends-repayment-note", &mut borrower, request)
+    let offer = terms.offer(fund.id, &mint)?;
+    offer.validate(scd.id, cash.faucet_id)?;
+    let escrow_serial = rand::random();
+    let escrow = net
+        .post_loan_note("fund-loan", id, &mut fund, &offer.escrow(escrow_serial)?)
         .await?;
-    net.verify_private_update(&borrower, repaid.block).await?;
-    check(
-        "borrower paid principal plus interest",
-        balance(&borrower, stablecoin_id).await?,
-        AssetAmount::ZERO,
-    )?;
-
-    // STEP 7: the creditor sees the repayment note on-chain and consumes it
-    // --------------------------------------------------------------------------------------------
-
-    // The creditor derived what the repayment note holds and asks for, and was not told who
-    // repays. It recognizes the note by its contents and reads the sender from the chain.
-    let (repayment_note, repayment_block) = net
-        .watch_for_contents(
-            "creditor-finds-repayment-note",
-            &funding.repayment_note_from(creditor.id)?,
-            filled.block,
-        )
-        .await?;
-    check(
-        "creditor found the borrower's repayment note",
-        repayment_note.id(),
-        super::sealed_by(&expected_repayment, &repaid.result)?.id(),
-    )?;
-    check("repayment note block", repayment_block, repaid.block)?;
-
-    // Creating the BURN network note asks the faucet for its fee, so the faucet is a foreign
-    // account of this transaction.
-    let burn_note = funding.burn_note_by(creditor.id)?;
-    let input = net.input(&mut creditor, &repayment_note).await?;
-    let request = consume_request(
-        vec![input],
-        std::slice::from_ref(&repayment_note),
-        creditor.id,
-        &[nft_faucet_id],
-        vec![burn_note.clone()],
-    )?;
-    let redeemed = net
-        .submit("creditor-fills-repayment-note", &mut creditor, request)
-        .await?;
-    net.verify_private_update(&creditor, redeemed.block).await?;
-
-    check(
-        "creditor no longer holds the bond",
-        creditor.account().await?.vault().get(bond.id()),
-        None,
-    )?;
-    check(
-        "creditor holds principal plus interest",
-        balance(&creditor, stablecoin_id).await?,
-        repayment_amount,
-    )?;
-
-    // STEP 8: the consumption created a public BURN note for the faucet carrying the bond
-    // --------------------------------------------------------------------------------------------
-
-    let [RawOutputNote::Full(created_burn)] = non_fee_outputs(&redeemed.result)[..] else {
-        bail!("filling the repayment note must create exactly the full BURN note");
-    };
     ensure!(
-        created_burn == &burn_note,
-        "the BURN note differs from the terms"
+        escrow.has_attachments(),
+        "escrow lacks the stablecoin issuer attachment"
     );
-    ensure!(
-        burn_note.is_network_note(),
-        "the BURN note must be a network note"
-    );
-    let published = net
-        .rpc()
-        .get_note_by_id(burn_note.id())
-        .await
-        .context("the BURN note is not on-chain")?;
-    check(
-        "BURN note is committed in the creditor's block",
-        published.inclusion_proof().location().block_num(),
-        redeemed.block,
-    )?;
-
-    // STEP 9: the network faucet consumes the BURN note
-    // --------------------------------------------------------------------------------------------
-
-    net.network_transaction(
-        "faucet-burns-bond",
-        &burn_note,
-        nft_faucet_id,
-        redeemed.block,
+    let bond = offer.bond();
+    let item = bond.to_value_word();
+    let fund_note = offer.bond_note(escrow_serial);
+    bonds.expect(&fund_note);
+    let wallets = [
+        ("scd", &scd),
+        ("fund", &fund),
+        ("borrower", &borrower),
+        ("buyer", &buyer),
+    ];
+    check_ledger(
+        net,
+        &cash,
+        &mut money,
+        net.tip().await?,
+        &wallets,
+        principal,
     )
     .await?;
-    let nft_faucet = net.public_account(nft_faucet_id).await?;
+    let before = balance(&scd, asset).await?;
+    let start = first.into();
+
+    if outcome == Outcome::Reclaim {
+        net.take_credit_note("cancel-request", id, &mut borrower, &mint, &[])
+            .await?;
+        ensure!(
+            net.issued_loan(&mint, &terms, start).await?.is_none(),
+            "cancelled request produced a loan"
+        );
+        let spent = net
+            .take_credit_note("reclaim-escrow", id, &mut fund, &escrow, &[])
+            .await?;
+        check(
+            "reclaimed principal",
+            balance(&fund, asset).await?,
+            terms.principal,
+        )?;
+        check(
+            "reclaim leaves the bond unissued",
+            bond_status(&net.public_account(scd.id).await?, item)?,
+            "not issued",
+        )?;
+        return check_ledger(
+            net,
+            &cash,
+            &mut money,
+            spent.block,
+            &[
+                ("scd", &scd),
+                ("fund", &fund),
+                ("borrower", &borrower),
+                ("buyer", &buyer),
+            ],
+            0,
+        )
+        .await;
+    }
+
+    for (note, reason) in [
+        (
+            &mint,
+            "MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note",
+        ),
+        (
+            &escrow,
+            "ESCROW note must be consumed together with its sibling note and no other note",
+        ),
+    ] {
+        let input = net.input(&mut scd, note).await?;
+        let request =
+            consume_request(vec![input], std::slice::from_ref(note), scd.id, &[], vec![])?;
+        net.rejected("single-input-issuance", &mut scd, request, reason)
+            .await?;
+    }
+    if outcome == Outcome::Issue {
+        let other_terms = Proposal {
+            id: rand::random(),
+            salt: rand::random(),
+            private_seed: rand::random(),
+            ..terms
+        };
+        let other = net
+            .post_loan_note(
+                "authorize-other-loan",
+                other_terms.id,
+                &mut borrower,
+                &other_terms.mint_request(rand::random())?,
+            )
+            .await?;
+        let notes = [other.clone(), escrow.clone()];
+        let inputs = vec![
+            net.input(&mut scd, &other).await?,
+            net.input(&mut scd, &escrow).await?,
+        ];
+        let request = consume_request(
+            inputs,
+            &notes,
+            scd.id,
+            &[],
+            vec![other_terms.loan_note(&other)?],
+        )?;
+        net.rejected(
+            "mismatched-escrow",
+            &mut scd,
+            request,
+            "the first input note does not have the storage commitment the ESCROW note commits to",
+        )
+        .await?;
+        net.take_credit_note(
+            "cancel-other-request",
+            other_terms.id,
+            &mut borrower,
+            &other,
+            &[],
+        )
+        .await?;
+    }
+    let issued = net
+        .issue_credit(&mut scd, &terms, &offer, &mint, &escrow)
+        .await?;
     check(
-        "bond is burned",
-        is_burned(&nft_faucet, terms.bond_commitment())?,
-        true,
+        "signed faucet balance after issuing",
+        balance(&scd, asset).await?,
+        before,
     )?;
+    check(
+        "on-chain NFT issuance",
+        bond_status(&net.public_account(scd.id).await?, item)?,
+        "issued",
+    )?;
+    check(
+        "replayed Issue",
+        net.issue_credit(&mut scd, &terms, &offer, &mint, &escrow)
+            .await?
+            .result
+            .id(),
+        issued.result.id(),
+    )?;
+    check_ledger(
+        net,
+        &cash,
+        &mut money,
+        issued.block,
+        &[
+            ("scd", &scd),
+            ("fund", &fund),
+            ("borrower", &borrower),
+            ("buyer", &buyer),
+        ],
+        principal,
+    )
+    .await?;
+    let loan = net
+        .issued_loan(&mint, &terms, start)
+        .await?
+        .context("no payment in the mint-request spend")?;
+    ensure!(loan.has_attachments(), "loan has no stablecoin attachment");
+    net.take_credit_note("take-loan", id, &mut borrower, &loan, &[])
+        .await?;
+    let claimed = net
+        .take_credit_note("claim-bond", id, &mut fund, &fund_note, &[])
+        .await?;
+    follow(net, &mut bonds, &key, claimed.block).await?;
+    check(
+        "initial bond holder",
+        bonds.whereabouts(item),
+        Whereabouts::Held(fund.id),
+    )?;
+    check(
+        "borrower receives exact principal",
+        balance(&borrower, asset).await?,
+        repayment,
+    )?;
+    let swap = net
+        .post_loan_note("repay", id, &mut borrower, &terms.repayment(&mint)?)
+        .await?;
+
+    if outcome == Outcome::Sale {
+        let sale = BondSale {
+            seller_id: fund.id,
+            buyer_id: buyer.id,
+            bond,
+            stablecoin_faucet_id: cash.faucet_id,
+            price: AssetAmount::new(purchase)?,
+            salt: rand::random(),
+        };
+        let listing = net
+            .post_loan_note("offer-sale", id, &mut fund, &sale.sale_note()?)
+            .await?;
+        follow(net, &mut bonds, &key, net.tip().await?).await?;
+        ensure!(
+            matches!(bonds.whereabouts(item), Whereabouts::InNote(_)),
+            "SCD must wait while the bond is for sale"
+        );
+        let price_note = sale.expected_payment_note()?;
+        let bought = net
+            .take_credit_note(
+                "buy-bond",
+                id,
+                &mut buyer,
+                &listing,
+                std::slice::from_ref(&price_note),
+            )
+            .await?;
+        follow(net, &mut bonds, &key, bought.block).await?;
+        let proceeds = sealed_by(&price_note, &bought.result)?;
+        net.take_credit_note("claim-sale-price", id, &mut fund, &proceeds, &[])
+            .await?;
+    }
+    let holder = if outcome == Outcome::Sale {
+        &mut buyer
+    } else {
+        &mut fund
+    };
+    check(
+        "SCD delivers to the settled holder",
+        bonds.whereabouts(item),
+        Whereabouts::Held(holder.id),
+    )?;
+    check(
+        "holder learns the repayment sender",
+        swap.metadata().sender(),
+        terms.borrower,
+    )?;
+    offer.validate_repayment(&swap, terms.burn_serial())?;
+    let burn = burn_note(holder.id, bond, terms.burn_serial())?;
+    let collected = net
+        .take_credit_note(
+            "accept-repayment",
+            id,
+            holder,
+            &swap,
+            std::slice::from_ref(&burn),
+        )
+        .await?;
+    check(
+        "holder collects principal and interest",
+        balance(holder, asset).await?,
+        repayment,
+    )?;
+    ensure!(
+        non_fee_outputs(&collected.result).len() == 1
+            && sealed_by(&burn, &collected.result)? == burn,
+        "collection must return the bond in the agreed public BURN note"
+    );
+    let burned = net
+        .take_credit_note("burn-bond", id, &mut scd, &burn, &[])
+        .await?;
+    check(
+        "faucet burned the NFT",
+        bond_status(&net.public_account(scd.id).await?, item)?,
+        "burned",
+    )?;
+    check(
+        "borrower paid the agreed amount",
+        balance(&borrower, asset).await?,
+        AssetAmount::ZERO,
+    )?;
+    follow(net, &mut bonds, &key, burned.block).await?;
+    check(
+        "SCD tracked the bond to burn",
+        bonds.whereabouts(item),
+        Whereabouts::Burned,
+    )?;
+    check_ledger(
+        net,
+        &cash,
+        &mut money,
+        burned.block,
+        &[
+            ("scd", &scd),
+            ("fund", &fund),
+            ("borrower", &borrower),
+            ("buyer", &buyer),
+        ],
+        0,
+    )
+    .await?;
     Ok(())
 }

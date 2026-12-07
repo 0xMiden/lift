@@ -2,7 +2,7 @@
 # Run with the same Compose command, project and files as credit-roles-up.
 #
 # Drives every role's API with that role's own token through the protocol test's scenarios and
-# a secondary sale, restarts three backends in the middle of a loan and continues it, and shows
+# a secondary sale, restarts four backends after funding and before issuance and continues it, and shows
 # that the backends reject messages a role may not send.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,9 +25,29 @@ drive() {
 
 drive setup tracking bond-open
 
+# Resend the exact acknowledged escrow envelope through the sender's ordinary outbox.
+processed() {
+    "$@" exec -T credit-originator cat /var/lib/lift/credit-roles/originator/role-state.json |
+        node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0)).processed))'
+}
+before=$(processed "$@")
+"$@" exec -T credit-creditor sh -ec '
+    dir=/var/lib/lift/credit-roles/creditor/outbox
+    sent=$(ls -t "$dir"/originator-*.sent | head -1)
+    test -n "$sent"
+    replay="${sent%.sent}.env"
+    cp "$sent" "$replay"
+    for n in $(seq 1 90); do
+        if [ ! -e "$replay" ]; then test -f "$sent" && test ! -e "${sent%.sent}.rejected"; exit; fi
+        sleep 1
+    done
+    exit 1'
+test "$(processed "$@")" = "$before"
+echo "passed: duplicate escrow acknowledged once"
+
 echo "== restart: the borrower's, the originator's and the issuer's backends, in the middle of a loan =="
-"$@" restart credit-borrower credit-originator credit-authority
-"$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-authority
+"$@" restart credit-borrower credit-originator credit-creditor credit-authority
+"$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-borrower credit-originator credit-creditor credit-authority
 drive bond-close
 
 echo "== forgery: a backend rejects a message its sender may not send, and a fund and the borrower have no channel =="
@@ -38,5 +58,5 @@ for role in holder investor creditor borrower; do
     "$@" exec -T "credit-$role" drex-credit-role check-forgery "$role" --state "/var/lib/lift/credit-roles/$role"
 done
 
-drive sale confiscation
+drive reclaim sale confiscation
 echo "passed: all stages"

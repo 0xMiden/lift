@@ -262,9 +262,7 @@ def legacy_images(demo, ref):
                           stderr=subprocess.DEVNULL).returncode == 0 for image in images.values()):
         return images
     source = demo.work / "legacy-source"
-    source.mkdir()
-    archive = run(["git", "archive", ref])
-    run(["tar", "-x", "-C", str(source)], data=archive)
+    run(["sh", "verification/roles/checkout-revision.sh", ref, str(source)])
     for role, image in images.items():
         run(["docker", "build", "-f", str(source / "Dockerfile.roles"), "--target", role, "-t", image, str(source)],
             timeout=1200)

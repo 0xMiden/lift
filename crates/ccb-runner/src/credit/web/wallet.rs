@@ -10,7 +10,6 @@ use anyhow::{Context, Result, ensure};
 use drex_credit::faucets::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
 };
-use miden_client::transaction::TransactionRequest;
 use miden_protocol::{
     account::{Account, AccountId},
     asset::{AssetId, FungibleAsset},
@@ -20,7 +19,7 @@ use miden_protocol::{
 use serde::Serialize;
 
 use super::{
-    super::{Net, Receipt, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
+    super::{Net, balance, consume_request, is_rejection, p2id, sealed_by, send_request},
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
     views::{LoanView, PartyView},
@@ -103,19 +102,6 @@ pub(super) async fn pay(
         Err(error) => Err(rejection(net, label, actor.id, &error)),
         Ok(receipt) => Ok((sealed_by(&note, &receipt.result)?, receipt.block)),
     })
-}
-
-/// Execute, prove and submit a transaction of `actor`. A transaction the chain's rules do not
-/// let execute, such as one that moves frozen stablecoins or one of a blocked account, is
-/// recorded and comes back as a rejection: nothing was submitted.
-pub(super) async fn submit(
-    net: &mut Net,
-    actor: &mut Actor,
-    label: &str,
-    request: TransactionRequest,
-) -> Result<Result<Receipt, Done>> {
-    let attempted = net.attempt(label, actor, request).await?;
-    Ok(attempted.map_err(|error| rejection(net, label, actor.id, &error)))
 }
 
 /// Consume notes whose details the wallet holds.

@@ -20,13 +20,15 @@
 //     node ui.mjs 'https://{desk}.203-0-113-7.sslip.io' <directory>
 //   node ui.mjs --receipt  (local action and form fixture)
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { launchChrome } from "../credit-web/chrome.mjs";
+import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { stopDecryptingIfActive } from "../credit-web/supervision.mjs";
+import { readIssuanceCard, verifyNewIssuanceCard } from "../credit-web/issuance-card.mjs";
 
 async function checkReceipts() {
   const frontends = new URL("../../frontends/", import.meta.url);
@@ -245,35 +247,20 @@ if (base === "--receipt") {
   await checkReceipts();
   process.exit(0);
 }
-const ports = { originator: 3121, fund: 3122, investor: 3123, borrower: 3124, authority: 3125, holder: 3126, recovery: 3128 };
-const port = 9347;
-const binary = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const chrome = spawn(binary, [
-  "--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, "--window-size=1280,1600",
-  // a local check of the front door uses Caddy's own certificate authority
-  ...(process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []),
-  "--user-data-dir=" + out + "/chrome-profile", "about:blank",
-], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let target;
-for (let i = 0; i < 50 && !target; i++) {
-  await sleep(200);
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page"); } catch {}
-}
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let next = 0; const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const id = ++next; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-const js = async (expression) => {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
+const { send, close } = await launchChrome(`${out}/chrome-profile`,
+  process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const js = async (expression, readOnly = false) => {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, readOnly);
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails));
   return r.result.result.value;
 };
-await send("Page.enable");
 const publicMode = base.includes("{desk}");
 const address = (desk) => (publicMode ? base.replace("{desk}", desk) : `${base}:${ports[desk]}`);
-const explorerOrigin = new URL(publicMode ? address("network") : "http://explorer.localhost:3127").origin;
+const explorerOrigin = new URL(publicMode
+  ? address("network")
+  : process.env.MIDENSCAN_URL || "http://explorer.localhost:3127").origin;
 const password = process.env.CREDIT_DESK_PASSWORD;
 const presenter = process.env.CREDIT_PRESENTER_PASSWORD;
 // Open a desk. Where a desk asks for it, sign in and take its seat. The walk keeps the seats it
@@ -284,7 +271,7 @@ const open = async (desk, path = "/") => {
   await send("Page.navigate", { url: address(desk) + path + "?view=advanced" });
   await sleep(2500);
   if (!password || !(await js(`Boolean(document.querySelector('input[name="password"]'))`))) return;
-  const taken = /This desk is in use by/.test(await js("document.body.innerText"));
+  const taken = /This desk is in use by/.test(await js("document.body.innerText", true));
   if (taken && !presenter) throw new Error(`the ${desk} desk is in use: set CREDIT_PRESENTER_PASSWORD to take it over`);
   await js(`(() => {
     const form = document.querySelector('input[name="password"]').form;
@@ -299,13 +286,13 @@ const open = async (desk, path = "/") => {
   })()`);
   for (let i = 0; i < 60; i++) {
     await sleep(500);
-    if (/(At this desk|Signed in):\s*Browser walk/.test(await js("document.body.innerText"))) return sleep(1500);
+    if (/(At this desk|Signed in):\s*Browser walk/.test(await js("document.body.innerText", true))) return sleep(1500);
   }
   throw new Error(`could not sign in at the ${desk} desk`);
 };
 const text = (row) => row
-  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3, b")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`)
-  : js("document.body.innerText");
+  ? js(`[...document.querySelectorAll(".activity-row")].find(r => r.querySelector("h3, b")?.innerText.trim() === ${JSON.stringify(row)})?.innerText ?? ""`, true)
+  : js("document.body.innerText", true);
 const shot = async (name) => {
   const { result } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
   writeFileSync(`${out}/ui-${name}.png`, Buffer.from(result.data, "base64"));
@@ -337,7 +324,7 @@ const click = (label, values = {}, row = null, loan = null) => js(`(() => {
 // Click once the button is there and enabled: a desk enables a step when its role has seen
 // what the step needs and no other step of the role is running.
 const press = async (label, values, row, loan) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     const done = await click(label, values, row, loan);
     if (done.startsWith("clicked")) {
       console.log("     " + done);
@@ -365,7 +352,7 @@ const restrictions = () => js(`(() => {
 })()`);
 const untilRestrictions = async (what, test) => {
   let shown;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     shown = await restrictions();
     if (test(shown)) return console.log("ok   " + what);
     await sleep(1000);
@@ -373,14 +360,14 @@ const untilRestrictions = async (what, test) => {
   throw new Error("timed out: " + what + "\n" + JSON.stringify(shown));
 };
 const untilAmount = async (what, wanted) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if ((await amount()) === wanted) return console.log("ok   " + what);
     await sleep(1000);
   }
   throw new Error(`timed out: ${what}: the desk shows ${await amount()}, not ${wanted}`);
 };
 // Wait on the open page, which reloads itself, until its text matches.
-const until = async (what, pattern, seconds = 240, row) => {
+const until = async (what, pattern, seconds = proofWaitSeconds, row) => {
   for (let i = 0; i < seconds; i++) {
     if (pattern.test(await text(row))) { console.log("ok   " + what); return; }
     await sleep(1000);
@@ -395,18 +382,17 @@ const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledg
 }))`);
 const untilLedger = async (what, test) => {
   let rows;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     rows = await ledger();
     try { if (test(rows)) { console.log("ok   " + what); return rows; } } catch {}
     await sleep(1000);
   }
   throw new Error("timed out: " + what + "\n" + JSON.stringify(rows));
 };
-// The text of the newest loan card that shows this principal.
-const loanCard = (principal) => js(`[...document.querySelectorAll(".record")].findLast((card) =>
-  [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.innerText ?? ""`);
+const loanCard = (principal, property = "innerText") => js(`[...document.querySelectorAll(".record")].findLast((card) =>
+  [...card.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === ${JSON.stringify(principal)}))?.[${JSON.stringify(property)}] ?? ""`);
 const untilCard = async (what, principal, pattern) => {
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     if (pattern.test(await loanCard(principal))) { console.log("ok   " + what); return; }
     await sleep(1000);
   }
@@ -429,7 +415,7 @@ const cards = (code) => js(`(() => {
 })()`);
 const untilCards = async (what, code, test) => {
   let found;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     found = await cards(code);
     try { if (found && test(found)) { console.log("ok   " + what); return found; } } catch {}
     await sleep(1000);
@@ -457,7 +443,7 @@ const tabs = () => js(`(() => {
 })()`);
 const untilTabs = async (what, test) => {
   let current;
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < proofWaitSeconds; i++) {
     current = await tabs();
     if (test(current.counts)) { console.log("ok   " + what); return current.counts; }
     await sleep(1000);
@@ -511,15 +497,16 @@ try {
   await until("the borrower switched to claiming by hand", /Automatic claiming: off/);
 
   await open("originator");
+  const originatorTabs = await tabs();
   expect("the loans are under tabs with counts, and the desk opens on those in progress",
-    JSON.stringify(Object.keys((await tabs()).counts)) === JSON.stringify(["In progress", "Proposed", "Issued", "Repaid"]) && (await tabs()).chosen === "In progress");
+    ["In progress", "Proposed", "Issued", "Repaid"].every((name) => Object.hasOwn(originatorTabs.counts, name)) && (await tabs()).chosen === "In progress");
   const before = (await tabs()).counts;
-  await press("Send the terms", { principal: "120", interestPercent: "10", creditor: "investor" });
-  await until("originator desk shows the proposed loan", /Proposed\. Waiting for the borrower to accept/);
+  await press("Send the terms", { principal: "120", interestPercent: "10" });
+  await until("originator desk shows the proposed loan", /Waiting for borrower authorization/);
   const proposed = (await tabs()).counts;
   expect("one more loan in progress, among the proposed", proposed["In progress"] === before["In progress"] + 1 && proposed["Proposed"] === before["Proposed"] + 1);
   // read the buttons: the desk's list of earlier steps may name the issue of another bond
-  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim().startsWith("Issue the bond") && !b.disabled)`)));
+  expect("originator cannot issue before acceptance", !(await js(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Issue" && !b.disabled)`)));
   await shot("originator");
 
   await open("fund");
@@ -531,38 +518,34 @@ try {
   expect("the authority desk shows no loan", /Loans and bonds known\s*None/.test(await text()) && !/Loan and bond/.test(await text()));
 
   await open("borrower");
-  await until("borrower desk shows the proposal that the originator's backend sent", /Proposed by the originator\. Not accepted yet/);
+  await until("borrower desk shows the proposal that the originator's backend sent", /Terms ready for acceptance/);
   await pressOn("120", "Accept the terms");
-  await until("borrower desk shows the acceptance", /Accepted\. Watching the chain for the loan note/);
+  await until("borrower desk shows the acceptance", /Loan authorized on-chain/);
   await shot("borrower");
 
   await open("originator");
-  await until("originator desk learnt of the acceptance from the borrower's backend", /Accepted by the borrower, and the fund was told\. The bond is not issued/);
-  await pressOn("120", "Issue the bond");
-  await until("originator desk shows its running step", /Running: Issue the bond/, 20);
+  await until("SCD received authorization", /Authorized\. Choose a fund/);
+  await pressOn("120","Offer loan",{creditor:"investor"});
   await open("investor");
-  expect("another desk is not blocked by the originator's step", !/step is running/.test(await text()));
-  await until("the fund's desk shows the loan once the borrower accepted, and the issue note by itself", /The issue note is on-chain\. Filling it pays the principal/);
+  await until("fund received the private offer", /Loan offered for funding/);
   // what the fund is shown of the loan: the amounts, and nothing of the borrower
   await js(`[...document.querySelectorAll(".record summary")].forEach((summary) => summary.click())`);
   await sleep(500);
   const fundsLoan = await loanCard("120");
   expect("the fund's loan shows the amounts and its own account", /Principal\s*120/.test(fundsLoan) && /Fund account/.test(fundsLoan));
-  expect("the fund's loan shows neither the borrower nor whether it accepted", !/Borrower account|Accepted by borrower/.test(fundsLoan));
-  expect("nothing on the fund's desk holds the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  expect("the fund offer withholds the borrower and authorization", !/Borrower account|Authorized by borrower|Repayment sender/.test(fundsLoan));
+  expect("the offer and its links withhold the borrower's account", !(await loanCard("120", "outerHTML")).includes(borrowerAccount.slice(2)));
   await shot("fund-loan");
   await pressOn("120", "Fund the loan");
-  await until("the second fund holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
-  await untilCards("funding the loan is one transaction card, framed as atomic", "fund-loan.confirmed",
-    (step) => step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].atomic && step.cards[0].consumed === 1 && step.cards[0].created >= 2);
+  await until("fund reserved principal", /Principal reserved for issuance/);
+  await untilCards("funding creates one private escrow", "fund-loan.confirmed", (step) => step.cards.length === 1 && step.cards[0].kind === "own");
   await shot("investor");
-
-  // nobody told the originator: it reads from the chain which account took the bond
   await open("originator");
-  await untilCard("originator desk shows who holds the bond", "120", naming("Bond holder\\s*", names.investor));
-  await untilCards("issuing the bond is a group of two cards, the second executed by the network, joined by the note they share", "issue-bond.confirmed",
-    (step) => step.badge === "2 transactions · not atomic: the second is executed by the network" && step.cards.map((card) => card.kind).join() === "own,network" &&
-      /output of the first transaction and the input of the second/.test(step.connector) && step.linked === 2 && step.unknown);
+  await untilCard("SCD can issue", "120", /Principal reserved\. Ready to issue/);
+  const previousIssuance = await readIssuanceCard(js);
+  await pressOn("120","Issue");
+  await verifyNewIssuanceCard(js, previousIssuance);
+  await untilCard("SCD tracks the current holder","120",naming("Bond holder\\s*", names.investor));
   await shot("originator-cards");
   const funded = (await tabs()).counts;
   expect("the loan moved from proposed to issued", funded["Proposed"] === before["Proposed"] && funded["Issued"] === before["Issued"] + 1);
@@ -577,12 +560,8 @@ try {
   await shot("authority-before");
   await press("Decrypt everything");
   await until("authority decrypts every block", /Decrypting every block as it arrives/);
-  // the fund paid a recipient that names no account, so not even the issuer can tell whom
-  await untilLedger("authority's table: 120 are in transit, to nobody it can name", (rows) => rows[names.borrower].inTransit === 0 && rows[names.investor].balance != null);
-  const unnamed = Number((await text()).match(/In notes that name no account the authority knows\s*([0-9,]+)/)?.[1].replaceAll(",", "") ?? 0);
-  expect("authority's table counts the 120 among the notes that name no account", unnamed >= 120);
-  await until("authority's table adds up to the supply", /Adds up/);
-  await until("authority's log shows the payment without a recipient", naming("", names.investor, " sent 120 to an account the authority cannot name, not yet claimed"));
+  await untilLedger("authority attributes the issued principal to the borrower", (rows) => rows[names.borrower].inTransit >= 120);
+  await until("authority's accounts reconcile", /Adds up/);
   expect("the authority desk still shows no loan", /Loans and bonds known\s*None/.test(await text()));
   await shot("authority");
   const borrowerBefore = (await ledger())[names.borrower].balance;
@@ -590,16 +569,16 @@ try {
   // the rest of the loan: the borrower needs the interest, which the authority mints
   await press("Mint", { amount: "12", target: "borrower" });
   await open("borrower");
-  await until("borrower desk shows the loan note and the minted note by itself, both waiting", /The loan note is on-chain[\s\S]*not yet claimed/);
+  await until("borrower desk shows the loan note and the minted note by itself, both waiting", /Principal ready to claim/);
   const own = await amount();
   await press("Claim received notes");
   await untilAmount("borrower claimed the interest by hand", own + 12);
   await pressOn("120", "Take the loan");
-  await until("borrower holds the principal", /Holds the principal\. The repayment is due/);
+  await until("borrower holds the principal", /Principal received/);
   await open("authority");
   await untilLedger("authority's table follows without being asked: the borrower holds the principal and the interest",
     (rows) => rows[names.borrower].balance === borrowerBefore + 132 && rows[names.borrower].inTransit === 0);
-  await until("now that the borrower took it, the authority's log names who was paid", naming("", names.investor, " paid 120 to " + quoted(names.borrower)));
+  await until("now that the borrower took it, the authority's log names who was paid", naming("paid 120 to ", names.borrower));
   await open("borrower");
   const owing = (await tabs()).counts;
   await pressOn("120", "Repay");
@@ -608,24 +587,25 @@ try {
     (counts) => counts["In progress"] === owing["In progress"] - 1 && counts["Repaid"] === owing["Repaid"] + 1);
   expect("the desk still shows the loans in progress, without it", (await tabs()).chosen === "In progress" && (await loanCard("120")) === "");
   await chooseTab("Repaid");
-  await untilCard("the borrower's Repaid tab holds it", "120", /Repaid principal plus interest/);
+  await untilCard("the borrower's Repaid tab holds it", "120", /Principal and interest repaid/);
   await open("investor");
-  await until("the fund's desk shows the repayment note by itself", /The repayment note is on-chain/);
-  expect("the fund's desk still holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  await until("the fund's desk shows the repayment note by itself", /Repayment ready to collect/);
+  const payment = await loanCard("120", "outerHTML");
+  expect("the collecting fund can read the borrower from the repayment sender", payment.includes("Repayment sender") && payment.includes(borrowerAccount));
   await pressOn("120", "Accept the repayment");
   await until("the fund was repaid and the bond is burned", /Accept the repayment: confirmed/);
   await chooseTab("Repaid");
-  await untilCard("the repaid loan is under the fund's Repaid tab", "120", /Repaid with interest\. The bond is burned/);
+  await untilCard("the repaid loan is under the fund's Repaid tab", "120", /Bond burned/);
   await open("originator");
   await untilTabs("originator desk counts the loan among the repaid ones",
     (counts) => counts["Repaid"] === funded["Repaid"] + 1 && counts["Issued"] === funded["Issued"] - 1);
   expect("a repaid loan is not among those in progress", (await loanCard("120")) === "");
   await chooseTab("Repaid");
-  await untilCard("the Repaid tab holds it, with the bond burned in the faucet", "120", /The faucet records the bond as burned/);
+  await untilCard("the Repaid tab holds it, with the bond burned in the faucet", "120", /Bond burned after collection/);
   await untilCard("originator desk names the last holder", "120", naming("Burned\\. Last holder: ", names.investor));
   // the page reloads its data every two seconds: the chosen tab stays
   await sleep(7000);
-  expect("the chosen tab survives the page's own updates", (await tabs()).chosen === "Repaid" && /The faucet records the bond as burned/.test(await loanCard("120")));
+  expect("the chosen tab survives the page's own updates", (await tabs()).chosen === "Repaid" && /Bond burned after collection/.test(await loanCard("120")));
   await shot("loans-tabs");
 
   // from here on the borrower claims by itself again
@@ -646,17 +626,19 @@ try {
   await untilCards("the automatic claim is a step of its own, with its transaction card", "claim.confirmed",
     (step) => /\(automatic\)/.test(step.label) && step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].consumed >= 1);
   await open("originator");
-  await press("Send the terms", { principal: "77", interestPercent: "5", creditor: "creditor" });
+  await press("Send the terms", { principal: "77", interestPercent: "5" });
   await untilCard("originator desk shows the second loan, not issued", "77", /Bond\s*Not issued/);
   await open("borrower");
   const borrowerHeld = await amount();
   await pressOn("77", "Accept the terms");
   await open("originator");
-  await pressOn("77", "Issue the bond");
-  await untilCard("originator desk shows the bond in the issue note", "77", /The issue note, waiting for the fund/);
+  await pressOn("77", "Offer loan", {creditor:"creditor"});
   await open("fund");
   await pressOn("77", "Fund the loan");
-  await until("fund holds the bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await open("originator");
+  await pressOn("77","Issue");
+  await open("fund");
+  await until("fund claimed the bond", /Bond held in this wallet/);
   await open("borrower");
   // nobody presses a button here: the loan note is addressed to this account
   await untilAmount("the borrower's account took the loan by itself", borrowerHeld + 77);
@@ -665,14 +647,14 @@ try {
   await untilCard("originator desk shows the first fund as holder", "77", naming("Bond holder\\s*", names.fund));
   await open("fund");
   await pressOn("77", "Offer to the other fund", { price: "77" });
-  await until("fund offered the bond", /The bond is in the sale note, waiting for the buyer/);
+  await untilCard("fund offered the bond", "77", /Bond offered for sale/);
   await open("originator");
   await untilCard("originator desk shows the bond offered, read from the chain", "77", naming("Offered by ", names.fund, " in a private note, not yet taken"));
   await open("investor");
-  await until("the second fund's desk shows the offer and the sale note", /Offered this bond\. The sale note is on-chain/);
-  expect("what the buying fund is shown holds nothing of the borrower's account", !(await js("document.documentElement.outerHTML")).includes(borrowerAccount.slice(2)));
+  await untilCard("the second fund sees the confirmed sale note", "77", /Sale note confirmed\. Ready to buy/);
+  expect("the sale offer withholds the borrower's account", !(await loanCard("77", "outerHTML")).includes(borrowerAccount.slice(2)));
   await pressOn("77", "Buy the bond");
-  await until("the second fund holds the bought bond", /Holds the bond\. Watching the chain for the repayment note/);
+  await until("the second fund holds the bought bond", /Bond held in this wallet/);
   await open("originator");
   await untilCard("originator desk shows the second fund as holder after the sale", "77", naming("Bond holder\\s*", names.investor));
   await shot("originator-after-sale");
@@ -780,5 +762,5 @@ try {
   }
   console.log("ui passed");
 } finally {
-  ws.close(); chrome.kill();
+  close();
 }

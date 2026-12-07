@@ -5,6 +5,7 @@ LIFT_RPC_PORT ?= 57393
 ROLE_PROJECT ?= lift-roles
 ROLE_DIR ?= .drex/roles
 ROLE_RPC_PORT ?= 57394
+export CREDIT_WEB_PORT ?= 3110
 COMPAT_REF ?= 8407ab1206436c2787ef5aa744f01803f3fd74a2
 TOKEN = $(LIFT_DIR)/operator.token
 ROLE_TOKEN = $(ROLE_DIR)/operator.token
@@ -17,7 +18,7 @@ PARTICIPANTS = fidc scd borrower
 ROLE_BOOTSTRAP = $(addprefix bootstrap-,$(PARTICIPANTS))
 SERVICES = ntx-builder
 
-.PHONY: up ccb-up demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
+.PHONY: up ccb-up demo ccb-demo network-demo down ccb-down status setup accounts roles-up roles-status roles-check roles-messages-check roles-settlement-check roles-authority-check roles-compat-check roles-recovery-check roles-upgrade-check roles-down credit-e2e
 
 $(sort $(TOKEN) $(ROLE_TOKEN)):
 	@umask 077 && mkdir -p "$(@D)" && openssl rand -hex 32 > "$@"
@@ -27,7 +28,10 @@ network-demo: BUILD_EXPLORER = --build
 up ccb-up network-demo: $(TOKEN)
 	@$(NETWORK) up --detach --wait --wait-timeout 420 $(BUILD_EXPLORER) $(SERVICES)
 
-demo: roles-up
+demo:
+	@./scripts/credit-v2 -j1 credit-roles-up credit-web-up
+
+ccb-demo: roles-up
 	@$(MAKE) roles-settlement-check
 
 setup: $(TOKEN)
@@ -86,7 +90,7 @@ roles-upgrade-check: $(ROLE_TOKEN)
 	@cargo build --release --locked -p drex-ccb-runner --bin drex-network-status
 	@$(ROLE_ENV) COMPAT_REF="$(COMPAT_REF)" python3 verification/roles/check-resilience.py upgrade $(ROLE_COMPOSE)
 
-# CREDIT_SCENARIO selects bond, confiscation, tracking, bond-tracking or all (the default).
+# CREDIT_SCENARIO selects bond, escrow-reclaim, confiscation, tracking, bond-tracking or all.
 credit-e2e: $(ROLE_TOKEN)
 	@$(ROLE_NETWORK) build credit-e2e
 	@$(ROLE_NETWORK) up --detach --wait --wait-timeout 420 ntx-builder
@@ -114,7 +118,7 @@ CREDIT_FRONT_DOOR = docker ps -q --filter "label=com.docker.compose.project=$(RO
 roles-midenscan-up: $(ROLE_TOKEN)
 	@if test -n "$$($(CREDIT_FRONT_DOOR))"; then \
 		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer; \
-		echo "The public front door is up: Midenscan's frontend and API were left as they are. make credit-public-up restarts them."; \
+		echo "Midenscan is serving the public desks. Run credit-public-up for this Compose project to restart its frontend and API."; \
 	else \
 		$(ROLE_EXPLORER) up --detach --wait --wait-timeout 420 --build ntx-builder explorer-indexer explorer-frontend; \
 	fi
@@ -173,6 +177,15 @@ credit-roles-check: $(ROLE_TOKEN)
 
 credit-roles-verify: $(ROLE_TOKEN)
 	@$(ROLE_ENV) bash verification/credit-roles/drive.sh $(ROLE_COMPOSE) -f compose.credit-roles.yaml
+
+.PHONY: credit-browser-walks
+credit-browser-walks: CREDIT_WALK_DIR ?= $(abspath $(ROLE_DIR))/browser-walks
+credit-browser-walks:
+	@umask 077 && mkdir -p "$(CREDIT_WALK_DIR)/shared" "$(CREDIT_WALK_DIR)/roles"
+	node verification/credit-web/ui.mjs "http://localhost:$(CREDIT_WEB_PORT)" "$(CREDIT_WALK_DIR)/shared"
+	node verification/credit-roles/business.mjs "http://localhost:$(CREDIT_WEB_PORT)" "$(CREDIT_WALK_DIR)/shared" single
+	node verification/credit-roles/ui.mjs http://localhost "$(CREDIT_WALK_DIR)/roles"
+	node verification/credit-roles/business.mjs http://localhost "$(CREDIT_WALK_DIR)/roles"
 
 credit-roles-down: $(ROLE_TOKEN)
 	$(RETIRE_CREDIT_OBSERVER)

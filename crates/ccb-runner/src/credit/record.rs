@@ -171,7 +171,7 @@ pub struct NoteSide {
 pub struct Proof {
     /// Whether the party proved the transaction itself.
     pub local: bool,
-    pub millis: u64,
+    pub millis: Option<u64>,
     /// The VM cycles of the execution the proof covers.
     pub cycles: u64,
 }
@@ -865,14 +865,14 @@ impl Records {
         pending: &Pending,
         result: &TransactionResult,
         block: u32,
-        proving: Duration,
+        proving: Option<Duration>,
     ) {
         let tx = result.executed_transaction();
         let mut record = frame.executed(self.step, tx, &pending.scripts, block);
         record.foreign_accounts = pending.foreign.clone();
         record.proof = Some(Proof {
             local: true,
-            millis: proving.as_millis().try_into().unwrap_or(u64::MAX),
+            millis: proving.map(|elapsed| elapsed.as_millis().try_into().unwrap_or(u64::MAX)),
             cycles: tx.measurements().total_cycles() as u64,
         });
         self.log.push(record);
@@ -911,6 +911,7 @@ impl Records {
 
     /// Fill in a note the network created for which a block gave this party the header only,
     /// from the note as the party derives it itself. Returns whether a record held the note.
+    #[cfg(test)]
     pub fn reveal(&self, note: &Note, fee_faucet: AccountId) -> bool {
         let id = note.id().to_hex();
         let mut records = self.log.lock();
@@ -1028,7 +1029,7 @@ pub(crate) mod tests {
             foreign_accounts: vec!["0xfaucet".into()],
             proof: Some(Proof {
                 local: true,
-                millis: 1500,
+                millis: Some(1500),
                 cycles: 70_000,
             }),
             rejection: (kind == "rejected").then(|| "account is blocked".into()),

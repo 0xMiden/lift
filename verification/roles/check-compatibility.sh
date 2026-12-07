@@ -5,9 +5,11 @@ set -euo pipefail
 ref=$(git rev-parse --verify "${1:?pass the deployed Git revision}^{commit}")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/base" "$work/from-base" "$work/from-current"
-git archive "$ref" Cargo.toml Cargo.lock rust-toolchain.toml crates verification/atomic-ccb |
-    tar -x -C "$work/base"
+mkdir -p "$work/from-base" "$work/from-current"
+sh verification/roles/checkout-revision.sh "$ref" "$work/base"
+if [ -x "$work/base/scripts/prepare-credit-sdk.sh" ]; then
+    "$work/base/scripts/prepare-credit-sdk.sh"
+fi
 probe=verification/atomic-ccb/examples/v1-peer.rs
 mkdir -p "$work/base/$(dirname "$probe")"
 cp "$probe" "$work/base/$probe"

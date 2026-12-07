@@ -8,7 +8,7 @@ use std::{net::SocketAddr, path::PathBuf};
 use anyhow::Result;
 use clap::Parser;
 use drex_ccb_runner::credit::web::{Config, Service, Starting};
-use tokio::net::TcpListener;
+use tokio::net::TcpSocket;
 
 #[derive(Parser)]
 #[command(
@@ -44,7 +44,15 @@ struct Options {
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
-    let listener = TcpListener::bind(options.listen).await?;
+    // Reserve the port before provisioning. A TCP health check can connect once restore succeeds.
+    let socket = if options.listen.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind(options.listen)?;
     let service = Service::start(Config {
         rpc: options.rpc,
         state: options.state,
@@ -55,7 +63,9 @@ async fn main() -> Result<()> {
             borrower: options.borrower_balance,
             holder: options.holder_balance,
         },
-    });
+    })
+    .await?;
+    let listener = socket.listen(1024)?;
     axum::serve(listener, service.router()).await?;
     Ok(())
 }

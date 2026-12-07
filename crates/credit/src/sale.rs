@@ -33,9 +33,11 @@ impl Serializable for BondSale {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
         self.seller_id.write_into(target);
         self.buyer_id.write_into(target);
-        self.bond.write_into(target);
+        target.write(miden_protocol::asset::AssetComposition::None);
+        target.write(self.bond.faucet_id());
+        target.write(self.bond.to_value_word());
         self.stablecoin_faucet_id.write_into(target);
-        self.price.write_into(target);
+        target.write_u64(self.price.as_u64());
         self.salt.write_into(target);
     }
 }
@@ -45,9 +47,19 @@ impl Deserializable for BondSale {
         Ok(Self {
             seller_id: AccountId::read_from(source)?,
             buyer_id: AccountId::read_from(source)?,
-            bond: NonFungibleAsset::read_from(source)?,
+            bond: {
+                if !source
+                    .read::<miden_protocol::asset::AssetComposition>()?
+                    .is_none()
+                {
+                    return Err(DeserializationError::InvalidValue(
+                        "expected a non-fungible sale asset".into(),
+                    ));
+                }
+                NonFungibleAsset::from_parts(source.read()?, source.read()?)
+            },
             stablecoin_faucet_id: AccountId::read_from(source)?,
-            price: AssetAmount::read_from(source)?,
+            price: crate::terms::read_amount(source)?,
             salt: Word::read_from(source)?,
         })
     }

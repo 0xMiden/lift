@@ -16,6 +16,7 @@
 //! stablecoin, and the originator its bonds (protocol PR 4284).
 
 pub mod faucets;
+pub mod issuance;
 pub mod issuer;
 pub mod payment;
 pub mod sale;

@@ -1,0 +1,44 @@
+#!/bin/sh
+# A separate local network, application project, token, wallets and demo entry points.
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+# An operator can select a Docker daemon for this checkout alone.
+client_config="$root/.drex/credit-v2/docker-client"
+if [ -z "${DOCKER_CONFIG:-}${DOCKER_CONTEXT:-}${DOCKER_HOST:-}" ] && [ -f "$client_config/config.json" ]; then
+    export DOCKER_CONFIG="$client_config"
+fi
+export ROLE_PROJECT=lift-credit-v2 ROLE_DIR="$root/.drex/credit-v2/roles" ROLE_RPC_PORT=57494
+export CREDIT_WALK_RESTART_PROJECT="$ROLE_PROJECT"
+export COMPOSE_PROJECT_NAME="$ROLE_PROJECT" LIFT_DIR="$ROLE_DIR" LIFT_RPC_PORT="$ROLE_RPC_PORT" LIFT_FUNDING_PORT=58401
+export CREDIT_WEB_PORT=3210 MIDENSCAN_URL=http://explorer.localhost:3227
+export CREDIT_ORIGINATOR_PORT=3221 CREDIT_CREDITOR_PORT=3222 CREDIT_INVESTOR_PORT=3223 CREDIT_BORROWER_PORT=3224
+export CREDIT_AUTHORITY_PORT=3225 CREDIT_HOLDER_PORT=3226 CREDIT_EXPLORER_PORT=3227 CREDIT_RECOVERY_PORT=3228
+export LIFT_NODE_DIR="${LIFT_NODE_DIR:-$root/.drex/credit-v2/node-cb483a65e9ad45cdfe5a1297fb2c8b779ede3053}"
+export MIDEN_NODE_IMAGE="$ROLE_PROJECT-node" MIDEN_VALIDATOR_IMAGE="$ROLE_PROJECT-validator"
+export MIDEN_GENESIS_IMAGE="$ROLE_PROJECT-genesis" MIDEN_NTX_BUILDER_IMAGE="$ROLE_PROJECT-ntx-builder"
+export MIDEN_REMOTE_PROVER_IMAGE="$ROLE_PROJECT-remote-prover"
+# Allow a cold local proof and its verification by the sequencer and validators.
+export MIDEN_NODE_RPC_GRPC_TIMEOUT="${MIDEN_NODE_RPC_GRPC_TIMEOUT:-90s}"
+export MIDEN_NODE_NTX_BUILDER_RPC_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_RPC_TIMEOUT:-90s}"
+export MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT="${MIDEN_NODE_NTX_BUILDER_NTX_PROVER_TIMEOUT:-240s}"
+export MIDEN_PROVER_TIMEOUT="${MIDEN_PROVER_TIMEOUT:-240s}"
+export MIDEN_PROVER_CAPACITY="${MIDEN_PROVER_CAPACITY:-4}"
+export MIDEN_NODE_BLOCK_INTERVAL="${MIDEN_NODE_BLOCK_INTERVAL:-12s}"
+# The isolated wallets can prove claims concurrently on the same machine.
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-2}"
+git submodule update --init deps/protocol
+./scripts/prepare-credit-sdk.sh
+./scripts/prepare-credit-node.sh "$LIFT_NODE_DIR"
+if [ "${1:-}" = build-node ]; then
+    for spec in 'node 57291' 'validator 50101' 'genesis 0' 'ntx-builder 50301' 'remote-prover 50051'; do
+        name=${spec% *}
+        port=${spec#* }
+        target=runtime
+        if [ "$name" = genesis ]; then target=runtime-tool; fi
+        docker build --target "$target" --build-arg "BIN=miden-$name" --build-arg "PORT=$port" -t "$ROLE_PROJECT-$name" "$LIFT_NODE_DIR"
+    done
+else
+    if [ "$#" -eq 0 ]; then set -- credit-roles-up; fi
+    exec make "$@"
+fi

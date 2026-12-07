@@ -701,3 +701,151 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
     )?);
     Ok(())
 }
+
+/// The application builders must agree with the two standard note scripts. In particular, the
+/// borrower's precomputed principal note changes its ID when the stablecoin policy attaches it.
+#[tokio::test]
+async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Result<()> {
+    use drex_credit::{faucets::create_scd_faucet, issuance::Proposal};
+    use miden_protocol::account::auth::AuthSecretKey;
+    use miden_standards::{account::auth::Approver, note::EncryptedAssetsAttachment};
+    use miden_tx::auth::BasicAuthenticator;
+
+    let mut builder = MockChain::builder().verification_base_fee(500);
+    let (stablecoin, mut cash, _) = add_stablecoin(&mut builder)?;
+    cash.set_nonce(1u32.into())?;
+    builder.add_account(cash)?;
+    let borrower = add_wallet(&mut builder)?;
+    let creditor = add_wallet(&mut builder)?;
+    let signing = AuthSecretKey::new_falcon512_eidos();
+    let tracking = SecretKey::with_rng(&mut rand::rng());
+    let mut faucet = create_scd_faucet(
+        rand::random(),
+        Approver::from(&signing.public_key()),
+        EncryptedAssetsIssuerKey::new(tracking.public_key()),
+    )?;
+    faucet.set_nonce(1u32.into())?;
+    faucet.vault_mut().add_asset(fee_asset())?;
+    let scd = faucet.id();
+    builder.add_account(faucet)?;
+    let terms = Proposal {
+        id: rand::random(),
+        faucet: scd,
+        borrower: borrower.id(),
+        cash: stablecoin.faucet_id,
+        principal: AssetAmount::new(1000)?,
+        interest_percent: 5,
+        salt: rand::random(),
+        private_seed: rand::random(),
+    };
+    let request = terms.mint_request(rand::random())?;
+    let offer = terms.offer(creditor.id(), &request)?;
+    offer.validate(scd, stablecoin.faucet_id)?;
+    let escrow = offer.escrow(rand::random())?;
+    let bond = offer.bond_note(escrow.recipient().serial_num());
+    let payout = terms.loan_note(&request)?;
+    for note in [&request, &escrow] {
+        builder.add_output_note(RawOutputNote::Full(note.clone()));
+    }
+    let mut chain = builder.build()?;
+    let issue = chain
+        .build_transaction(scd)
+        .authenticator(Some(BasicAuthenticator::new(&[signing])))
+        .native_fee_auth_args()
+        .authenticated_input_notes([request.clone(), escrow.clone()])
+        .foreign_accounts([chain.get_foreign_account_inputs(stablecoin.faucet_id)?])
+        .build()?
+        .execute()
+        .await?;
+    assert_eq!(
+        issue
+            .input_notes()
+            .iter()
+            .map(|n| n.id())
+            .collect::<Vec<_>>(),
+        [request.id(), escrow.id()]
+    );
+    let outputs = non_fee_outputs(&issue);
+    assert_eq!(outputs.len(), 2);
+    assert_eq!(outputs[0].id(), bond.id());
+    assert!(!bond.has_attachments());
+    let paid = sealed_by(&payout, &issue)?;
+    assert_eq!(outputs[1].id(), paid.id());
+    assert_ne!(payout.id(), paid.id());
+    assert!(
+        EncryptedAssetsAttachment::decrypt_and_verify_note(
+            paid.header(),
+            paid.attachments(),
+            &stablecoin.secret_key
+        )
+        .is_some()
+    );
+    commit(&mut chain, &issue)?;
+    assert_eq!(
+        chain
+            .committed_account(scd)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        AssetAmount::ZERO
+    );
+    let repayment = terms.repayment(&request)?;
+    offer.validate_repayment(&repayment, terms.burn_serial())?;
+    assert_eq!(repayment.metadata().sender(), borrower.id());
+    Ok(())
+}
+
+#[test]
+fn a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers() -> Result<()> {
+    use drex_credit::issuance::{Offer, Proposal};
+    use miden_protocol::testing::account_id::{
+        ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
+        ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET, ACCOUNT_ID_SENDER,
+    };
+
+    let proposal = Proposal {
+        id: Word::from([13u32, 29, 71, 107]),
+        faucet: ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET.try_into()?,
+        borrower: ACCOUNT_ID_PRIVATE_SENDER.try_into()?,
+        cash: ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET.try_into()?,
+        principal: AssetAmount::new(1_000)?,
+        interest_percent: 5,
+        salt: Word::from([2u32, 3, 17, 19]),
+        private_seed: Word::from([31u32, 37, 41, 43]),
+    };
+    let mint = proposal.mint_request(Word::from([5u32, 7, 11, 13]))?;
+    let offer = proposal.offer(ACCOUNT_ID_SENDER.try_into()?, &mint)?;
+    let wire = offer.to_bytes();
+    let stored = Offer::read_from_bytes(&wire)?;
+    stored.validate(proposal.faucet, proposal.cash)?;
+    assert_eq!(stored.bond(), proposal.mint_storage(&mint)?.asset());
+    let other = proposal.mint_request(Word::from([17u32, 19, 23, 29]))?;
+    let other_offer = proposal.offer(stored.creditor_id, &other)?;
+    assert_eq!(other_offer.id, stored.id);
+    assert_ne!(other_offer.bond(), stored.bond());
+    for secret in [
+        proposal.borrower.to_bytes(),
+        mint.recipient().serial_num().to_bytes(),
+        mint.id().as_word().to_bytes(),
+        proposal.private_seed.to_bytes(),
+        proposal.burn_serial().to_bytes(),
+    ] {
+        assert!(!wire.windows(secret.len()).any(|window| window == secret));
+    }
+    for changed in [
+        Offer {
+            principal: AssetAmount::new(999)?,
+            ..stored
+        },
+        Offer {
+            interest_percent: 6,
+            ..stored
+        },
+        Offer {
+            salt: Word::default(),
+            ..stored
+        },
+    ] {
+        assert!(changed.validate(proposal.faucet, proposal.cash).is_err());
+    }
+    Ok(())
+}

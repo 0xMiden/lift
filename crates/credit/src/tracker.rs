@@ -487,7 +487,7 @@ impl Tracker {
 // The authority keeps its tracker in its own files across a restart.
 impl Serializable for Movement {
     fn write_into<W: ByteWriter>(&self, target: &mut W) {
-        self.note.write_into(target);
+        self.note.as_word().write_into(target);
         self.holdings.write_into(target);
         self.sender.write_into(target);
         target.write_u32(self.created);
@@ -502,7 +502,7 @@ impl Serializable for Movement {
 impl Deserializable for Movement {
     fn read_from<R: ByteReader>(source: &mut R) -> Result<Self, DeserializationError> {
         Ok(Self {
-            note: NoteId::read_from(source)?,
+            note: NoteId::from_raw(source.read()?),
             holdings: Vec::read_from(source)?,
             sender: AccountId::read_from(source)?,
             created: source.read_u32()?,
@@ -545,7 +545,7 @@ impl Serializable for Tracker {
             .write_into(target);
         self.open
             .iter()
-            .map(|(nullifier, movement)| (*nullifier, movement.clone()))
+            .map(|(nullifier, movement)| (nullifier.as_word(), movement.clone()))
             .collect::<Vec<_>>()
             .write_into(target);
         self.closed
@@ -555,7 +555,7 @@ impl Serializable for Tracker {
             .write_into(target);
         self.expected
             .values()
-            .cloned()
+            .map(|(nullifier, movement)| (nullifier.as_word(), movement.clone()))
             .collect::<Vec<_>>()
             .write_into(target);
         self.known
@@ -578,13 +578,16 @@ impl Deserializable for Tracker {
             .into_iter()
             .map(|(account, item, balance)| ((account, item), balance as i64))
             .collect();
-        let open = Vec::<(Nullifier, Movement)>::read_from(source)?
+        let open = Vec::<(Word, Movement)>::read_from(source)?
             .into_iter()
+            .map(|(word, movement)| (Nullifier::from_raw(word), movement))
             .collect();
         let closed = Vec::<Movement>::read_from(source)?.into();
-        let expected = Vec::<(Nullifier, Movement)>::read_from(source)?
+        let expected = Vec::<(Word, Movement)>::read_from(source)?
             .into_iter()
-            .map(|(nullifier, movement)| (movement.note, (nullifier, movement)))
+            .map(|(nullifier, movement)| {
+                (movement.note, (Nullifier::from_raw(nullifier), movement))
+            })
             .collect();
         let known = Vec::<AccountId>::read_from(source)?.into_iter().collect();
         let minted = Vec::<(Word, u64)>::read_from(source)?.into_iter().collect();

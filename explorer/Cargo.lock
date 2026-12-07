@@ -2579,7 +2579,7 @@ dependencies = [
 [[package]]
 name = "miden-client-core"
 version = "0.18.2"
-source = "git+https://github.com/0xMiden/miden-client?rev=f72b9eaba65002d3e47af1ced9042fdbd39cfb4e#f72b9eaba65002d3e47af1ced9042fdbd39cfb4e"
+source = "git+https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6c4d025c3deafdd59738db417b5c8c9f8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2594,7 +2594,7 @@ dependencies = [
 [[package]]
 name = "miden-client-grpc"
 version = "0.18.2"
-source = "git+https://github.com/0xMiden/miden-client?rev=f72b9eaba65002d3e47af1ced9042fdbd39cfb4e#f72b9eaba65002d3e47af1ced9042fdbd39cfb4e"
+source = "git+https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6c4d025c3deafdd59738db417b5c8c9f8"
 dependencies = [
  "async-trait",
  "futures",
@@ -2831,7 +2831,7 @@ dependencies = [
 [[package]]
 name = "miden-node-proto-build"
 version = "0.18.3"
-source = "git+https://github.com/0xMiden/node?rev=1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac#1f863f5e80affe6c5d5f72f5ed4069891bdfe8ac"
+source = "git+https://github.com/0xMiden/node?rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053#cb483a65e9ad45cdfe5a1297fb2c8b779ede3053"
 dependencies = [
  "build-rs",
  "codegen",
@@ -2845,7 +2845,6 @@ dependencies = [
 [[package]]
 name = "miden-objects"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "miden-protobuf",
  "miden-protocol",
@@ -2945,7 +2944,6 @@ dependencies = [
 [[package]]
 name = "miden-protobuf"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "miden-protobuf-derive",
  "proc-macro-crate",
@@ -2957,7 +2955,6 @@ dependencies = [
 [[package]]
 name = "miden-protobuf-derive"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "heck",
  "proc-macro-crate",
@@ -2969,7 +2966,6 @@ dependencies = [
 [[package]]
 name = "miden-protocol"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "bech32",
  "bon",
@@ -2999,7 +2995,6 @@ dependencies = [
 [[package]]
 name = "miden-protocol-build-utils"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "fs-err",
  "miden-assembly",
@@ -3037,7 +3032,6 @@ dependencies = [
 [[package]]
 name = "miden-standards"
 version = "1.0.0-rc.1"
-source = "git+https://github.com/0xMiden/protocol?rev=f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689#f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689"
 dependencies = [
  "bon",
  "miden-assembly",

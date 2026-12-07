@@ -210,7 +210,7 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
         ) : (
           <>
             <span>Block {quantity.format(record.block)}</span>
-            {proof?.local && <span>Proved on this desk in {(proof.millis / 1000).toFixed(1)} s</span>}
+            {proof?.local && <span>{proof.millis == null ? "Proved on this desk" : `Proved on this desk in ${(proof.millis / 1000).toFixed(1)} s`}</span>}
             {!proof && record.kind === "network" && <span>Proved by the network</span>}
             <span className="tx-atomic">atomic</span>
           </>

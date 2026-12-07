@@ -7,7 +7,7 @@ use drex_ccb_runner::credit::{self, Scenario};
 #[derive(Parser)]
 #[command(
     about = "Run the protocol's credit issuance test flow against a Miden network",
-    long_about = "Run the four scenarios of the protocol's credit issuance test against a \
+    long_about = "Run borrower-authorized issuance, escrow reclaim and asset tracking against a \
                   running Miden network, with real accounts, proofs and the network transaction \
                   builder. Prints the transaction and block of every step and exits non-zero on \
                   the first mismatch."
@@ -32,13 +32,15 @@ struct Options {
 enum Run {
     /// credit_issuance_and_repayment
     Bond,
+    /// Cancellation and return of the escrowed principal.
+    EscrowReclaim,
     /// stablecoin_confiscation_and_remint
     Confiscation,
     /// issuer_tracks_private_stablecoin_transfers
     Tracking,
     /// issuer_tracks_private_bond_transfers
     BondTracking,
-    /// All four, in this order.
+    /// All credit scenarios.
     All,
 }
 
@@ -47,6 +49,7 @@ async fn main() -> Result<()> {
     let options = Options::parse();
     let scenarios: &[Scenario] = match options.scenario {
         Run::Bond => &[Scenario::Bond],
+        Run::EscrowReclaim => &[Scenario::EscrowReclaim],
         Run::Confiscation => &[Scenario::Confiscation],
         Run::Tracking => &[Scenario::Tracking],
         Run::BondTracking => &[Scenario::BondTracking],

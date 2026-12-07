@@ -1,17 +1,16 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index b024ff8..5d87558 100644
+index b024ff8..65245f7 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -9,16 +9,15 @@ repository = "https://github.com/gateway-fm/midenscan-indexer"
-
+@@ -10,18 +10,27 @@ repository = "https://github.com/gateway-fm/midenscan-indexer"
  [dependencies]
  tokio = { version = "1", features = ["full"] }
 -miden-node-proto = { git = "https://github.com/0xMiden/miden-node", tag = "v0.18.0" }
 -miden-protocol = { version = "=0.18.0" }
 -miden-standards = { version = "=0.18.0" }
-+miden-client-grpc = { git = "https://github.com/0xMiden/miden-client", rev = "f72b9eaba65002d3e47af1ced9042fdbd39cfb4e" }
-+miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
-+miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "f1d579531f85b1f6cbe6f3002bb6a8f1a4cdc689" }
++miden-client-grpc = { git = "https://github.com/0xMiden/miden-client", rev = "706173c6c4d025c3deafdd59738db417b5c8c9f8" }
++miden-protocol = { path = "deps/protocol/crates/miden-protocol" }
++miden-standards = { path = "deps/protocol/crates/miden-standards" }
  sqlx = { version = "0.8.6", features = [ "runtime-tokio", "postgres", "bigdecimal", "uuid", "json" ] }
  uuid = { version = "1", features = ["v5"] }
  anyhow = "1.0"
@@ -22,6 +21,21 @@ index b024ff8..5d87558 100644
  once_cell = "1.21.3"
  dotenvy = "0.15.7"
  axum = { version = "0.7" }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+-prometheus = "0.13"
+\ No newline at end of file
++prometheus = "0.13"
++[workspace]
++exclude = ["deps/protocol"]
++
++[patch."https://github.com/0xMiden/protocol"]
++miden-objects = { path = "deps/protocol/crates/miden-objects" }
++miden-protobuf = { path = "deps/protocol/crates/miden-protobuf" }
++miden-protobuf-derive = { path = "deps/protocol/crates/miden-protobuf-derive" }
++miden-protocol = { path = "deps/protocol/crates/miden-protocol" }
++miden-protocol-build-utils = { path = "deps/protocol/crates/miden-protocol-build-utils" }
++miden-standards = { path = "deps/protocol/crates/miden-standards" }
 diff --git a/src/http/health.rs b/src/http/health.rs
 index f367d6e..c0673b0 100644
 --- a/src/http/health.rs
@@ -323,3 +337,48 @@ index 7209935..f89efc2 100644
 +        Ok(header.block_num().as_u32())
      }
  }
+
+diff --git a/src/indexer/handlers/account.rs b/src/indexer/handlers/account.rs
+index 6c41cf2..c4ea4ca 100644
+--- a/src/indexer/handlers/account.rs
++++ b/src/indexer/handlers/account.rs
+@@ -38,7 +38,7 @@ pub async fn account_handler(
+         let block_updated_account_index = u32::try_from(block_updated_account_index_usize)?;
+         let account_bech = utils::format::account_id_to_bech32(&updated_account.account_id());
+         let account_id = updated_account.account_id().to_bytes().to_vec();
+-        let account_id_prefix = updated_account.account_id().prefix().to_bytes().to_vec();
++        let account_id_prefix = <[u8; 8]>::from(updated_account.account_id().prefix()).to_vec();
+
+         let account_update_id =
+             format!("{}_{}", account_bech, block.header().commitment().to_hex());
+@@ -131,7 +131,7 @@ pub async fn account_handler(
+                 // new total amount, removed assets are zeroed out.
+                 let account_patch_vault = account_patch.vault();
+                 for asset in account_patch_vault.updated_assets() {
+-                    let faucet_id_prefix_formatted = asset.faucet_id().prefix().to_bytes().to_vec();
++                    let faucet_id_prefix_formatted = <[u8; 8]>::from(asset.faucet_id().prefix()).to_vec();
+                     let (asset_id_hex, amount) = match asset.as_fungible() {
+                         Some(fungible) => (
+                             fungible.faucet_id().prefix().to_hex(),
+@@ -161,7 +161,7 @@ pub async fn account_handler(
+                         db::models::DatabaseAccountVaultAsset {
+                             account_vault_asset_id: format!("{}_{}", account_bech, asset_id_hex),
+                             account_bech: account_bech.clone(),
+-                            faucet_id_prefix: asset_id.faucet_id().prefix().to_bytes().to_vec(),
++                            faucet_id_prefix: <[u8; 8]>::from(asset_id.faucet_id().prefix()).to_vec(),
+                             amount: 0,
+                         },
+                     );
+diff --git a/src/indexer/handlers/note.rs b/src/indexer/handlers/note.rs
+index 86d1714..6aa2f7f 100644
+--- a/src/indexer/handlers/note.rs
++++ b/src/indexer/handlers/note.rs
+@@ -105,7 +105,7 @@ pub async fn note_handler(
+
+         if let Some(note_assets) = output_note.assets() {
+             for asset in note_assets.iter() {
+-                let faucet_id_prefix = asset.faucet_id().prefix().to_bytes().to_vec();
++                let faucet_id_prefix = <[u8; 8]>::from(asset.faucet_id().prefix()).to_vec();
+                 let amount: u64 = match asset.as_fungible() {
+                     Some(fungible) => u64::from(fungible.amount()),
+                     None => 1,

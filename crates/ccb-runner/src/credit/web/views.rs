@@ -69,6 +69,11 @@ pub(super) struct LoanView {
 
     // the originator's
     pub mint_sent: bool,
+    pub offered: bool,
+    pub escrowed: bool,
+    pub cancelled: bool,
+    pub reclaimed: bool,
+    pub bond_claimable: bool,
     /// How the faucet's public storage records the bond.
     pub bond_status: Option<&'static str>,
     /// Where the bond is, by the ledger the originator keeps from the blocks with its key.
@@ -80,7 +85,11 @@ pub(super) struct LoanView {
     pub issue_note_seen: bool,
     pub funded: bool,
     pub holds_bond: bool,
+    #[serde(skip)]
+    pub collection_reserved: bool,
     pub repayment_seen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repayment_sender: Option<String>,
     pub redeemed: bool,
     pub burned: bool,
     pub sale: Option<SaleView>,

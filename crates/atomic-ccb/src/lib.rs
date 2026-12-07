@@ -21,3 +21,4 @@ pub mod contracts;
 pub mod loan;
 pub mod messages;
 pub mod offer;
+mod wire;

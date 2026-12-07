@@ -257,23 +257,30 @@ impl Serializable for Tracker {
         }
         target.write_usize(self.open.len());
         for (nullifier, note) in &self.open {
-            (*nullifier, note.id, note.sender, note.amount, note.block).write_into(target);
+            (
+                nullifier.as_word(),
+                note.id.as_word(),
+                note.sender,
+                note.amount,
+                note.block,
+            )
+                .write_into(target);
         }
         target.write_usize(self.movements.len());
         for movement in &self.movements {
             (
                 movement.block,
-                movement.note,
+                movement.note.as_word(),
                 movement.account,
                 u8::from(movement.direction == Direction::Received),
                 movement.amount,
-                movement.transaction,
+                movement.transaction.map(|id| id.as_word()),
             )
                 .write_into(target);
         }
         target.write_usize(self.unread.len());
         for note in &self.unread {
-            (note.block, note.note, note.sender).write_into(target);
+            (note.block, note.note.as_word(), note.sender).write_into(target);
         }
     }
 }
@@ -293,9 +300,9 @@ impl Deserializable for Tracker {
         for _ in 0..source.read_usize()? {
             let (nullifier, id, sender, amount, block) = source.read()?;
             tracker.open.insert(
-                nullifier,
+                Nullifier::from_raw(nullifier),
                 OpenNote {
-                    id,
+                    id: NoteId::from_raw(id),
                     sender,
                     amount,
                     block,
@@ -305,15 +312,15 @@ impl Deserializable for Tracker {
         for _ in 0..source.read_usize()? {
             let (block, note, account, received, amount, transaction): (
                 u32,
-                NoteId,
+                miden_protocol::Word,
                 AccountId,
                 u8,
                 u64,
-                Option<TransactionId>,
+                Option<miden_protocol::Word>,
             ) = source.read()?;
             tracker.movements.push(Movement {
                 block,
-                note,
+                note: NoteId::from_raw(note),
                 account,
                 direction: if received == 1 {
                     Direction::Received
@@ -321,14 +328,14 @@ impl Deserializable for Tracker {
                     Direction::Sent
                 },
                 amount,
-                transaction,
+                transaction: transaction.map(TransactionId::from_raw),
             });
         }
         for _ in 0..source.read_usize()? {
             let (block, note, sender) = source.read()?;
             tracker.unread.push(UnreadNote {
                 block,
-                note,
+                note: NoteId::from_raw(note),
                 sender,
             });
         }

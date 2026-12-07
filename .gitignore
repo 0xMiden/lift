@@ -41,3 +41,6 @@ node_modules/
 
 # BRL issuer decryption keys
 *.issuer.key
+
+# The pinned SDK with the demo executor adapter, prepared by scripts/prepare-credit-sdk.sh.
+/deps/client/
