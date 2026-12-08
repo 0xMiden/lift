@@ -282,8 +282,7 @@ if (stages.includes("bond")) {
   check("the loan's stage at the fund and the borrower", [mine.stage, current.roles.borrower.loans.find((l) => l.id === loan.id).stage], ["repaid", "repaid"]);
   check("only the collecting holder received the repayment sender", [mine.repaymentSender, current.roles.investor.loans.find((l) => l.id === loan.id)?.repaymentSender ?? null], [current.roles.borrower.account, null]);
   check("creditor holds principal plus interest", balance(current, "creditor"), creditor + loan.interest);
-  check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
-
+  current = await waitLoan("originator", loan.id, (l) => l?.bondStatus === "burned");
   await bondIs(loan.id, "burned", "creditor");
 
   // the issuer follows the money and learns nothing of the bond
