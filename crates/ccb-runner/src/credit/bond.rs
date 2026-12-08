@@ -6,13 +6,54 @@ use drex_credit::{
     sale::BondSale,
     tracker::{Tracker, Whereabouts},
 };
-use miden_protocol::{account::AccountType, asset::AssetAmount, crypto::ecdh::ecgfp5::SecretKey};
+use miden_protocol::{
+    Word,
+    account::AccountType,
+    asset::{AssetAmount, NonFungibleAsset},
+    crypto::ecdh::ecgfp5::SecretKey,
+    note::Note,
+};
 use miden_standards::note::EncryptedAssetsIssuerKey;
 
 use super::{
     Net, Stablecoin, balance, check, check_ledger, consume_request, follow, issuance::scd_account,
     non_fee_outputs, sealed_by,
 };
+use crate::ledger::Actor;
+
+/// The kernel's `ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND`: a SWAP note asks for a bond
+/// that its consumer does not hold.
+const ERR_BOND_NOT_HELD: &str = "failed to remove non-existent non-fungible asset from the vault";
+/// The kernel's `ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW`: a SWAP note asks
+/// for more stablecoins than its consumer holds.
+const ERR_PRICE_NOT_HELD: &str = "failed to remove the fungible asset from the vault since the \
+                                  amount of the asset in the vault is less than the amount to \
+                                  remove";
+/// The node's `StateConflict::NullifiersAlreadyExist`: a proven transaction consumes a note that
+/// the chain already spent.
+const ERR_NOTE_SPENT: &str = "nullifiers already exist";
+
+/// `party` does not hold `bond` and tries to take the repayment `swap`. The SWAP script moves the
+/// bond into the BURN note before it hands over the stablecoins, so the transaction does not
+/// execute.
+async fn repayment_refused(
+    net: &mut Net,
+    label: &str,
+    party: &mut Actor,
+    swap: &Note,
+    bond: NonFungibleAsset,
+    burn_serial: Word,
+) -> Result<()> {
+    let input = net.input(party, swap).await?;
+    let request = consume_request(
+        vec![input],
+        std::slice::from_ref(swap),
+        party.id,
+        &[],
+        vec![burn_note(party.id, bond, burn_serial)?],
+    )?;
+    net.rejected(label, party, request, ERR_BOND_NOT_HELD).await
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outcome {
@@ -86,8 +127,9 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
     .await?;
     let mut capital = vec![buyer_fee.clone()];
     if outcome == Outcome::Sale {
+        // one unit short of the price, until the buyer's first fill of the sale was rejected
         capital.push(
-            cash.mint(net, "mint-purchase-price", buyer.id, purchase)
+            cash.mint(net, "mint-purchase-price", buyer.id, purchase - 1)
                 .await?,
         );
     }
@@ -287,6 +329,36 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
     let swap = net
         .post_loan_note("repay", id, &mut borrower, &terms.repayment(&mint)?)
         .await?;
+    // A rejected settlement moves nothing: every wallet holds what it held, and the repayment
+    // is still in its unspent note.
+    macro_rules! ledger_unchanged {
+        () => {
+            check_ledger(
+                net,
+                &cash,
+                &mut money,
+                net.tip().await?,
+                &[
+                    ("scd", &scd),
+                    ("fund", &fund),
+                    ("borrower", &borrower),
+                    ("buyer", &buyer),
+                ],
+                repayment.as_u64(),
+            )
+            .await?
+        };
+    }
+    repayment_refused(
+        net,
+        "repayment-without-bond",
+        &mut buyer,
+        &swap,
+        bond,
+        terms.burn_serial(),
+    )
+    .await?;
+    ledger_unchanged!();
 
     if outcome == Outcome::Sale {
         let sale = BondSale {
@@ -306,6 +378,30 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
             "SCD must wait while the bond is for sale"
         );
         let price_note = sale.expected_payment_note()?;
+        let input = net.input(&mut buyer, &listing).await?;
+        let request = consume_request(
+            vec![input],
+            std::slice::from_ref(&listing),
+            buyer.id,
+            &[],
+            vec![price_note.clone()],
+        )?;
+        net.rejected(
+            "underfunded-purchase",
+            &mut buyer,
+            request,
+            ERR_PRICE_NOT_HELD,
+        )
+        .await?;
+        ledger_unchanged!();
+        follow(net, &mut bonds, &key, net.tip().await?).await?;
+        ensure!(
+            matches!(bonds.whereabouts(item), Whereabouts::InNote(_)),
+            "a rejected purchase must leave the bond in the sale note"
+        );
+        let top_up = cash.mint(net, "mint-purchase-top-up", buyer.id, 1).await?;
+        net.claim("buyer-receives-top-up", &mut buyer, &[top_up])
+            .await?;
         let bought = net
             .take_credit_note(
                 "buy-bond",
@@ -319,6 +415,35 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
         let proceeds = sealed_by(&price_note, &bought.result)?;
         net.take_credit_note("claim-sale-price", id, &mut fund, &proceeds, &[])
             .await?;
+        // the seller gave up the bond and with it the repayment
+        repayment_refused(
+            net,
+            "repayment-to-seller",
+            &mut fund,
+            &swap,
+            bond,
+            terms.burn_serial(),
+        )
+        .await?;
+        ledger_unchanged!();
+        // The seller holds the price again, so a second fill of its sale note executes and
+        // proves. The node refuses it: the note is spent.
+        let second_price = BondSale {
+            buyer_id: fund.id,
+            ..sale
+        }
+        .expected_payment_note()?;
+        let request = consume_request(
+            vec![net.spent_input(&listing).await?],
+            std::slice::from_ref(&listing),
+            fund.id,
+            &[],
+            vec![second_price],
+        )?;
+        net.refused("second-purchase", &mut fund, request, ERR_NOTE_SPENT)
+            .await?;
+        ledger_unchanged!();
+        follow(net, &mut bonds, &key, net.tip().await?).await?;
     }
     let holder = if outcome == Outcome::Sale {
         &mut buyer
@@ -390,4 +515,25 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use miden_protocol::errors::tx_kernel::{
+        ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW,
+        ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND,
+    };
+
+    /// The runner recognizes a rejection by its message, without the protocol's testing feature.
+    #[test]
+    fn rejection_messages_are_the_protocol_ones() {
+        assert_eq!(
+            super::ERR_BOND_NOT_HELD,
+            ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND.message()
+        );
+        assert_eq!(
+            super::ERR_PRICE_NOT_HELD,
+            ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW.message()
+        );
+    }
 }
