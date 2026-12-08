@@ -624,7 +624,7 @@ try {
   await untilAmount("the fund's account claimed the mint by itself", fundBefore + 77);
   await until("the fund desk says so", /Claim received notes \(automatic\): confirmed/);
   await untilCards("the automatic claim is a step of its own, with its transaction card", "claim.confirmed",
-    (step) => /\(automatic\)/.test(step.label) && step.badge === "1 transaction · atomic" && step.cards.length === 1 && step.cards[0].kind === "own" && step.cards[0].consumed >= 1);
+    (step) => /\(automatic\)/.test(step.label) && step.badge === "1 transaction" && step.cards.length === 1 && step.cards[0].kind === "own" && !step.cards[0].atomic && step.cards[0].consumed >= 1);
   await open("originator");
   await press("Send the terms", { principal: "77", interestPercent: "5" });
   await untilCard("originator desk shows the second loan, not issued", "77", /Bond\s*Not issued/);
