@@ -16,8 +16,8 @@
 //
 //   CREDIT_TOKENS='{"originator":"…",…}' node drive.mjs <stage>...
 //
-// Stages: setup tracking bond-open bond-close reclaim sale confiscation. `drive.sh` runs them, and
-// restarts backends between bond-open and bond-close.
+// Stages: setup tracking bond-open bond-close reclaim sale confiscation private-controls.
+// `drive.sh` runs them, and restarts backends between bond-open and bond-close.
 const tokens = JSON.parse(process.env.CREDIT_TOKENS);
 // On the backends' network each one is reached by its service name. CREDIT_URLS overrides that.
 const urls = JSON.parse(process.env.CREDIT_URLS ?? "{}");
@@ -505,6 +505,132 @@ for (const stage of stages) {
     check("holder's balance on-chain is the confiscated amount", customer(authority, "holder").publicBalance, taken);
     check("authority's ledger: the holder keeps what it cannot spend", [customer(authority, "holder").balance, customer(authority, "holder").confiscated], [taken, taken]);
     await reconcile("the seizure", left);
+  }
+  if (stage === "private-controls") {
+    console.log("== private-controls: the authority's controls on the borrower, a private account ==");
+    // The confiscation stage ran on Company B, whose balance anyone reads from the chain. The
+    // borrower's account is private: the chain holds a commitment to it and nothing else. The
+    // faucet records what it froze and confiscated under the account's ID all the same, and the
+    // authority knows the balance only from the notes it decrypts.
+    const on = { target: "borrower" };
+    const [minted, late, kept, taken] = [500, 50, 100, 300];
+    if (!(await view("authority")).tracking.decrypting) await act("authority", "decrypt");
+    let authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.decrypting && v.tracking.caughtUp && v.totals);
+    // what earlier stages left in notes nobody claims
+    let inTransit = authority.totals.inTransit;
+    let unnamed = authority.totals.inTransitUnnamed;
+    const start = customer(authority, "borrower");
+    check("the borrower starts unblocked, with nothing frozen", [start.blocked, start.frozen], [false, 0]);
+    const account = (await view("borrower")).account;
+    let confiscated = start.confiscated;
+    // After each control: the ledger equals every wallet and the supply, the faucet's public
+    // storage has the frozen and confiscated amounts under the borrower's account ID, and
+    // the authority reads no balance of the borrower from the chain, as it does of Company B.
+    const audit = async (what, frozen, blocked) => {
+      const v = await reconcile(what, inTransit);
+      const [seen, own, control] = [customer(v, "borrower"), await view("borrower"), customer(v, "holder")];
+      check(`${what}: the faucet's record under the borrower's account ID`,
+        [seen.account, seen.blocked, seen.frozen, seen.confiscated, own.frozenAmount, own.confiscatedAmount],
+        [account, blocked, frozen, confiscated, String(frozen), String(confiscated)]);
+      check(`${what}: the chain has no balance of the borrower, and has Company B's`,
+        [seen.publicBalance, typeof control.publicBalance], [null, "number"]);
+      return v;
+    };
+    // the borrower claims by hand here, so that a note can wait while it is blocked
+    const automatic = (await view("borrower")).autoClaim;
+    await claiming("borrower", false);
+
+    // 1. the ledger has the balance of the private account
+    const before = await balance("borrower");
+    await act("authority", "mint", { ...on, amount: minted });
+    inTransit += minted;
+    await audit("the mint in transit to the private account", 0, false);
+    await claim("borrower", before + minted);
+    inTransit -= minted;
+    let held = before + minted;
+    authority = await audit("the private account's claim", 0, false);
+    check("authority's ledger: the borrower's balance is the wallet's own", [customer(authority, "borrower").balance, await balance("borrower")], [held, held]);
+
+    // 2. a frozen amount cannot be sent, and the rest can
+    const frozen = held - kept;
+    const supply = authority.supply;
+    authority = (await act("authority", "freeze", { ...on, amount: frozen })).view;
+    check("token supply after the freeze", authority.supply, supply);
+    let desk = await until("borrower", "the freeze in the faucet's record of its account", (v) => v.frozenAmount === String(frozen));
+    check("borrower's desk: held, available, frozen", [desk.balance, desk.availableBalance, desk.frozenAmount], [held, String(kept), String(frozen)]);
+    await audit("the freeze", frozen, false);
+    await refused("borrower", "pay", { amount: kept + 1 }, `between 1 and ${kept}`);
+    check("nothing was submitted", await balance("borrower"), held);
+    await act("borrower", "pay", { amount: kept });
+    held -= kept;
+    // the payee is an account outside the demo, which never claims
+    inTransit += kept;
+    unnamed += kept;
+    await until("authority", "the borrower's payment in the ledger", (v) => v.totals.inTransitUnnamed === unnamed);
+    await audit("the payment of the available part", frozen, false);
+    // everything left is frozen
+    await refused("borrower", "pay", { amount: 1 }, `has 0 stablecoins available of the ${held} it holds`);
+    authority = (await act("authority", "unfreeze", { ...on, amount: frozen })).view;
+    desk = await until("borrower", "the release in the faucet's record of its account", (v) => v.frozenAmount === "0");
+    check("borrower's desk: held, available, frozen", [desk.balance, desk.availableBalance, desk.frozenAmount], [held, String(held - confiscated), "0"]);
+    await audit("the release", 0, false);
+
+    // 3. a blocked private account neither sends nor claims
+    await refused("authority", "confiscate", { ...on, amount: taken }, "Block the account first");
+    await act("authority", "mint", { ...on, amount: late });
+    inTransit += late;
+    await until("borrower", "a note addressed to it", (v) => v.unclaimed.length > 0);
+    authority = (await act("authority", "block", on)).view;
+    check("borrower is blocked", customer(authority, "borrower").blocked, true);
+    for (const [name, params] of [["pay", { amount: 1 }], ["claim", {}]]) {
+      const rejected = await act("borrower", name, params, "rejected");
+      check(`${name}: rejection`, rejected.lastResult.message.includes("account is blocked"), true);
+      check(`${name}: the rejected step has a reason code and a record of what was not submitted`,
+        [rejected.lastResult.code, rejected.lastResult.facts.rejectionCode, rejected.lastResult.shape.transactions, rejected.lastResult.shape.rejected,
+          rejected.view.transactions.filter((record) => record.step === rejected.lastResult.id).map((record) => [record.kind, record.id])],
+        [`${name}.rejected`, "account-blocked", 0, 1, [["rejected", null]]]);
+    }
+    check("the blocked borrower holds what it held, and its note waits", [await balance("borrower"), (await view("borrower")).unclaimed.length], [held, 1]);
+    await audit("the block", 0, true);
+
+    // 5. what the authority may confiscate from a private account is what its ledger shows
+    await act("authority", "stop-decrypting");
+    await refused("authority", "confiscate", { ...on, amount: taken }, "does not know what this private account holds");
+    await act("authority", "decrypt");
+    await audit("the chain decrypted again", 0, true);
+    await refused("authority", "confiscate", { ...on, amount: held - confiscated + 1 }, `between 1 and ${held - confiscated}`);
+
+    // 4. confiscate, re-mint to the recovery account, unblock
+    const recovery = customer(await view("authority"), "recovery").publicBalance;
+    authority = (await act("authority", "confiscate", { ...on, amount: taken })).view;
+    confiscated += taken;
+    check("token supply after confiscation", authority.supply, supply + late - taken);
+    // a confiscated amount stays in the borrower's vault and leaves the supply
+    authority = await audit("the confiscation", 0, true);
+    check("authority's ledger: the borrower's balance is unchanged", [customer(authority, "borrower").balance, await balance("borrower")], [held, held]);
+    await act("authority", "remint");
+    await claim("recovery", recovery + taken);
+    authority = await until("authority", "the recovery account's balance on-chain", (v) => customer(v, "recovery").publicBalance === recovery + taken);
+    check("token supply after re-mint", authority.supply, supply + late);
+    await audit("the re-mint", 0, true);
+    await act("authority", "unblock", on);
+    await claim("borrower", held + late);
+    held += late;
+    inTransit -= late;
+    const left = held - confiscated;
+    desk = await until("borrower", "the confiscation in the faucet's record of its account", (v) => v.confiscatedAmount === String(confiscated));
+    check("borrower's desk: held, available, frozen, confiscated",
+      [desk.balance, desk.availableBalance, desk.frozenAmount, desk.confiscatedAmount], [held, String(left), "0", String(confiscated)]);
+    await audit("the unblocked borrower's claim", 0, false);
+    await refused("borrower", "pay", { amount: left + 1 }, `between 1 and ${left}`);
+    await act("borrower", "pay", { amount: left });
+    held -= left;
+    inTransit += left;
+    unnamed += left;
+    await until("authority", "the borrower's payment in the ledger", (v) => v.totals.inTransitUnnamed === unnamed);
+    authority = await audit("the seizure", 0, false);
+    check("authority's ledger: the borrower keeps what it cannot spend", [customer(authority, "borrower").balance, customer(authority, "borrower").confiscated], [confiscated, confiscated]);
+    await claiming("borrower", automatic);
   }
   console.log(`passed: ${stage}`);
 }

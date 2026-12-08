@@ -10,7 +10,8 @@
 //! - the bond flow with a stablecoin that has the policy, where the loan and repayment notes
 //!   get an attachment when they are sealed;
 //! - the fund's side of that flow from what it is told alone: it pays the principal to a
-//!   RECIPIENT and never holds the borrower's account.
+//!   RECIPIENT and never holds the borrower's account;
+//! - the issuer's controls on a private account, of which the chain holds only a commitment.
 
 use anyhow::{Context, Result};
 use drex_credit::faucets::{
@@ -22,7 +23,7 @@ use drex_credit::issuer::{
 use drex_credit::payment;
 use drex_credit::terms::{BondTerms, CreditTerms, same_contents, same_details, sealed};
 use miden_protocol::account::auth::AuthScheme;
-use miden_protocol::account::{Account, AccountId};
+use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset};
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::note::{Note, NoteAssets, NoteStorage, NoteType, PartialNote};
@@ -30,6 +31,7 @@ use miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET;
 use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 use miden_protocol::{Felt, Word};
+use miden_standards::account::wallets::BasicWallet;
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
 };
@@ -38,7 +40,10 @@ use miden_standards::note::{
     EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, P2idNoteStorage, TxFeeNote,
 };
 use miden_standards::tx_script::SendNotesTransactionScript;
-use miden_testing::{Auth, MockChain, MockChainBuilder, assert_transaction_executor_error};
+use miden_testing::{
+    AccountState, Auth, MockChain, MockChainBuilder, MockTransactionInput,
+    assert_transaction_executor_error,
+};
 use miden_tx::TransactionExecutorError;
 use rand::RngExt;
 
@@ -447,6 +452,294 @@ async fn issuer_blocks_confiscates_and_remints_through_notes() -> Result<()> {
     // the recipient claims the sealed note, revealing the nullifier the issuer computed
     consume(&mut chain, other, &sent, vec![], &[stablecoin.faucet_id]).await?;
     assert!(chain.is_note_consumed(&details.nullifier(on_chain.metadata())));
+    Ok(())
+}
+
+/// Adds an existing private wallet. The chain holds only a commitment to its state, so the
+/// caller keeps the returned account current with [`commit_private`].
+fn add_private_wallet(builder: &mut MockChainBuilder) -> Result<Account> {
+    let seed = builder.rng_mut().random();
+    builder.add_account_from_builder(
+        Auth::BasicAuth {
+            auth_scheme: AuthScheme::Falcon512Eidos,
+        },
+        AccountBuilder::new(seed)
+            .account_type(AccountType::Private)
+            .with_component(BasicWallet)
+            .with_assets([fee_asset()]),
+        AccountState::Exists,
+    )
+}
+
+/// Commits the transaction of a private account and applies it to the owner's copy, which must
+/// then match the commitment in the block. The block holds nothing else about the account.
+fn commit_private(
+    chain: &mut MockChain,
+    account: &mut Account,
+    tx: &ExecutedTransaction,
+) -> Result<()> {
+    commit(chain, tx)?;
+    account.apply_patch(tx.account_patch())?;
+    let block = chain.latest_block();
+    let update = block
+        .body()
+        .updated_accounts()
+        .iter()
+        .find(|update| update.account_id() == account.id())
+        .context("the block must update the account")?;
+    assert!(
+        update.is_private(),
+        "the block must hold only the account's commitment"
+    );
+    assert_eq!(update.final_state_commitment(), account.to_commitment());
+    Ok(())
+}
+
+/// Like [`send`], for a private wallet: the transaction runs on the owner's copy of the account.
+async fn send_private(
+    chain: &MockChain,
+    sender: &Account,
+    notes: &[Note],
+    foreign: &[AccountId],
+) -> Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+    let partial: Vec<_> = notes.iter().cloned().map(PartialNote::from).collect();
+    let script = SendNotesTransactionScript::new(&sender.code_interface(), &partial)?;
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(chain
+        .build_transaction(sender.clone())
+        .send_notes_script(&script)
+        .expected_output_notes(notes.iter().cloned().map(RawOutputNote::Full).collect())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await)
+}
+
+/// A private wallet's attempt to claim `note`, on the owner's copy of the account.
+async fn claim_private(
+    chain: &MockChain,
+    account: &Account,
+    note: &Note,
+    foreign: &[AccountId],
+) -> Result<Result<ExecutedTransaction, TransactionExecutorError>> {
+    let foreign = foreign
+        .iter()
+        .map(|id| chain.get_foreign_account_inputs(*id))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(chain
+        .build_transaction(MockTransactionInput::from(account.clone()))
+        .authenticated_input_note(note.clone())
+        .foreign_accounts(foreign)
+        .native_fee_auth_args()
+        .build()?
+        .execute()
+        .await)
+}
+
+/// The issuer's controls bind a private account.
+///
+/// The faucet stores what it froze and confiscated under the account's ID, in its own public
+/// storage. The check runs inside the holder's own transaction, on the balance the transaction
+/// starts with and on what it receives and sends, so it needs nothing public about the account.
+/// The chain holds only commitments to the holder's state. The faucet does not know the
+/// holder's balance either: the issuer chooses the amount to confiscate.
+#[tokio::test]
+async fn issuer_controls_bind_a_private_holder() -> Result<()> {
+    const HOLDER_AMOUNT: u64 = 500;
+    const LATE_AMOUNT: u64 = 50;
+    const FROZEN_AMOUNT: u64 = 100;
+    const CONFISCATED_AMOUNT: u64 = 300;
+    const SUPPLY: u64 = HOLDER_AMOUNT + LATE_AMOUNT;
+    const SPENDABLE_AMOUNT: u64 = SUPPLY - CONFISCATED_AMOUNT;
+
+    let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
+    let (stablecoin, faucet, funding) = add_stablecoin(&mut builder)?;
+    let mut holder = add_private_wallet(&mut builder)?;
+    let holder_id = holder.id();
+    assert!(holder_id.is_private());
+    let recovery = add_wallet(&mut builder)?.id();
+    let other = add_wallet(&mut builder)?.id();
+    let mut chain = builder.build()?;
+    deploy(&mut chain, faucet, &funding).await?;
+    // the chain has no state of the holder to read
+    assert!(chain.committed_account(holder_id).is_err());
+    let money = [stablecoin.faucet_id];
+    let own_balance = |holder: &Account| -> Result<u64> {
+        Ok(holder.vault().get_balance(stablecoin.asset_id())?.as_u64())
+    };
+    let faucet_account = |chain: &MockChain| chain.committed_account(stablecoin.faucet_id).cloned();
+    let restricted = |chain: &MockChain| -> Result<(u64, u64)> {
+        let (frozen, confiscated) = restricted_amounts(&faucet_account(chain)?, holder_id)?;
+        Ok((frozen.as_u64(), confiscated.as_u64()))
+    };
+    let supply =
+        |chain: &MockChain| -> Result<u64> { Ok(token_supply(&faucet_account(chain)?)?.as_u64()) };
+    let amount = |amount: u64| AssetAmount::new(amount);
+    let mint_to_holder = |amount: u64| {
+        mint_note(
+            stablecoin.issuer_id,
+            stablecoin.faucet_id,
+            holder_id,
+            AssetAmount::new(amount)?,
+            rand::rng().random(),
+            rand::rng().random(),
+        )
+    };
+
+    // the faucet mints into a public P2ID note, which the private holder claims
+    let (mint, p2id) = mint_to_holder(HOLDER_AMOUNT)?;
+    stablecoin.issuer_note(&mut chain, &mint).await?;
+    let tx = claim_private(&chain, &holder, &p2id, &money).await??;
+    commit_private(&mut chain, &mut holder, &tx)?;
+    assert_eq!(own_balance(&holder)?, HOLDER_AMOUNT);
+    // a second note stays unclaimed until the holder is unblocked
+    let (mint, late) = mint_to_holder(LATE_AMOUNT)?;
+    stablecoin.issuer_note(&mut chain, &mint).await?;
+    assert_eq!(supply(&chain)?, SUPPLY);
+
+    // FREEZE
+    // --------------------------------------------------------------------------------------------
+
+    let restriction = |config| {
+        supply_restriction_note(
+            stablecoin.issuer_id,
+            stablecoin.faucet_id,
+            config,
+            rand::rng().random(),
+        )
+    };
+    let freeze = restriction(SupplyRestrictionConfig::Freeze {
+        account: holder_id,
+        amount: amount(FROZEN_AMOUNT)?,
+    })?;
+    stablecoin.issuer_note(&mut chain, &freeze).await?;
+    assert_eq!(restricted(&chain)?, (FROZEN_AMOUNT, 0));
+    assert_eq!(supply(&chain)?, SUPPLY);
+    // one unit of the frozen amount cannot be sent
+    let note = transfer(
+        &stablecoin,
+        holder_id,
+        other,
+        HOLDER_AMOUNT - FROZEN_AMOUNT + 1,
+    )?;
+    let result = send_private(&chain, &holder, &[note], &money).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
+    );
+    // the available part can: the transaction executes, and the holder does not submit it
+    let note = transfer(&stablecoin, holder_id, other, HOLDER_AMOUNT - FROZEN_AMOUNT)?;
+    send_private(&chain, &holder, &[note], &money).await??;
+    let unfreeze = restriction(SupplyRestrictionConfig::Unfreeze {
+        account: holder_id,
+        amount: amount(FROZEN_AMOUNT)?,
+    })?;
+    stablecoin.issuer_note(&mut chain, &unfreeze).await?;
+    assert_eq!(restricted(&chain)?, (0, 0));
+    // unfrozen, the whole balance can be sent
+    let note = transfer(&stablecoin, holder_id, other, HOLDER_AMOUNT)?;
+    send_private(&chain, &holder, &[note], &money).await??;
+
+    // BLOCK
+    // --------------------------------------------------------------------------------------------
+
+    let block = blocklist_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        BlocklistConfig::BlockAccount { account: holder_id },
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &block).await?;
+    // a blocked private account neither sends nor claims
+    let note = transfer(&stablecoin, holder_id, other, 1)?;
+    let result = send_private(&chain, &holder, &[note], &money).await?;
+    assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
+    let result = claim_private(&chain, &holder, &late, &money).await?;
+    assert_transaction_executor_error!(result, ERR_ACCOUNT_IS_BLOCKED);
+
+    // CONFISCATE, RE-MINT, UNBLOCK
+    // --------------------------------------------------------------------------------------------
+
+    // The holder makes no transaction, so its state and the chain's commitment to it stay as
+    // they were.
+    let commitment = holder.to_commitment();
+    let confiscate = confiscate_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        holder_id,
+        amount(CONFISCATED_AMOUNT)?,
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &confiscate).await?;
+    assert_eq!(restricted(&chain)?, (0, CONFISCATED_AMOUNT));
+    assert_eq!(supply(&chain)?, SUPPLY - CONFISCATED_AMOUNT);
+    stablecoin
+        .mint(&mut chain, recovery, CONFISCATED_AMOUNT)
+        .await?;
+    assert_eq!(
+        chain
+            .committed_account(recovery)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?,
+        amount(CONFISCATED_AMOUNT)?
+    );
+    assert_eq!(supply(&chain)?, SUPPLY);
+    let unblock = blocklist_note(
+        stablecoin.issuer_id,
+        stablecoin.faucet_id,
+        BlocklistConfig::UnblockAccount { account: holder_id },
+        rand::rng().random(),
+    )?;
+    stablecoin.issuer_note(&mut chain, &unblock).await?;
+    assert_eq!(holder.to_commitment(), commitment);
+    assert_eq!(own_balance(&holder)?, HOLDER_AMOUNT);
+    assert!(chain.committed_account(holder_id).is_err());
+
+    // unblocked, the holder claims the second note
+    let tx = claim_private(&chain, &holder, &late, &money).await??;
+    commit_private(&mut chain, &mut holder, &tx)?;
+    assert_eq!(own_balance(&holder)?, SUPPLY);
+
+    // one unit of the confiscated amount cannot be sent
+    let note = transfer(&stablecoin, holder_id, other, SPENDABLE_AMOUNT + 1)?;
+    let result = send_private(&chain, &holder, &[note], &money).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
+    );
+    // the rest can
+    let note = transfer(&stablecoin, holder_id, other, SPENDABLE_AMOUNT)?;
+    let tx = send_private(&chain, &holder, std::slice::from_ref(&note), &money).await??;
+    commit_private(&mut chain, &mut holder, &tx)?;
+    assert_eq!(own_balance(&holder)?, CONFISCATED_AMOUNT);
+    let sent = sealed_by(&note, &tx)?;
+    consume(&mut chain, other, &sent, vec![], &money).await?;
+
+    // what is left is exactly the confiscated amount, and none of it moves
+    let note = transfer(&stablecoin, holder_id, other, 1)?;
+    let result = send_private(&chain, &holder, &[note], &money).await?;
+    assert_transaction_executor_error!(
+        result,
+        ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE
+    );
+    // what the wallets hold, less what the faucet confiscated, is the supply
+    let held = own_balance(&holder)?
+        + [recovery, other]
+            .iter()
+            .map(|id| {
+                Ok(chain
+                    .committed_account(*id)?
+                    .vault()
+                    .get_balance(stablecoin.asset_id())?
+                    .as_u64())
+            })
+            .sum::<Result<u64>>()?;
+    assert_eq!(held - CONFISCATED_AMOUNT, supply(&chain)?);
+    assert_eq!(restricted(&chain)?, (0, CONFISCATED_AMOUNT));
     Ok(())
 }
 

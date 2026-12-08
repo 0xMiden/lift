@@ -261,7 +261,7 @@ CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e
 
 The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
 
-`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn.
+`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn. The confiscation scenario freezes, blocks, confiscates and re-mints on a public holder and on a private one.
 
 ### How an authority follows accounts
 
@@ -470,7 +470,7 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 `./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. The role isolation check also inspects raw offers, saved state and each fund’s API.
+`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. Its last two stages run the authority's controls on Company B, a public account, and on the borrower, a private one: freeze, block, confiscate, re-mint and unblock, with the ledger checked against every wallet and the supply after each. The role isolation check also inspects raw offers, saved state and each fund’s API.
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after escrow and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 

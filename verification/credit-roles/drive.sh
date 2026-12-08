@@ -58,5 +58,5 @@ for role in holder investor creditor borrower; do
     "$@" exec -T "credit-$role" drex-credit-role check-forgery "$role" --state "/var/lib/lift/credit-roles/$role"
 done
 
-drive reclaim sale confiscation
+drive reclaim sale confiscation private-controls
 echo "passed: all stages"
