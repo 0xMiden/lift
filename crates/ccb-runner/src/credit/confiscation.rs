@@ -213,18 +213,12 @@ impl Controls<'_> {
             )
             .await?;
         if !holder.id.is_public() {
+            // The node's block is the evidence that the chain holds only a commitment to the
+            // private holder. Asking the client for the account's details would prove nothing:
+            // it answers `None` for a private ID without asking the node.
             self.net
                 .verify_private_update(holder, claimed.block)
                 .await?;
-            check(
-                "the chain holds only a commitment to the private holder",
-                self.net
-                    .rpc()
-                    .get_account_details(holder.id)
-                    .await?
-                    .is_none(),
-                true,
-            )?;
         }
         check(
             "holder's balance",

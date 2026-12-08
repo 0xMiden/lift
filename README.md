@@ -470,7 +470,7 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 `./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. Its last two stages run the authority's controls on Company B, a public account, and on the borrower, a private one: freeze, block, confiscate, re-mint and unblock, with the ledger checked against every wallet and the supply after each. The role isolation check also inspects raw offers, saved state and each fund’s API.
+`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. Its last two stages run the authority's controls. On Company B, a public account, the authority blocks, confiscates, re-mints and unblocks, and the ledger is checked against every wallet and the supply after the confiscation, the re-mint and Company B's last payment. On the borrower, a private account, it also freezes and unfreezes, and the ledger is checked after every control and every payment. The role isolation check also inspects raw offers, saved state and each fund’s API.
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after escrow and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 
