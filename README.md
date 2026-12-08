@@ -261,7 +261,7 @@ CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e
 
 The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
 
-`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn.
+`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation`, `collateral` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn. The collateral scenario pledges the bond to a lending pool for a loan in one transaction, and after the deadline the pool sells the bond to a buyer, who collects the repayment.
 
 ### How an authority follows accounts
 

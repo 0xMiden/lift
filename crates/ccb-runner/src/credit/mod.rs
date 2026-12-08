@@ -4,6 +4,7 @@
 //! Each party still has its own SDK store and key store, and learns about the others only from
 //! what they hand over explicitly or from the chain.
 mod bond;
+mod collateral;
 mod confiscation;
 mod issuance;
 mod record;
@@ -83,15 +84,18 @@ pub enum Scenario {
     Tracking,
     /// `issuer_tracks_private_bond_transfers` (protocol PR 4284)
     BondTracking,
+    /// A bond pledged to a lending pool and sold after the fund defaults.
+    Collateral,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Bond,
         Self::EscrowReclaim,
         Self::Confiscation,
         Self::Tracking,
         Self::BondTracking,
+        Self::Collateral,
     ];
 
     fn name(self) -> &'static str {
@@ -101,6 +105,7 @@ impl Scenario {
             Self::Confiscation => "confiscation",
             Self::Tracking => "tracking",
             Self::BondTracking => "bond-tracking",
+            Self::Collateral => "collateral",
         }
     }
 }
@@ -130,6 +135,7 @@ pub async fn run(
             Scenario::Confiscation => confiscation::run(&mut net).await,
             Scenario::Tracking => tracking::run(&mut net).await,
             Scenario::BondTracking => bond::run(&mut net, bond::Outcome::Sale).await,
+            Scenario::Collateral => collateral::run(&mut net).await,
         }
         .with_context(|| format!("scenario {}", scenario.name()))?;
         println!("== {} passed ==", scenario.name());

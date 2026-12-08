@@ -40,6 +40,8 @@ enum Run {
     Tracking,
     /// issuer_tracks_private_bond_transfers
     BondTracking,
+    /// A bond pledged to a lending pool and sold after the fund defaults.
+    Collateral,
     /// All credit scenarios.
     All,
 }
@@ -53,6 +55,7 @@ async fn main() -> Result<()> {
         Run::Confiscation => &[Scenario::Confiscation],
         Run::Tracking => &[Scenario::Tracking],
         Run::BondTracking => &[Scenario::BondTracking],
+        Run::Collateral => &[Scenario::Collateral],
         Run::All => &Scenario::ALL,
     };
     credit::run(
