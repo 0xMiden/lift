@@ -1,0 +1,21 @@
+# The note with which its sender pays a collateral pool for a bond (see `collateral_pool.masm`).
+#
+# The note holds the payment in the pool's currency. Its storage names the bond and the private
+# P2ID note in which the pool sends it to this note's sender:
+#
+#   [BOND_ASSET_ID, RETURN_SERIAL_NUM, return_tag]
+#
+# Before the deadline of the bond's deal, the pool accepts the note only from the depositor and
+# only if it pays the redemption amount. From the deadline on, it accepts it from anyone.
+
+use drex::credit::collateral_pool
+
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Requires that the account exposes:
+#! - drex::credit::collateral_pool::release procedure.
+@note_script
+pub proc main()
+    call.collateral_pool::release
+end

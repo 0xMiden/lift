@@ -14,11 +14,14 @@
 //! [`sale`] is the sale of a bond to another investor, which the protocol's test does not have.
 //! [`tracker`] is how an authority follows its token account by account: the issuer the
 //! stablecoin, and the originator its bonds (protocol PR 4284).
+//! [`pool`] is a lending pool that holds a bond as collateral and lets it go only by its rules.
+//! The demo does not use it.
 
 pub mod faucets;
 pub mod issuance;
 pub mod issuer;
 pub mod payment;
+pub mod pool;
 pub mod sale;
 pub mod terms;
 pub mod tracker;
