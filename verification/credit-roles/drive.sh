@@ -2,7 +2,7 @@
 # Run with the same Compose command, project and files as credit-roles-up.
 #
 # Drives every role's API with that role's own token through the protocol test's scenarios and
-# a secondary sale, restarts four backends after funding and before issuance and continues it, and shows
+# a secondary sale, restarts four backends after automatic issuance and continues the loan, and shows
 # that the backends reject messages a role may not send.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,7 +23,16 @@ drive() {
         "${project}-credit-desk" - "$@" < "$here/drive.mjs"
 }
 
+compose=("$@")
+with_scd_offline() (
+    "${compose[@]}" stop credit-originator
+    trap '"${compose[@]}" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-originator' EXIT
+    drive "$@"
+)
+
 drive setup tracking bond-open
+with_scd_offline bond-fund
+drive bond-issue
 
 # Resend the exact acknowledged escrow envelope through the sender's ordinary outbox.
 processed() {
@@ -58,5 +67,7 @@ for role in holder investor creditor borrower; do
     "$@" exec -T "credit-$role" drex-credit-role check-forgery "$role" --state "/var/lib/lift/credit-roles/$role"
 done
 
-drive reclaim sale confiscation
+drive reclaim-open
+with_scd_offline reclaim-cancel
+drive reclaim-close sale confiscation
 echo "passed: all stages"

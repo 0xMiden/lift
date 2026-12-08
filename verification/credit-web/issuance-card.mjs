@@ -9,6 +9,7 @@ export function readIssuanceCard(js) {
     if (!group) return null;
     return {
       step: Number(group.dataset.step),
+      label: group.querySelector('h3')?.textContent,
       cards: Array.from(group.querySelectorAll('.tx-card'), card => card.dataset.kind),
       inputs: Array.from(group.querySelectorAll('.tx-consumed .tx-note summary .tx-badge:first-child'), badge => badge.textContent),
       outputs: Array.from(group.querySelectorAll('.tx-created .tx-note:not(.fee)'), note => [
@@ -22,6 +23,7 @@ export async function verifyNewIssuanceCard(js, previous) {
   for (let attempt = 0; attempt < proofWaitSeconds; attempt++) {
     const card = await readIssuanceCard(js);
     if (card && card.step > (previous?.step ?? 0)) {
+      assert.match(card.label, /Issue \(automatic\)/);
       assert.deepEqual(card.cards, ["own"], "SCD must sign a single issuance transaction");
       assert.deepEqual(card.inputs, ["MINT_ON_PAYMENT", "ESCROW"]);
       assert.deepEqual(card.outputs, [["P2ID", "private"], ["P2ID", "private"]]);

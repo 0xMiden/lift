@@ -526,6 +526,7 @@ try {
   await open("originator");
   await until("SCD received authorization", /Authorized\. Choose a fund/);
   await pressOn("120","Offer loan",{creditor:"investor"});
+  const previousIssuance = await readIssuanceCard(js);
   await open("investor");
   await until("fund received the private offer", /Loan offered for funding/);
   // what the fund is shown of the loan: the amounts, and nothing of the borrower
@@ -537,13 +538,10 @@ try {
   expect("the offer and its links withhold the borrower's account", !(await loanCard("120", "outerHTML")).includes(borrowerAccount.slice(2)));
   await shot("fund-loan");
   await pressOn("120", "Fund the loan");
-  await until("fund reserved principal", /Principal reserved for issuance/);
+  await untilCard("fund reserved principal", "120", /Principal reserved for issuance|Bond ready to claim|Bond held in this wallet/);
   await untilCards("funding creates one private escrow", "fund-loan.confirmed", (step) => step.cards.length === 1 && step.cards[0].kind === "own");
   await shot("investor");
   await open("originator");
-  await untilCard("SCD can issue", "120", /Principal reserved\. Ready to issue/);
-  const previousIssuance = await readIssuanceCard(js);
-  await pressOn("120","Issue");
   await verifyNewIssuanceCard(js, previousIssuance);
   await untilCard("SCD tracks the current holder","120",naming("Bond holder\\s*", names.investor));
   await shot("originator-cards");
@@ -635,10 +633,7 @@ try {
   await pressOn("77", "Offer loan", {creditor:"creditor"});
   await open("fund");
   await pressOn("77", "Fund the loan");
-  await open("originator");
-  await pressOn("77","Issue");
-  await open("fund");
-  await until("fund claimed the bond", /Bond held in this wallet/);
+  await untilCard("fund claimed the bond", "77", /Bond held in this wallet/);
   await open("borrower");
   // nobody presses a button here: the loan note is addressed to this account
   await untilAmount("the borrower's account took the loan by itself", borrowerHeld + 77);

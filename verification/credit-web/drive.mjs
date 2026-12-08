@@ -169,9 +169,10 @@ async function originate(current, principal, percent) {
 
 async function issueAndClaim(loan) {
   const id = { loan: loan.id };
-  await waitLoan("originator", loan.id, (l) => l?.escrowed);
-  let current = await act("issue-bond", id);
-  const step = current.lastResult;
+  let current = await waitLoan("originator", loan.id, (l) => l?.bondStatus === "issued");
+  const issues = current.results.filter((step) => step.code === "issue-bond.confirmed" && step.facts.loan === loan.id);
+  check("SCD issued this loan once, automatically", issues.map((step) => step.facts.automatic), [true]);
+  const [step] = issues;
   const own = current.roles.originator.transactions.filter((tx) => tx.step === step.id);
   check("one signed SCD issuance", [step.shape.kinds, own.length, own[0].account.id], [["own"], 1, current.roles.originator.account]);
   check("issuance consumes the two notes in protocol order", own[0].inputs.map((n) => n.script), ["MINT_ON_PAYMENT", "ESCROW"]);

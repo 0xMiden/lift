@@ -33,9 +33,10 @@ mod views;
 mod wallet;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::issuance::scd_account;
@@ -80,6 +81,8 @@ use crate::files::private_dir;
 
 /// How long the worker waits for an action before it syncs every role again.
 const SYNC_INTERVAL: Duration = Duration::from_secs(3);
+/// Back off a failed automatic operation while other loans and wallets can still make progress.
+const AUTO_RETRY: Duration = Duration::from_secs(90);
 /// The most one mint or one loan moves.
 const MAX_AMOUNT: u64 = 1_000_000_000;
 
@@ -450,11 +453,7 @@ impl Action {
             }
             (Self::IssueBond, Some(loan)) => {
                 needs(
-                    loan.accepted == Some(true)
-                        && loan.escrowed
-                        && !loan.cancelled
-                        && !loan.reclaimed
-                        && loan.bond_status == Some("not issued"),
+                    loan.ready_to_issue(),
                     "Issuance needs an unspent authorization and funded escrow.",
                 )?;
             }
@@ -722,9 +721,46 @@ fn auto_step(wallet: &Wallet, loan_to_take: Option<Word>) -> Option<Request> {
     })
 }
 
+#[derive(Default)]
+struct AutoIssuance {
+    retry_after: HashMap<String, Instant>,
+}
+
+impl AutoIssuance {
+    fn next(&mut self, snapshot: &Snapshot) -> Option<Request> {
+        // A failed refresh retains the last good view, including loans that were ready then.
+        let sync = snapshot.sync.get(&Role::Originator)?;
+        if !sync.observed || sync.error.is_some() || snapshot.network_sync.error.is_some() {
+            return None;
+        }
+        let now = Instant::now();
+        self.retry_after.retain(|_, deadline| *deadline > now);
+        let loan = snapshot
+            .party(Role::Originator)?
+            .loans
+            .iter()
+            .find(|loan| loan.ready_to_issue() && !self.retry_after.contains_key(&loan.id))?;
+        Some(Request {
+            loan: Some(Word::try_from(loan.id.as_str()).ok()?),
+            ..Request::new(Action::IssueBond, Role::Originator)
+        })
+    }
+
+    fn finished(&mut self, request: &Request, confirmed: bool) {
+        if !confirmed
+            && request.action == Action::IssueBond
+            && let Some(loan) = request.loan
+        {
+            self.retry_after
+                .insert(loan.to_hex(), Instant::now() + AUTO_RETRY);
+        }
+    }
+}
+
 /// The label of a step an account took by itself.
 fn auto_label(action: Action) -> &'static str {
     match action {
+        Action::IssueBond => "Issue (automatic)",
         Action::TakeLoan => "Take the loan (automatic)",
         Action::ClaimBond => "Claim bond (automatic)",
         _ => "Claim received notes (automatic)",
@@ -883,9 +919,11 @@ impl Desk {
         Ok((&mut self.net, wallet))
     }
 
-    /// The step an account that claims by itself takes now, if any: consuming the notes it
-    /// was told about, or, for the borrower, the loan note it found on-chain.
-    fn auto_step(&self) -> Option<Request> {
+    /// Issue a funded loan or let a wallet claim notes addressed to it.
+    fn auto_step(&self, issuance: &mut AutoIssuance) -> Option<Request> {
+        if let Some(request) = issuance.next(&self.last) {
+            return Some(request);
+        }
         HOLDERS.into_iter().find_map(|role| {
             let wallet = match role {
                 Role::Creditor => &self.creditor.wallet,
@@ -1439,6 +1477,7 @@ impl Service {
                     None
                 }
             };
+            let mut issuance = AutoIssuance::default();
             loop {
                 let request = match tokio::time::timeout(SYNC_INTERVAL, requests.recv()).await {
                     Ok(Some(request)) => request,
@@ -1454,10 +1493,11 @@ impl Service {
                                 let shown = inner.delivered.len();
                                 inner.delivered.extend_from_slice(&desk.delivered[shown..]);
                             }
-                            if let Some(request) = desk.auto_step()
+                            if let Some(request) = desk.auto_step(&mut issuance)
                                 && self.begin_auto(&request)
                             {
                                 let confirmed = self.perform(desk, &request).await;
+                                issuance.finished(&request, confirmed);
                                 if let Ok((_, wallet)) = desk.wallet(request.actor) {
                                     wallet.claimed_by_itself(confirmed);
                                 }
@@ -1685,7 +1725,7 @@ fn presets() -> Value {
                 "borrower: accept-terms (publish the authorization)",
                 "originator: offer-loan creditor=creditor",
                 "creditor: fund-loan (reserve the principal)",
-                "originator: issue-bond",
+                "originator: issue-bond (automatic)",
                 "creditor: claim-bond",
                 "borrower: take-loan (by itself, unless it claims by hand)",
                 "borrower: repay",
@@ -1724,7 +1764,7 @@ fn presets() -> Value {
             "test": "issuer_tracks_private_bond_transfers",
             "steps": [
                 "originator: propose-loan, borrower: accept-terms, originator: offer-loan creditor=creditor",
-                "creditor: fund-loan, originator: issue-bond, creditor: claim-bond",
+                "creditor: fund-loan, originator: issue-bond (automatic), creditor: claim-bond",
                 "creditor: offer-sale (the originator sees the bond leave the creditor)",
                 "investor: buy-bond (the originator sees the investor hold the bond)",
                 "borrower: take-loan, repay",
@@ -1856,7 +1896,9 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
     for loan in &mut party.loans {
         loan.actions = Action::ALL
             .into_iter()
-            .filter(|action| action.on_loan() && action.actors().contains(&role))
+            .filter(|action| {
+                action.on_loan() && *action != Action::IssueBond && action.actors().contains(&role)
+            })
             .filter(|action| {
                 let params = Params {
                     actor: Some(role.name().into()),
@@ -2713,6 +2755,39 @@ mod tests {
     }
 
     #[test]
+    fn automatic_issuance_uses_fresh_observations_and_retries_each_loan_independently() {
+        let mut snapshot = ready();
+        let mut issuance = AutoIssuance::default();
+        let scd = Role::Originator;
+        the_loan(&mut snapshot, scd).accepted = Some(true);
+        the_loan(&mut snapshot, scd).escrowed = true;
+        assert!(issuance.next(&snapshot).is_none());
+        snapshot.refresh_role(scd, Ok(SyncView::at_block(7)));
+        snapshot.refresh_role(scd, Err(anyhow::anyhow!("could not read the faucet")));
+        assert!(issuance.next(&snapshot).is_none());
+        snapshot.refresh_role(scd, Ok(SyncView::at_block(8)));
+        snapshot.network_sync.error = Some("could not reconcile a pending transaction".into());
+        assert!(issuance.next(&snapshot).is_none());
+        snapshot.network_sync.observe(8);
+
+        let second_id = Word::from([2u32, 0, 0, 0]);
+        let mut second = the_loan(&mut snapshot, scd).clone();
+        second.id = second_id.to_hex();
+        snapshot.parties.get_mut(&scd).unwrap().loans.push(second);
+        let first = issuance.next(&snapshot).unwrap();
+        assert_eq!((first.action, first.actor), (Action::IssueBond, scd));
+        assert_eq!(first.loan.unwrap().to_hex(), LOAN);
+        issuance.finished(&first, false);
+        assert_eq!(issuance.next(&snapshot).unwrap().loan, Some(second_id));
+        snapshot.parties.get_mut(&scd).unwrap().loans[1].cancelled = true;
+        assert!(issuance.next(&snapshot).is_none());
+        issuance.retry_after.insert(LOAN.into(), Instant::now());
+        assert_eq!(issuance.next(&snapshot).unwrap().loan, first.loan);
+        the_loan(&mut snapshot, scd).bond_status = Some("issued");
+        assert!(issuance.next(&snapshot).is_none());
+    }
+
+    #[test]
     fn a_loan_needs_terms_and_the_borrowers_acceptance() {
         let mut snapshot = ready();
         let propose = |principal, percent, creditor: &str| Params {
@@ -2779,6 +2854,13 @@ mod tests {
             Action::IssueBond
                 .request(&snapshot, &on_loan("originator"))
                 .is_ok()
+        );
+        let desk = role_json(&snapshot, Role::Originator, false);
+        assert!(
+            !desk["loans"][0]["actions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("issue-bond"))
         );
         the_loan(&mut snapshot, Role::Originator).bond_status = Some("issued");
         assert!(
