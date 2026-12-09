@@ -16,8 +16,7 @@
 //
 //   CREDIT_TOKENS='{"originator":"…",…}' node drive.mjs <stage>...
 //
-// Stages: setup tracking bond-open bond-close reclaim sale confiscation private-controls.
-// `drive.sh` runs them, and restarts backends between bond-open and bond-close.
+// drive.sh coordinates restarts during the bond and cancellation scenarios.
 const tokens = JSON.parse(process.env.CREDIT_TOKENS);
 // On the backends' network each one is reached by its service name. CREDIT_URLS overrides that.
 const urls = JSON.parse(process.env.CREDIT_URLS ?? "{}");
@@ -234,10 +233,13 @@ async function originate(principal, percent) {
   return loan;
 }
 
-async function issue(loan) {
+async function waitForIssuance(loan) {
   const id = {loan: loan.id};
-  await until("originator", "the two committed inputs", (v) => loanOf(v, loan.id)?.escrowed);
-  const issued = await act("originator", "issue-bond", id);
+  await until("originator", "automatic issuance", (v) => loanOf(v, loan.id)?.bondStatus === "issued");
+  const issued = await state("originator");
+  const issues = issued.results.filter((step) => step.code === "issue-bond.confirmed" && step.facts.loan === loan.id);
+  check("SCD issued this loan once, automatically", issues.map((step) => step.facts.automatic), [true]);
+  issued.lastResult = issues[0];
   const [tx] = recorded("atomic SCD issuance", issued, ["own"]);
   check("authenticated inputs in protocol order", tx.inputs.map((n) => n.script), ["MINT_ON_PAYMENT", "ESCROW"]);
   check("one private bond and one private principal", tx.outputs.filter((n) => !n.fee).map((n) => [n.script,n.noteType]), [["P2ID","private"],["P2ID","private"]]);
@@ -245,6 +247,7 @@ async function issue(loan) {
 }
 
 const latestLoan = async () => (await view("originator")).loans.at(-1);
+const latestFundLoan = async () => (await view("creditor")).loans.at(-1);
 
 for (const stage of stages) {
   if (stage === "setup") {
@@ -322,21 +325,28 @@ for (const stage of stages) {
   }
 
   if (stage === "bond-open") {
-    console.log("== bond: credit_issuance_and_repayment, up to the funded loan ==");
-    // The borrower claims by hand in this loan, so that its loan note is still there after
-    // the restart. The sale's loan is taken by itself.
+    console.log("== bond: prepare a loan and leave both issuance outputs unclaimed across restart ==");
     await claiming("borrower", false);
-    const loan = await originate(1000, 5);
+    await originate(1000, 5);
     await hold("creditor", 1000);
+    await claiming("creditor", false);
+  }
+
+  if (stage === "bond-fund") {
+    const loan = await latestFundLoan();
     const creditor = await balance("creditor");
     const funded = await act("creditor", "fund-loan", { loan: loan.id });
-    check("no bond before Issue", loanOf(funded.view, loan.id).holdsBond, false);
     check("principal withdrawn into escrow", funded.view.balance, creditor - loan.principal);
     const [reservation] = recorded("reserve principal", funded, ["own"]);
     check("escrow carries the stablecoin attachment", reservation.outputs.filter((n) => !n.fee).map((n) => [n.script,n.noteType,n.attachments.length]), [["ESCROW","private",1]]);
-    await until("originator", "the sealed escrow before restart", (v) => loanOf(v, loan.id)?.escrowed);
-    await fundsBlind("the funded escrow");
-    await reconcile("escrow before restart", loan.principal);
+    await reconcile("escrow while SCD is offline", loan.principal);
+  }
+
+  if (stage === "bond-issue") {
+    const loan = await latestLoan();
+    await waitForIssuance(loan);
+    await fundsBlind("automatic issuance after restart");
+    await reconcile("issued principal", loan.principal);
   }
 
   if (stage === "bond-close") {
@@ -345,11 +355,9 @@ for (const stage of stages) {
     const id = { loan: loan.id };
     // what each restarted backend saved
     const borrower = await until("borrower", "its synced state after the restart", (v) => v && !v.sync.error);
-    check("borrower kept the authorization and manual claiming", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).loanNoteSeen, borrower.autoClaim], [true,false,false]);
-    await until("creditor","the reserved principal after restart", (v) => loanOf(v, loan.id)?.escrowed);
-    await reconcile("escrow after restart", loan.principal);
-    await claiming("creditor",false);
-    await issue(loan);
+    check("borrower kept the authorization and manual claiming", [loanOf(borrower, loan.id).accepted, loanOf(borrower, loan.id).drawn, borrower.autoClaim], [true,false,false]);
+    await until("originator", "the issued bond after restart", (v) => loanOf(v, loan.id)?.bondStatus === "issued");
+    await refused("originator", "issue-bond", id, "unspent authorization and funded escrow");
     await until("creditor","the bond derived from its escrow serial", (v) => loanOf(v, loan.id)?.bondClaimable);
     await act("creditor","claim-bond",id);
     await claiming("creditor",true);
@@ -396,17 +404,27 @@ for (const stage of stages) {
     await claiming("borrower", true);
   }
 
-  if (stage === "reclaim") {
+  if (stage === "reclaim-open") {
     const loan = await originate(37, 5);
-    const id = {loan: loan.id};
     await hold("creditor", loan.principal);
-    const balanceBefore = await balance("creditor");
+  }
+
+  if (stage === "reclaim-cancel") {
+    // Both spends confirm while SCD is offline. Its first sync must see the cancellation.
+    const loan = await latestFundLoan();
+    const id = {loan: loan.id};
     await act("creditor","fund-loan",id);
-    await until("originator","the reserved principal", (v) => loanOf(v,loan.id)?.escrowed);
     await act("borrower","cancel-request",id);
+  }
+
+  if (stage === "reclaim-close") {
+    const loan = await latestLoan();
+    const id = {loan: loan.id};
     await until("creditor","SCD observed cancellation", (v) => loanOf(v,loan.id)?.cancelled);
+    check("SCD left the cancelled loan unissued", loanOf(await view("originator"),loan.id).bondStatus, "not issued");
+    const reservedBalance = await balance("creditor");
     await act("creditor","reclaim-escrow",id);
-    check("escrow returns the full principal",await balance("creditor"),balanceBefore);
+    check("escrow returns the full principal", await balance("creditor"), reservedBalance + loan.principal);
     await refused("originator","issue-bond",id,"unspent authorization and funded escrow");
     await reconcile("reclaimed escrow");
   }
@@ -421,7 +439,7 @@ for (const stage of stages) {
     check("the loan's stage before the bond is with a fund", [loanOf(await view("originator"), loan.id).stage, loanOf(await view("creditor"), loan.id).stage], ["proposed", "open"]);
     const owed = await balance("borrower");
     await act("creditor", "fund-loan", id);
-    await issue(loan);
+    await waitForIssuance(loan);
     await bondIs(loan.id, "held", "creditor");
     // nobody asks the borrower: its account takes the loan note addressed to it
     const drawn = await until("borrower", "the loan taken by itself", (v, all) => loanOf(v, loan.id).drawn && !all.running);

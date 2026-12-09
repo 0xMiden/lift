@@ -198,12 +198,10 @@ try {
   await untilCard("fund received the offer", principal, /Loan offered for funding/);
   expect("fund offer keeps borrower private", !/Borrower|Company A/.test(await loanCard(principal)));
   await press("Fund the loan", {}, principal);
-  await untilCard("the fund reserved principal",principal,/Funds reserved for issuance/);
+  await untilCard("the fund reserved principal",principal,/Funds reserved for issuance|Bond ready to claim|Holds the bond/);
   await clean("after reserving principal");
   await open("originator");
-  await untilCard("both instructions are ready",principal,/Funds reserved\. Ready to issue/);
-  await press("Issue",{},principal);
-  await until("SCD delivered both payments", /Issue: done\.[\s\S]*Bond and principal were delivered in one operation/);
+  await until("SCD delivered both payments automatically", /Issue \(automatic\): done\.[\s\S]*Bond and principal were delivered in one operation/);
   await clean("after issuance");
   await shot("originator-issued");
   await open("fund");
