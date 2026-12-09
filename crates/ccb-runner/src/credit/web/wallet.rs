@@ -4,7 +4,7 @@
 //! holds their details and they are on-chain: a mint, a payment, the price of a bond it sold.
 //! Consuming such a note is no decision. Its holder can turn that off and claim by hand.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use drex_credit::faucets::{
@@ -25,10 +25,6 @@ use super::{
     views::{LoanView, PartyView},
 };
 use crate::ledger::Actor;
-
-/// How long a wallet that claims by itself waits after a claim that did not go through, for
-/// example because the account is blocked, before it tries again.
-const AUTO_CLAIM_RETRY: Duration = Duration::from_secs(90);
 
 /// How an action ended, other than by failing.
 pub(super) enum Done {
@@ -200,7 +196,7 @@ impl Wallet {
     /// Record how a step the wallet took by itself ended, so that one that did not go through
     /// is not tried again every few seconds.
     pub fn claimed_by_itself(&mut self, confirmed: bool) {
-        self.auto_retry = (!confirmed).then(|| Instant::now() + AUTO_CLAIM_RETRY);
+        self.auto_retry = (!confirmed).then(|| Instant::now() + super::AUTO_RETRY);
     }
 
     /// Turn claiming without being asked on or off.

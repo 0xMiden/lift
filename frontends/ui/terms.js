@@ -180,7 +180,7 @@ const statuses = {
     proposed: "Waiting for borrower authorization.",
     authorized: "Authorized. Choose a fund.",
     offered: "Loan offered to the fund.",
-    reserved: "Funds reserved. Ready to issue.",
+    reserved: "Funds reserved. Awaiting issuance.",
     cancelled: "Authorization cancelled.",
     reclaimed: "Principal returned to the fund.",
     accepted: "Accepted by the borrower, and the fund was told. The bond is not issued.",

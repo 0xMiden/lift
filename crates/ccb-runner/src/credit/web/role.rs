@@ -50,8 +50,8 @@ use tokio::{
 use super::{super::record, advanced};
 use super::{
     super::{Event, Net, Stablecoin, p2id},
-    Action, HOLDERS, History, Outcome, Params, Request, Running, SYNC_INTERVAL, StateQuery,
-    StateSnapshot,
+    Action, AutoIssuance, HOLDERS, History, Outcome, Params, Request, Running, SYNC_INTERVAL,
+    StateQuery, StateSnapshot,
     authority::Authority,
     borrower::Borrower,
     fund::Fund,
@@ -526,15 +526,16 @@ impl Backend {
         Ok(())
     }
 
-    /// The step this role's account takes by itself now, if it claims by itself.
-    fn auto_step(&self) -> Option<Request> {
+    /// The step this role can take from its latest observation of the chain.
+    fn auto_step(&self, issuance: &mut AutoIssuance) -> Option<Request> {
         match &self.party {
             Party::Fund(fund) => super::auto_step(&fund.wallet, fund.bond_to_claim()),
             Party::Borrower(borrower) => {
                 super::auto_step(&borrower.wallet, borrower.loan_to_take())
             }
             Party::Holder(wallet) => super::auto_step(wallet, None),
-            Party::Originator(_) | Party::Authority(_) => None,
+            Party::Originator(_) => issuance.next(&self.last),
+            Party::Authority(_) => None,
         }
     }
 
@@ -671,6 +672,7 @@ impl Service {
     }
 
     async fn work(self: Arc<Self>, mut backend: Backend, mut commands: UnboundedReceiver<Command>) {
+        let mut issuance = AutoIssuance::default();
         loop {
             let command = match timeout(SYNC_INTERVAL, commands.recv()).await {
                 Ok(Some(command)) => command,
@@ -682,13 +684,12 @@ impl Service {
                         eprintln!("saving the role's state: {error:#}");
                     }
                     self.lock().snapshot = snapshot;
-                    // An account that claims by itself takes what is addressed to it, unless
-                    // a step somebody asked for is running or waiting: one transaction at a
-                    // time per wallet, and the person goes first.
-                    if let Some(request) = backend.auto_step()
+                    // Issuance and claims use the same worker as requested actions.
+                    if let Some(request) = backend.auto_step(&mut issuance)
                         && self.begin_auto(&request)
                     {
                         let confirmed = self.perform(&mut backend, &request).await;
+                        issuance.finished(&request, confirmed);
                         if let Some(wallet) = backend.wallet() {
                             wallet.claimed_by_itself(confirmed);
                         }

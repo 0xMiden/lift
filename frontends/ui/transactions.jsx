@@ -160,6 +160,13 @@ function Arrow({ second }) {
   );
 }
 
+// The steps whose single transaction both consumes notes and creates the notes that settle the
+// other side: SCD's issuance, the purchase of a bond and the collection of a repayment. Only
+// these are marked as atomic. Every other transaction moves one side only.
+const ATOMIC_ACTIONS = new Set(["issue-bond", "buy-bond", "accept-repayment"]);
+const actionOf = (step) => (step?.code ?? "").split(".")[0];
+export const isAtomic = (record) => record.kind === "own" && ATOMIC_ACTIONS.has(record.action);
+
 function summaryOf(record, omission) {
   const account = `${record.account.public ? "public" : "private"} account ${short(record.account.id)}`;
   const list = (notes) => (notes.length ? notes.map(noteSentence).join("; ") : "no note");
@@ -168,7 +175,7 @@ function summaryOf(record, omission) {
     return `Rejected transaction of ${account}: it would have consumed ${list(record.inputs)}. Reason: ${record.rejection}. Nothing was submitted.`;
   }
   const who = record.kind === "network" ? "executed by the network" : "executed by this party";
-  return `Transaction ${short(record.id)} in block ${record.block}, ${who}, on ${account}. Consumed: ${list(record.inputs)}. Created: ${list(record.outputs)}. Atomic: all of it happened, or none.`;
+  return `Transaction ${short(record.id)} in block ${record.block}, ${who}, on ${account}. Consumed: ${list(record.inputs)}. Created: ${list(record.outputs)}.${isAtomic(record) ? " Atomic: all of it happened, or none." : ""}`;
 }
 
 // One transaction. `at` is its place in its step, which delays its animation, and `linked` the
@@ -179,11 +186,12 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
     ? `${quantity.format(record.omittedInputs)} input notes omitted because the request exceeded the transaction input limit.`
     : null;
   const proof = record.proof;
+  const atomic = isAtomic(record);
   const classes = ["tx-card", record.kind];
   return (
     <article className={classes.join(" ")} style={{ "--tx-start": `${at * 2.4}s` }} data-step={record.step} data-kind={record.kind}>
       <p className="sr-only">{summaryOf(record, omission)}</p>
-      {!rejected && (
+      {atomic && (
         <svg className="tx-frame" aria-hidden="true" preserveAspectRatio="none">
           <rect x="1" y="1" rx="12" pathLength="1" />
         </svg>
@@ -212,7 +220,7 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
             <span>Block {quantity.format(record.block)}</span>
             {proof?.local && <span>{proof.millis == null ? "Proved on this desk" : `Proved on this desk in ${(proof.millis / 1000).toFixed(1)} s`}</span>}
             {!proof && record.kind === "network" && <span>Proved by the network</span>}
-            <span className="tx-atomic">atomic</span>
+            {atomic && <span className="tx-atomic">atomic</span>}
           </>
         )}
       </div>
@@ -236,7 +244,8 @@ export function TxCard({ record, at = 0, linked = new Set() }) {
 }
 
 // What a step consisted of, from its `shape`.
-function shapeBadge(shape) {
+function shapeBadge(step) {
+  const shape = step?.shape;
   const count = shape?.transactions;
   if (count == null) return [null, ""];
   if (count === 0 && shape?.rejected) return ["Rejected · nothing was submitted", "warn"];
@@ -244,16 +253,19 @@ function shapeBadge(shape) {
     const messages = shape?.messages ?? 0;
     return [messages ? `No transaction · ${messages} message${messages === 1 ? "" : "s"}` : "No transaction", ""];
   }
-  if (count === 1) return [shape.kinds?.[0] === "network" ? "1 transaction · executed by the network" : "1 transaction · atomic", "ready"];
-  if (count === 2 && shape.second === "network") {
-    return ["2 transactions · not atomic: the second is executed by the network", "sealed"];
+  if (count === 1) {
+    if (shape.kinds?.[0] === "network") return ["1 transaction · executed by the network", "ready"];
+    return [ATOMIC_ACTIONS.has(actionOf(step)) ? "1 transaction · atomic" : "1 transaction", "ready"];
   }
-  return [`${count} transactions · each atomic by itself`, "sealed"];
+  if (count === 2 && shape.second === "network") {
+    return ["2 transactions · the second is executed by the network", "sealed"];
+  }
+  return [`${count} transactions`, "sealed"];
 }
 
 // A finished step with its transactions, oldest first.
 function StepGroup({ step, records, actor }) {
-  const [badge, tone] = shapeBadge(step.shape);
+  const [badge, tone] = shapeBadge(step);
   const animated = records.length <= ANIMATED;
   return (
     <div className="tx-group" data-step={step.id} data-code={step.code}>
@@ -337,7 +349,7 @@ export function Transactions({ steps, records, actors, title = "Transactions of 
               summary={
                 <>
                   {actor(step) ? `${actor(step)}: ` : ""}
-                  {step.label} <span className={"pill " + shapeBadge(step.shape)[1]}>{shapeBadge(step.shape)[0]}</span>
+                  {step.label} <span className={"pill " + shapeBadge(step)[1]}>{shapeBadge(step)[0]}</span>
                 </>
               }
             >

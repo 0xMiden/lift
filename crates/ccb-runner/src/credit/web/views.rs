@@ -103,6 +103,16 @@ pub(super) struct LoanView {
     pub actions: Vec<&'static str>,
 }
 
+impl LoanView {
+    pub fn ready_to_issue(&self) -> bool {
+        self.accepted == Some(true)
+            && self.escrowed
+            && !self.cancelled
+            && !self.reclaimed
+            && self.bond_status == Some("not issued")
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PartyView {
