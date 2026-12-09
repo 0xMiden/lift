@@ -238,7 +238,7 @@ The demo follows Marti’s borrower-originated credit flow at protocol revision 
 | Accept terms | Borrower | Creates a private mint request and sends its details to SCD. The borrower can cancel before issuance. |
 | Offer loan | SCD | Selects a fund after authorization confirms. The fund checks the faucet, principal, terms commitment and expected bond against the mint-note storage. |
 | Fund loan | Fund | Reserves the principal in a private `ESCROW` and sends the sealed note to SCD. The fund can reclaim its unspent escrow. |
-| Issue | SCD | Signs a single transaction consuming `MINT_ON_PAYMENT` then `ESCROW`. Two private outputs deliver the bond to the fund and the exact principal to the borrower. SCD finishes with its starting stablecoin balance. |
+| Issue | SCD (automatic) | Once both inputs are confirmed and unspent, SCD signs a single transaction consuming `MINT_ON_PAYMENT` then `ESCROW`. Two private outputs deliver the bond to the fund and the exact principal to the borrower. SCD finishes with its starting stablecoin balance. |
 | Claim | Fund and borrower | The fund derives the bond note from its escrow serial. The borrower follows its request nullifier to the issuing transaction and checks the payout and attachment against the committed note ID. Both wallets can claim automatically or manually. |
 | Sell and repay | Borrower, SCD and current holder | The borrower submits a private repayment swap. SCD waits for any sale to settle, then relays the sealed swap to the holder. Its metadata identifies the borrower to that holder. The holder collects principal and interest and returns the bond in a public burn note. SCD signs the burn. |
 
@@ -261,7 +261,7 @@ CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e
 
 The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
 
-`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation`, `collateral` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn. The collateral scenario pledges the bond to a lending pool for a loan in one transaction, and after the deadline the pool sells the bond to a buyer, who collects the repayment.
+`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation`, `collateral` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance, a repayment refused to an account without the bond and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn, and checks that an underfunded purchase, a second purchase and a repayment to the seller are refused. The confiscation scenario freezes, blocks, confiscates and re-mints on a public holder and on a private one. The collateral scenario pledges the bond to a lending pool for a loan in one transaction, and after the deadline the pool sells the bond to a buyer, who collects the repayment.
 
 ### How an authority follows accounts
 
@@ -317,7 +317,7 @@ Open each desk in its own window. A desk shows only what its role knows and can 
 
 **Confiscation.** The issuer confiscates no more than an account holds. It reads a public account's balance on-chain. A private account's it knows only from its ledger, so it can confiscate from one only while it decrypts and has caught up with the chain. The faucet itself would accept any amount, and the re-mint to the recovery account would then create stablecoins. Freezing more than a private account holds stays allowed: the faucet then also freezes what the account receives later.
 
-A scenario starts with the two funds holding 1,000 stablecoins each, the borrower 50 and the holder 500 (`drex-credit-api --creditor-balance`, `--investor-balance`, `--borrower-balance`, `--holder-balance`). For a loan of 1,000 at 5%, SCD proposes the terms, the borrower authorizes them and SCD selects a fund. The fund reserves 1,000 and SCD clicks **Issue**. After both wallets claim their outputs, the borrower repays 1,050, the holder collects and SCD burns the returned bond.
+A scenario starts with the two funds holding 1,000 stablecoins each, the borrower 50 and the holder 500 (`drex-credit-api --creditor-balance`, `--investor-balance`, `--borrower-balance`, `--holder-balance`). For a loan of 1,000 at 5%, SCD proposes the terms, the borrower authorizes them and SCD selects a fund. The fund reserves 1,000 and SCD automatically issues the bond and pays the borrower. After both wallets claim their outputs, the borrower repays 1,050, the holder collects and SCD burns the returned bond.
 
 The shared backend, `drex-credit-api`, holds all role keys and serves the frontend over its private Compose network. Its active run directory contains the wallets, role checkpoints and submission journal. Restarting the backend resumes the active run. **Reset** on the network desk creates a fresh run on the same chain.
 
@@ -414,7 +414,7 @@ Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <
 
 A role tells another something by `POST /messages` on the recipient's backend, with the envelope the LIFT participants use: signed with the sender's Ed25519 key and encrypted to the recipient's X25519 key, under its own domain. The envelope's tag names the kind of message and the role that claims to send it, and the signature covers the chain, the tag, the recipient's key and the payload. A backend opens an envelope only if that role may send that kind to it and the signature verifies under the key enrolled for that role. It then checks that the content is about the enrolled accounts. [Transport](crates/ccb-runner/src/credit/web/transport.rs)
 
-The sender and recipient matrix is listed under **Roles and private messages**. Each recipient checks the signed sender and message kind. Receiving the same authenticated message twice leaves one business event. A **Fund loan** confirmation places the sealed escrow in the fund’s outbox. SCD verifies it against the selected fund and private offer, then checks commitment and spend status before enabling **Issue**.
+The sender and recipient matrix is listed under **Roles and private messages**. Each recipient checks the signed sender and message kind. Receiving the same authenticated message twice leaves one business event. A **Fund loan** confirmation places the sealed escrow in the fund’s outbox. SCD verifies it against the selected fund and private offer, checks that both the borrower’s authorization and the escrow are confirmed and unspent, and issues automatically.
 
 ### State and restarts
 
@@ -468,11 +468,14 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It checks the fund’s offer separately from the identity disclosed to the collecting holder.
+`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. The role isolation check also inspects raw offers, saved state and each fund’s API.
+`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. Its last two stages compare the authority's ledger with the wallets and token supply while exercising the account controls.
 
-In the fresh Compose project, the shared Advanced walk restarts the shared backend after escrow and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
+- `confiscation` blocks Company B's public account, confiscates part of its balance, re-mints the seized amount to the recovery account, and unblocks Company B. The driver reconciles the ledger after confiscation, after the recovery account claims the re-mint, and after Company B's final payment.
+- `private-controls` applies the same controls to the borrower's private account and adds freeze and unfreeze. The driver reconciles at the initial mint and claim, after the freeze, unfreeze and block, after the authority re-decrypts the chain, after confiscation and the recovery claim, and when the borrower claims after unblock. It also reconciles after both of the borrower's successful payments.
+
+In the fresh Compose project, the shared Advanced walk restarts the shared backend after automatic issuance and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 
 The credit view regression tests render the production frontend against local state fixtures. Run them from the repository root.
 

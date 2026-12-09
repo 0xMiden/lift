@@ -478,6 +478,61 @@ impl Net {
         Ok(())
     }
 
+    /// Execute and prove a party's transaction that is valid on its own, and have the node
+    /// refuse it because the chain already spent one of its input notes. Nothing of it is
+    /// applied to the party's store.
+    pub async fn refused(
+        &mut self,
+        label: &str,
+        party: &mut Actor,
+        request: TransactionRequest,
+        expected: &str,
+    ) -> Result<()> {
+        self.step += 1;
+        party.client.sync_state().await?;
+        let pending = record::Pending::of(&request);
+        let result = party
+            .client
+            .execute_transaction(party.id, request)
+            .await
+            .with_context(|| format!("{label}: the transaction must execute on its own"))?;
+        let proof = party.client.prove_transaction(&result).await?;
+        let error = match party.client.submit_proven_transaction(proof, &result).await {
+            Ok(block) => bail!(
+                "{label}: the node admitted transaction {} at block {block}, expected the \
+                 refusal `{expected}`",
+                result.id()
+            ),
+            Err(error) => anyhow::Error::from(error),
+        };
+        ensure!(
+            format!("{error:#} {error:?}").contains(expected),
+            "{label}: refused for a different reason than `{expected}`: {error:#} {error:?}"
+        );
+        println!(
+            "{:02}-{label}  proven transaction {} refused by the node: {expected}",
+            self.step,
+            result.id()
+        );
+        self.record(
+            label,
+            "rejected",
+            party.id,
+            None,
+            None,
+            Some(expected.to_owned()),
+        );
+        let account = party.account().await.ok();
+        self.records.rejected(
+            self.frame(label),
+            party.id,
+            account.as_ref(),
+            &pending,
+            expected,
+        );
+        Ok(())
+    }
+
     /// Fund new wallets with the fee asset from the distributor, in private P2ID notes that
     /// the distributor hands to each owner.
     pub async fn fund(&mut self, targets: &[AccountId]) -> Result<Vec<Note>> {
@@ -530,6 +585,21 @@ impl Net {
     /// The note with its inclusion proof from the node. The party supplies the details.
     pub async fn input(&self, party: &mut Actor, note: &Note) -> Result<InputNote> {
         self.ledger.input(party, note).await
+    }
+
+    /// A note the chain already spent, with its inclusion proof from the node. It is not
+    /// imported into a store: the SDK does not execute with a note it knows is spent, and what
+    /// [`Self::refused`] shows is the node's own rule.
+    pub async fn spent_input(&self, note: &Note) -> Result<InputNote> {
+        let fetched = self.rpc().get_note_by_id(note.id()).await?;
+        ensure!(
+            fetched.id() == note.id() && fetched.metadata() == note.metadata(),
+            "published note differs from the agreed private note"
+        );
+        Ok(InputNote::Authenticated {
+            note: note.clone(),
+            proof: fetched.inclusion_proof().clone(),
+        })
     }
 
     /// Deploy a network account: its owner funds it with the fee asset in a public P2ID note,
