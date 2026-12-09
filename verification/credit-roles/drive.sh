@@ -69,5 +69,5 @@ done
 
 drive reclaim-open
 with_scd_offline reclaim-cancel
-drive reclaim-close sale confiscation
+drive reclaim-close sale confiscation private-controls
 echo "passed: all stages"

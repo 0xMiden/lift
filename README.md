@@ -261,7 +261,7 @@ CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e
 
 The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
 
-`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn.
+`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn. The confiscation scenario freezes, blocks, confiscates and re-mints on a public holder and on a private one.
 
 ### How an authority follows accounts
 
@@ -468,9 +468,12 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It checks the fund’s offer separately from the identity disclosed to the collecting holder.
+`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. The role isolation check also inspects raw offers, saved state and each fund’s API.
+`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. Its last two stages compare the authority's ledger with the wallets and token supply while exercising the account controls.
+
+- `confiscation` blocks Company B's public account, confiscates part of its balance, re-mints the seized amount to the recovery account, and unblocks Company B. The driver reconciles the ledger after confiscation, after the recovery account claims the re-mint, and after Company B's final payment.
+- `private-controls` applies the same controls to the borrower's private account and adds freeze and unfreeze. The driver reconciles at the initial mint and claim, after the freeze, unfreeze and block, after the authority re-decrypts the chain, after confiscation and the recovery claim, and when the borrower claims after unblock. It also reconciles after both of the borrower's successful payments.
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after automatic issuance and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 
