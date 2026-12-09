@@ -156,19 +156,7 @@ async fn consume(
     expected: Vec<Note>,
     foreign: &[AccountId],
 ) -> Result<ExecutedTransaction> {
-    let foreign = foreign
-        .iter()
-        .map(|id| chain.get_foreign_account_inputs(*id))
-        .collect::<Result<Vec<_>>>()?;
-    let tx = chain
-        .build_transaction(account)
-        .authenticated_input_note(note.clone())
-        .expected_output_notes(expected.into_iter().map(RawOutputNote::Full).collect())
-        .foreign_accounts(foreign)
-        .native_fee_auth_args()
-        .build()?
-        .execute()
-        .await?;
+    let tx = try_consume(chain, account, note, expected, foreign).await??;
     commit(chain, &tx)?;
     Ok(tx)
 }

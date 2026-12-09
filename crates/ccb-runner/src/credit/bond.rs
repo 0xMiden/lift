@@ -1,4 +1,6 @@
 //! Borrower authorization and creditor escrow settle together at the signing SCD faucet.
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, ensure};
 use drex_credit::{
     faucets::bond_status,
@@ -6,12 +8,14 @@ use drex_credit::{
     sale::BondSale,
     tracker::{Tracker, Whereabouts},
 };
+use miden_client::rpc::domain::account::GetAccountRequest;
 use miden_protocol::{
     Word,
     account::AccountType,
     asset::{AssetAmount, NonFungibleAsset},
+    block::BlockNumber,
     crypto::ecdh::ecgfp5::SecretKey,
-    note::Note,
+    note::{Note, Nullifier},
 };
 use miden_standards::note::EncryptedAssetsIssuerKey;
 
@@ -32,6 +36,13 @@ const ERR_PRICE_NOT_HELD: &str = "failed to remove the fungible asset from the v
 /// The node's `StateConflict::NullifiersAlreadyExist`: a proven transaction consumes a note that
 /// the chain already spent.
 const ERR_NOTE_SPENT: &str = "nullifiers already exist";
+
+#[derive(Debug, PartialEq)]
+struct SettlementState {
+    accounts: Vec<(&'static str, Word)>,
+    submitting_wallet: Word,
+    spent_at: BTreeMap<Nullifier, Option<BlockNumber>>,
+}
 
 /// `party` does not hold `bond` and tries to take the repayment `swap`. The SWAP script moves the
 /// bond into the BURN note before it hands over the stablecoins, so the transaction does not
@@ -329,10 +340,39 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
     let swap = net
         .post_loan_note("repay", id, &mut borrower, &terms.repayment(&mint)?)
         .await?;
-    // A rejected settlement moves nothing: every wallet holds what it held, and the repayment
-    // is still in its unspent note.
-    macro_rules! ledger_unchanged {
-        () => {
+    let accounts = [
+        ("scd", scd.id),
+        ("fund", fund.id),
+        ("borrower", borrower.id),
+        ("buyer", buyer.id),
+        ("issuer", cash.issuer.id),
+        ("stablecoin faucet", cash.faucet_id),
+    ];
+    // Account commitments cover the bond and native fees as well as stablecoins. Read the
+    // submitting wallet's store too, since it can change before the node commits anything.
+    let settlement_state = async |net: &Net, party: &Actor, notes: &[&Note]| -> Result<_> {
+        let mut commitments = Vec::with_capacity(accounts.len());
+        for (name, id) in accounts {
+            let (_, proof) = net.rpc().get_account(GetAccountRequest::new(id)).await?;
+            commitments.push((name, proof.account_commitment()));
+        }
+        let nullifiers = notes.iter().map(|note| note.nullifier()).collect();
+        Ok(SettlementState {
+            accounts: commitments,
+            submitting_wallet: party.account().await?.to_commitment(),
+            spent_at: net
+                .rpc()
+                .get_nullifier_commit_heights(nullifiers, start)
+                .await?,
+        })
+    };
+    macro_rules! check_rollback {
+        ($label:expr, $before:expr, $party:expr, $notes:expr) => {{
+            check(
+                &format!("{} leaves settlement state unchanged", $label),
+                settlement_state(net, $party, $notes).await?,
+                $before,
+            )?;
             check_ledger(
                 net,
                 &cash,
@@ -347,18 +387,13 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
                 repayment.as_u64(),
             )
             .await?
-        };
+        }};
     }
-    repayment_refused(
-        net,
-        "repayment-without-bond",
-        &mut buyer,
-        &swap,
-        bond,
-        terms.burn_serial(),
-    )
-    .await?;
-    ledger_unchanged!();
+    let notes = [&swap];
+    let label = "repayment-without-bond";
+    let before = settlement_state(net, &buyer, &notes).await?;
+    repayment_refused(net, label, &mut buyer, &swap, bond, terms.burn_serial()).await?;
+    check_rollback!(label, before, &buyer, &notes);
 
     if outcome == Outcome::Sale {
         let sale = BondSale {
@@ -386,14 +421,12 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
             &[],
             vec![price_note.clone()],
         )?;
-        net.rejected(
-            "underfunded-purchase",
-            &mut buyer,
-            request,
-            ERR_PRICE_NOT_HELD,
-        )
-        .await?;
-        ledger_unchanged!();
+        let notes = [&swap, &listing];
+        let label = "underfunded-purchase";
+        let before = settlement_state(net, &buyer, &notes).await?;
+        net.rejected(label, &mut buyer, request, ERR_PRICE_NOT_HELD)
+            .await?;
+        check_rollback!(label, before, &buyer, &notes);
         follow(net, &mut bonds, &key, net.tip().await?).await?;
         ensure!(
             matches!(bonds.whereabouts(item), Whereabouts::InNote(_)),
@@ -416,16 +449,10 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
         net.take_credit_note("claim-sale-price", id, &mut fund, &proceeds, &[])
             .await?;
         // the seller gave up the bond and with it the repayment
-        repayment_refused(
-            net,
-            "repayment-to-seller",
-            &mut fund,
-            &swap,
-            bond,
-            terms.burn_serial(),
-        )
-        .await?;
-        ledger_unchanged!();
+        let label = "repayment-to-seller";
+        let before = settlement_state(net, &fund, &notes).await?;
+        repayment_refused(net, label, &mut fund, &swap, bond, terms.burn_serial()).await?;
+        check_rollback!(label, before, &fund, &notes);
         // The seller holds the price again, so a second fill of its sale note executes and
         // proves. The node refuses it: the note is spent.
         let second_price = BondSale {
@@ -440,9 +467,11 @@ pub(super) async fn run(net: &mut Net, outcome: Outcome) -> Result<()> {
             &[],
             vec![second_price],
         )?;
-        net.refused("second-purchase", &mut fund, request, ERR_NOTE_SPENT)
+        let label = "second-purchase";
+        let before = settlement_state(net, &fund, &notes).await?;
+        net.refused(label, &mut fund, request, ERR_NOTE_SPENT)
             .await?;
-        ledger_unchanged!();
+        check_rollback!(label, before, &fund, &notes);
         follow(net, &mut bonds, &key, net.tip().await?).await?;
     }
     let holder = if outcome == Outcome::Sale {
