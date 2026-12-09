@@ -468,9 +468,12 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It checks the fund’s offer separately from the identity disclosed to the collecting holder.
+`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. Its last two stages run the authority's controls. On Company B, a public account, the authority blocks, confiscates, re-mints and unblocks, and the ledger is checked against every wallet and the supply after the confiscation, the re-mint and Company B's last payment. On the borrower, a private account, it also freezes and unfreezes, and the ledger is checked after every control and every payment. The role isolation check also inspects raw offers, saved state and each fund’s API.
+`./scripts/credit-v2 credit-roles-verify` exercises a restart after escrow, repeated issuance, cancellation and reclaim, and repayment to a second fund after a sale. Its last two stages compare the authority's ledger with the wallets and token supply while exercising the account controls.
+
+- `confiscation` blocks Company B's public account, confiscates part of its balance, re-mints the seized amount to the recovery account, and unblocks Company B. The driver reconciles the ledger after confiscation, after the recovery account claims the re-mint, and after Company B's final payment.
+- `private-controls` applies the same controls to the borrower's private account and adds freeze and unfreeze. The driver reconciles at the initial mint and claim, after the freeze, unfreeze and block, after the authority re-decrypts the chain, after confiscation and the recovery claim, and when the borrower claims after unblock. It also reconciles after both of the borrower's successful payments.
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after escrow and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 

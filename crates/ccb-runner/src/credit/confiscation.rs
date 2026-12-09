@@ -6,10 +6,11 @@
 //! net effect on the token supply is zero. The holder's balance is unchanged, but after it is
 //! unblocked it can only spend the part that is not confiscated.
 //!
-//! The sequence runs twice: on a public holder, whose balance anyone reads from the chain, and
-//! on a private one, of which the chain holds only a commitment. The faucet records what it
-//! froze and confiscated under the account's ID either way, and the holder's own transaction
-//! checks it.
+//! The sequence runs on a public holder and a private holder. The runner reads the public
+//! holder's balance from the chain. For the private holder, it checks that the account updates
+//! in the claim and payment blocks contain only state commitments and that each commitment
+//! matches the wallet's local state. The faucet records what it froze and confiscated under
+//! either holder's account ID, and the holder's own transaction checks it.
 
 use anyhow::{Result, bail};
 use drex_credit::{
@@ -213,9 +214,6 @@ impl Controls<'_> {
             )
             .await?;
         if !holder.id.is_public() {
-            // The node's block is the evidence that the chain holds only a commitment to the
-            // private holder. Asking the client for the account's details would prove nothing:
-            // it answers `None` for a private ID without asking the node.
             self.net
                 .verify_private_update(holder, claimed.block)
                 .await?;
