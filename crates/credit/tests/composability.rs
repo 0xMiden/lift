@@ -11,18 +11,21 @@
 //!   pool is a wallet whose operator follows the rules. Deposit, redemption and liquidation are
 //!   each one SWAP note (see [`drex_credit::sale`]), so each is atomic.
 //! - `the_pool_releases_a_bond_only_by_its_rules`: the pool's rules as the pool's code (see
-//!   [`drex_credit::pool`]). The pool's operator cannot move a bond out any other way.
+//!   [`pool`]). The pool's operator cannot move a bond out any other way.
 //! - `only_listed_accounts_take_the_bond`: the same faucet with the protocol's allowlist as the
 //!   bond's receive policy. An account the originator has not listed cannot take the bond.
 
+mod support;
+
+use support::allowlist::{allowlist_script, create_allowlisted_scd_faucet, is_allowed};
+use support::pool::{self, Deal, Pledge, Release};
+
 use anyhow::{Context, Result};
 use drex_credit::faucets::{
-    allowlist_script, bond_status, create_allowlisted_scd_faucet, create_scd_faucet,
-    create_stablecoin_faucet, is_allowed, restricted_amounts, token_supply,
+    bond_status, create_scd_faucet, create_stablecoin_faucet, restricted_amounts, token_supply,
 };
 use drex_credit::issuance::{Offer, Proposal, burn_note};
 use drex_credit::issuer::{blocklist_note, decrypt_block, mint_note, supply_restriction_note};
-use drex_credit::pool::{self, Deal, Pledge, Release};
 use drex_credit::sale::BondSale;
 use drex_credit::terms::{same_details, sealed};
 use drex_credit::tracker::{FUNGIBLE, NoteKind, Tracker, Whereabouts};
@@ -48,6 +51,7 @@ use miden_standards::account::wallets::BasicWallet;
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_ACCOUNT_IS_NOT_ALLOWED,
+    ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT,
     ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
 };
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
@@ -244,9 +248,8 @@ struct World {
 
 impl World {
     /// With `listed`, the bond faucet has the allowlist as its receive policy and starts with
-    /// these parties on it. With `coded_pool`, the pool is not a wallet: its account is the
-    /// pool of [`drex_credit::pool`].
-    async fn new(listed: Option<&[Who]>, coded_pool: bool) -> Result<Self> {
+    /// these parties on it. Each party in `coded_pools` uses the collateral pool component.
+    async fn new(listed: Option<&[Who]>, coded_pools: &[Who]) -> Result<Self> {
         let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
         let issuer = builder
             .add_existing_wallet_with_assets(AUTH, [fee_asset()])?
@@ -263,7 +266,7 @@ impl World {
         let accounts = PARTIES
             .iter()
             .map(|who| {
-                if coded_pool && *who == Pool {
+                if coded_pools.contains(who) {
                     add_coded_pool(&mut builder, cash)
                 } else {
                     add_private_wallet(&mut builder)
@@ -728,19 +731,24 @@ impl World {
         pool::deal(&self.accounts[Pool as usize], bond)
     }
 
-    /// The fund hands `bond` to the pool in a deposit note. Returns the note as the chain
-    /// recorded it.
-    async fn pledge(&mut self, bond: NonFungibleAsset, deadline: u32) -> Result<(Pledge, Note)> {
-        let pledge = Pledge {
+    fn pledge_terms(&self, bond: NonFungibleAsset, deadline: u32) -> Result<Pledge> {
+        Ok(Pledge {
             depositor: self.id(Fund),
             pool: self.id(Pool),
             bond,
             stablecoin_faucet_id: self.cash,
             loan: AssetAmount::new(LOAN)?,
             redemption: AssetAmount::new(REDEMPTION)?,
+            accept_by: self.tip() + 10,
             deadline,
             salt: rand::random(),
-        };
+        })
+    }
+
+    /// The fund hands `bond` to the pool in a deposit note. Returns the note as the chain
+    /// recorded it.
+    async fn pledge(&mut self, bond: NonFungibleAsset, deadline: u32) -> Result<(Pledge, Note)> {
+        let pledge = self.pledge_terms(bond, deadline)?;
         let deposit = self.post(Fund, &pledge.deposit_note()?).await?;
         // the bond faucet's policy attached the note's details for the originator
         assert_eq!(deposit.attachments().num_attachments(), 1);
@@ -919,7 +927,7 @@ impl World {
 /// deadline is a rule the pool's operator follows. Nothing on the chain holds it.
 #[tokio::test]
 async fn a_bond_is_pledged_redeemed_and_liquidated() -> Result<()> {
-    let mut w = World::new(None, false).await?;
+    let mut w = World::new(None, &[]).await?;
     w.mint(Fund, 2 * PRINCIPAL).await?;
     w.mint(Borrower, 2 * INTEREST).await?;
     // one unit short of the first loan
@@ -1100,6 +1108,77 @@ async fn a_bond_is_pledged_redeemed_and_liquidated() -> Result<()> {
 // THE POOL'S RULES IN CODE
 // ================================================================================================
 
+#[tokio::test]
+async fn an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor() -> Result<()> {
+    let mut w = World::new(None, &[Pool, Other]).await?;
+    w.mint(Fund, PRINCIPAL).await?;
+    w.mint(Borrower, INTEREST).await?;
+    for lender in [Pool, Other] {
+        w.mint(lender, LOAN).await?;
+    }
+    let loan = w.issue().await?;
+    let (pledge, deposit) = w.pledge(loan.bond, w.tip() + TERM).await?;
+
+    // The pool can still fill the pledge for inclusion in the last agreed block.
+    w.chain.prove_until_block(pledge.accept_by - 1)?;
+    let fill = w.try_accept(&pledge, &deposit).await??;
+    assert_eq!(fill.expiration_block_num().as_u32(), pledge.accept_by);
+
+    // A second pool has identical code, currency and funding. Only the named pool can fill.
+    // The depositor also has to wait to take the bond back.
+    for who in [Other, Fund] {
+        let attempt = w.try_take(who, &deposit, vec![]).await?;
+        assert_transaction_executor_error!(attempt, ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT);
+    }
+    w.chain.prove_until_block(pledge.accept_by)?;
+    for who in [Pool, Other] {
+        let attempt = w.try_take(who, &deposit, vec![]).await?;
+        assert_transaction_executor_error!(attempt, ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT);
+    }
+    let reclaim = w.take(Fund, &deposit, vec![]).await?;
+    assert!(non_fee_outputs(&reclaim).is_empty());
+    w.audit("unfilled pledge reclaimed")?;
+    w.assert_held_by(loan.bond, Fund);
+    assert_eq!(w.deal(loan.bond)?, None);
+    assert_eq!(w.cash_of(Pool)?, LOAN);
+
+    // The same bond can be pledged again. This offer asks for the fee token as its loan.
+    let terms = w.pledge_terms(loan.bond, w.tip() + TERM)?;
+    let other_currency = Pledge {
+        stablecoin_faucet_id: fee_faucet(),
+        ..terms
+    };
+    let note = w.post(Fund, &other_currency.deposit_note()?).await?;
+    let attempt = w.try_accept(&other_currency, &note).await?;
+    assert_transaction_executor_error!(
+        attempt,
+        MasmError::from_static_str(pool::ERR_LOAN_CURRENCY)
+    );
+
+    // Check the account's admission rule with an ordinary fungible token distinct from
+    // the currency it lends. Asset types in the Rust builder do not constrain a note on-chain.
+    let template = terms.deposit_note()?;
+    let fungible = Note::new(
+        NoteAssets::new(vec![FungibleAsset::new(fee_faucet(), 1)?.into()])?,
+        *template.metadata().partial_metadata(),
+        template.recipient().clone(),
+    );
+    let fungible = w.post(Fund, &fungible).await?;
+    let attempt = w.try_accept(&terms, &fungible).await?;
+    assert_transaction_executor_error!(
+        attempt,
+        MasmError::from_static_str(pool::ERR_FUNGIBLE_COLLATERAL)
+    );
+
+    w.chain.prove_until_block(terms.accept_by)?;
+    w.take(Fund, &note, vec![]).await?;
+    w.take(Fund, &fungible, vec![]).await?;
+    w.audit("refused pledges reclaimed")?;
+    w.assert_held_by(loan.bond, Fund);
+    assert_eq!(w.cash_of(Pool)?, LOAN);
+    Ok(())
+}
+
 /// The same cycle with a pool whose rules are its code. Before the deadline a bond leaves the
 /// pool only to its depositor, for the loan and the fee. From the deadline on it leaves only to
 /// whoever pays for it. The bond is in the pool's vault in between, so the originator's ledger
@@ -1110,7 +1189,7 @@ async fn a_bond_is_pledged_redeemed_and_liquidated() -> Result<()> {
 /// for the bond, and not by collecting the borrower's repayment.
 #[tokio::test]
 async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
-    let mut w = World::new(None, true).await?;
+    let mut w = World::new(None, &[Pool]).await?;
     // the fund also posts a redemption that pays one unit too little, which nobody fills
     w.mint(Fund, 2 * PRINCIPAL + REDEMPTION - 1).await?;
     w.mint(Borrower, 2 * INTEREST).await?;
@@ -1273,12 +1352,7 @@ async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
 /// and the fund's offer, and cannot take the bond until the originator lists it.
 #[tokio::test]
 async fn only_listed_accounts_take_the_bond() -> Result<()> {
-    // a caller without the protocol's testing feature recognizes the rejection by its message
-    assert_eq!(
-        drex_credit::faucets::ERR_ACCOUNT_IS_NOT_ALLOWED,
-        ERR_ACCOUNT_IS_NOT_ALLOWED.message()
-    );
-    let mut w = World::new(Some(&[Fund, Pool]), false).await?;
+    let mut w = World::new(Some(&[Fund, Pool]), &[]).await?;
     assert_eq!(
         PARTIES.map(|who| w.is_listed(who).unwrap()),
         [false, true, true, false, false]

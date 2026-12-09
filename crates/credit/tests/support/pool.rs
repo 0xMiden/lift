@@ -3,15 +3,15 @@
 //! This is not part of the demo. It shows that the rules of a pool can be the pool's code
 //! instead of its operator's promise. The pool's account has no procedure that moves an
 //! arbitrary asset out of its vault. A bond leaves it only through
-//! `asm/collateral_pool.masm`: to its depositor for the loan and the fee before the deadline,
+//! `collateral_pool.masm`: to its depositor for the loan and the fee before the deadline,
 //! and to whoever pays for it from the deadline on.
 //!
 //! [`Pledge`] is what the depositor and the pool agree on, and [`Release`] what a redemption or
-//! a purchase pays. Each derives its notes, as [`crate::sale::BondSale`] does for a sale.
+//! a purchase pays. Each derives its notes, as [`drex_credit::sale::BondSale`] does for a sale.
 
 use std::sync::LazyLock;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
     Account, AccountComponent, AccountId, StorageMapKey, StorageSlot, StorageSlotName,
@@ -28,12 +28,14 @@ use miden_standards::note::P2idNoteStorage;
 /// The name of the pool's component, which is also the path of its module.
 const COMPONENT: &str = "drex::credit::collateral_pool";
 
-const POOL_CODE: &str = include_str!("../asm/collateral_pool.masm");
+const POOL_CODE: &str = include_str!("collateral_pool.masm");
 
 pub const ERR_ONLY_DEPOSITOR_BEFORE_DEADLINE: &str =
     "before the deadline the bond goes only to its depositor";
 pub const ERR_REDEMPTION_UNDERPAID: &str = "the redemption pays less than the loan and the fee";
 pub const ERR_NO_DEAL: &str = "the pool holds no deal for this bond";
+pub const ERR_FUNGIBLE_COLLATERAL: &str = "collateral must be a non-fungible asset";
+pub const ERR_LOAN_CURRENCY: &str = "the pledge requests a different loan currency";
 
 fn slot(name: &str) -> StorageSlotName {
     StorageSlotName::new(format!("{COMPONENT}::{name}")).expect("the slot name should be valid")
@@ -49,10 +51,10 @@ fn note_script(code: &str) -> NoteScript {
 }
 
 static DEPOSIT_SCRIPT: LazyLock<NoteScript> =
-    LazyLock::new(|| note_script(include_str!("../asm/collateral_deposit.masm")));
+    LazyLock::new(|| note_script(include_str!("collateral_deposit.masm")));
 
 static RELEASE_SCRIPT: LazyLock<NoteScript> =
-    LazyLock::new(|| note_script(include_str!("../asm/collateral_release.masm")));
+    LazyLock::new(|| note_script(include_str!("collateral_release.masm")));
 
 /// The component that makes an account a collateral pool lending the stablecoin of
 /// `stablecoin_faucet_id`. The account needs an auth component and nothing else: with the
@@ -130,6 +132,9 @@ pub struct Pledge {
     pub loan: AssetAmount,
     /// What the depositor pays to take the bond back: the loan and the pool's fee.
     pub redemption: AssetAmount,
+    /// Last block that may include the loan. Once this height is reached the depositor can
+    /// reclaim an unfilled note.
+    pub accept_by: u32,
     /// Until this block, the pool returns the bond only to the depositor.
     pub deadline: u32,
     pub salt: Word,
@@ -144,8 +149,12 @@ impl Pledge {
         NoteTag::with_account_target(self.depositor)
     }
 
-    /// The private note in which the depositor hands the bond to the pool.
+    /// The pool can fill this note through `accept_by`. The depositor can then reclaim it.
     pub fn deposit_note(&self) -> Result<Note> {
+        ensure!(
+            self.accept_by < self.deadline,
+            "the pledge must expire before the redemption deadline"
+        );
         let mut storage = vec![
             Felt::try_from(self.loan.as_u64())?,
             Felt::try_from(self.redemption.as_u64())?,
@@ -153,6 +162,12 @@ impl Pledge {
             Felt::from(self.loan_tag()),
         ];
         storage.extend(self.loan_recipient().digest());
+        storage.extend(AssetId::new_fungible(self.stablecoin_faucet_id).to_word());
+        storage.extend([
+            self.pool.suffix(),
+            self.pool.prefix().as_felt(),
+            self.accept_by.into(),
+        ]);
         let recipient = NoteRecipient::new(
             serial_number(self.salt, 0),
             DEPOSIT_SCRIPT.clone(),
@@ -168,7 +183,7 @@ impl Pledge {
 
     /// The private P2ID note in which the pool pays the loan, as both parties expect it before
     /// it is on-chain. It holds the stablecoin, so its on-chain ID includes what the
-    /// stablecoin's send policy attached (see [`crate::terms::sealed`]).
+    /// stablecoin's send policy attached (see [`drex_credit::terms::sealed`]).
     pub fn expected_loan_note(&self) -> Result<Note> {
         private_note(
             self.pool,

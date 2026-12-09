@@ -1,0 +1,37 @@
+# An offer to pledge a bond. The last block that can include a fill is accept_by.
+# Once the chain reaches that height the sender can take back the unfilled note.
+
+use drex::credit::collateral_pool
+use {ACCEPT_BY_PTR, ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS, NUM_DEPOSIT_ITEMS,
+     POOL_PREFIX_PTR, POOL_SUFFIX_PTR} from drex::credit::collateral_pool
+use miden::protocol::active_note
+use miden::protocol::tx
+use {MAX_EXPIRATION_BLOCK_DELTA} from miden::protocol::tx
+use miden::standards::note::note_target
+use miden::standards::wallets::basic
+
+#! The designated pool takes the bond and pays the committed loan in one transaction.
+#! On reclaim, the depositor receives the bond through its wallet.
+@note_script
+pub proc main()
+    push.NUM_DEPOSIT_ITEMS push.0 exec.active_note::get_bounded_storage
+    eq.NUM_DEPOSIT_ITEMS assert.err=ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+
+    mem_load.ACCEPT_BY_PTR u32assert exec.tx::get_reference_block_number
+    # => [reference_block, accept_by]
+
+    dup.1 dup.1 lte
+    # => [accept_by <= reference_block, reference_block, accept_by]
+
+    if.true
+        drop drop
+        exec.active_note::get_sender exec.note_target::assert_active_account_is_target_account
+        exec.basic::move_note_assets_to_account
+    else
+        # A fill proved against an earlier block must still land by accept_by.
+        sub push.MAX_EXPIRATION_BLOCK_DELTA u32min exec.tx::update_expiration_block_delta
+        mem_load.POOL_PREFIX_PTR mem_load.POOL_SUFFIX_PTR
+        exec.note_target::assert_active_account_is_target_account
+        call.collateral_pool::lend
+    end
+end

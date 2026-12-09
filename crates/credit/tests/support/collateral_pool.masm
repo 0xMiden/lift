@@ -11,8 +11,7 @@
 #   private P2ID note. Before the deadline, the sender must be the depositor and the payment at
 #   least the redemption amount. From the deadline on, anyone who pays takes the bond: a sale.
 #
-# Both read their arguments from the note being consumed, so the two note scripts only call
-# them. Another script that calls them gets the same checks.
+# Both procedures read their arguments and assets from the note being consumed.
 #
 # The pool can also receive assets like a wallet (`receive_asset`), so that it can claim the
 # stablecoins it lends. A bond received that way has no deal and stays in the vault.
@@ -26,6 +25,7 @@ use miden::protocol::account_id
 use miden::protocol::active_account
 use miden::protocol::active_note
 use miden::protocol::asset
+use {COMPOSITION_NONE} from miden::protocol::asset
 use miden::protocol::native_account
 use miden::protocol::output_note
 use miden::protocol::tx
@@ -46,13 +46,18 @@ const STORAGE_PTR = 0
 const ASSET_PTR = 16
 const ASSET_AMOUNT_PTR = ASSET_PTR + 4
 
-# Deposit note storage: [loan, redemption, deadline, payback_tag, PAYBACK_RECIPIENT]
-const NUM_DEPOSIT_ITEMS = 8
+# Deposit note storage: [loan, redemption, deadline, payback_tag, PAYBACK_RECIPIENT,
+#                       CURRENCY_ASSET_ID, pool_suffix, pool_prefix, accept_by]
+pub const NUM_DEPOSIT_ITEMS = 15
 const LOAN_PTR = STORAGE_PTR
 const REDEMPTION_PTR = STORAGE_PTR + 1
 const DEADLINE_PTR = STORAGE_PTR + 2
 const PAYBACK_TAG_PTR = STORAGE_PTR + 3
 const PAYBACK_RECIPIENT_PTR = STORAGE_PTR + 4
+const CURRENCY_ID_PTR = STORAGE_PTR + 8
+pub const POOL_SUFFIX_PTR = STORAGE_PTR + 12
+pub const POOL_PREFIX_PTR = STORAGE_PTR + 13
+pub const ACCEPT_BY_PTR = STORAGE_PTR + 14
 
 # Release note storage: [BOND_ASSET_ID, RETURN_SERIAL_NUM, return_tag]
 const NUM_RELEASE_ITEMS = 9
@@ -63,11 +68,15 @@ const RETURN_TAG_PTR = STORAGE_PTR + 8
 # ERRORS
 # =================================================================================================
 
-const ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "collateral pool note has an unexpected number of storage items"
+pub const ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "collateral pool note has an unexpected number of storage items"
 
 const ERR_POOL_NOTE_MUST_HOLD_ONE_ASSET = "collateral pool note must hold exactly one asset"
 
-const ERR_POOL_CURRENCY_IS_NO_COLLATERAL = "the pool's currency cannot be pledged as collateral"
+const ERR_POOL_EXPECTED_NFT = "collateral must be a non-fungible asset"
+
+const ERR_POOL_LOAN_CURRENCY = "the pledge requests a different loan currency"
+
+const ERR_POOL_PLEDGE_DEADLINE = "the pledge must expire before the redemption deadline"
 
 const ERR_POOL_BOND_ALREADY_PLEDGED = "the pool already holds this bond under a deal"
 
@@ -82,6 +91,11 @@ const ERR_POOL_REDEMPTION_UNDERPAID = "the redemption pays less than the loan an
 # PROCEDURES
 # =================================================================================================
 
+#! Checks the composition and leaves BOND_ASSET_ID on the stack.
+proc assert_bond_id
+    exec.asset::id_to_composition eq.COMPOSITION_NONE assert.err=ERR_POOL_EXPECTED_NFT
+end
+
 #! Takes the bond out of the deposit note being consumed, records the deal and pays the loan.
 #!
 #! Inputs:  [pad(16)]
@@ -89,7 +103,8 @@ const ERR_POOL_REDEMPTION_UNDERPAID = "the redemption pays less than the loan an
 #!
 #! Panics if:
 #! - the note does not have the storage of a deposit note, or does not hold exactly one asset.
-#! - the asset is of the pool's currency, or the pool already holds a deal for it.
+#! - the collateral is fungible, the loan currency differs, or the pool already holds the bond.
+#! - the pledge expires at or after the redemption deadline.
 #! - the pool's vault does not hold the loan amount, or the stablecoin's policy rejects it.
 #!
 #! Invocation: call
@@ -107,10 +122,14 @@ pub proc lend
     eq.1 assert.err=ERR_POOL_NOTE_MUST_HOLD_ONE_ASSET
     # => []
 
-    padw mem_loadw_le.ASSET_PTR push.CURRENCY_SLOT[0..2] exec.active_account::get_item
-    # => [CURRENCY_ASSET_ID, BOND_ASSET_ID]
+    padw mem_loadw_le.CURRENCY_ID_PTR push.CURRENCY_SLOT[0..2] exec.active_account::get_item
+    # => [POOL_CURRENCY_ID, PLEDGE_CURRENCY_ID]
 
-    eqw not assert.err=ERR_POOL_CURRENCY_IS_NO_COLLATERAL dropw dropw
+    assert_eqw.err=ERR_POOL_LOAN_CURRENCY
+    # => []
+
+    mem_load.ACCEPT_BY_PTR mem_load.DEADLINE_PTR u32assert2
+    u32lt assert.err=ERR_POOL_PLEDGE_DEADLINE
     # => []
 
     # --- record the deal under the bond: the note's sender is the depositor
@@ -118,7 +137,7 @@ pub proc lend
     mem_load.REDEMPTION_PTR mem_load.DEADLINE_PTR exec.active_note::get_sender
     # => [DEAL = [depositor_suffix, depositor_prefix, deadline, redemption]]
 
-    padw mem_loadw_le.ASSET_PTR
+    padw mem_loadw_le.ASSET_PTR exec.assert_bond_id
     # => [BOND_ASSET_ID, DEAL]
 
     push.DEALS_SLOT[0..2] exec.native_account::set_map_item
@@ -141,7 +160,7 @@ pub proc lend
     dup push.0.0.0 mem_load.LOAN_PTR
     # => [LOAN_ASSET_VALUE = [loan, 0, 0, 0], note_idx, note_idx]
 
-    push.CURRENCY_SLOT[0..2] exec.active_account::get_item
+    padw mem_loadw_le.CURRENCY_ID_PTR
     # => [CURRENCY_ASSET_ID, LOAN_ASSET_VALUE, note_idx, note_idx]
 
     dupw.1 dupw.1 exec.native_account::remove_asset dropw
@@ -198,7 +217,8 @@ pub proc release
 
     # --- the deal decides who may take the bond
 
-    padw mem_loadw_le.BOND_ID_PTR push.DEALS_SLOT[0..2] exec.active_account::get_map_item
+    padw mem_loadw_le.BOND_ID_PTR exec.assert_bond_id
+    push.DEALS_SLOT[0..2] exec.active_account::get_map_item
     # => [depositor_suffix, depositor_prefix, deadline, redemption]
 
     dupw exec.word::eqz not assert.err=ERR_POOL_NO_DEAL
@@ -253,7 +273,7 @@ pub proc release
     exec.output_note::create
     # => [note_idx]
 
-    # the pool sends what its vault holds under the bond's ID
+    # A non-fungible ID identifies a single vault asset.
     dup padw mem_loadw_le.BOND_ID_PTR dupw exec.native_account::get_asset swapw
     # => [BOND_ASSET_ID, BOND_ASSET_VALUE, note_idx, note_idx]
 
