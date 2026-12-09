@@ -443,7 +443,10 @@ impl Originator {
                 } else if l.cancelled {
                     ("cancelled", "Borrower cancelled authorization.")
                 } else if l.reserved {
-                    ("reserved", "Principal reserved. Ready to issue.")
+                    (
+                        "reserved",
+                        "Principal reserved. Awaiting automatic issuance.",
+                    )
                 } else if l.offer.is_some() {
                     ("offered", "Waiting for the fund to reserve principal.")
                 } else if l.authorized {

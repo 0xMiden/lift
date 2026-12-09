@@ -97,10 +97,13 @@ try {
   await open("/originator");
   await until("the originator received the authorization", /Authorized\. Choose a fund/, loanText);
   await press("Offer loan", { creditor: "investor" }, proposal);
+  const previousIssuance = await readIssuanceCard(js);
   await open("/investor");
   await until("the second fund received the offer", /Loan offered for funding/, loanText);
   await press("Fund the loan", {}, proposal);
-  await until("the fund reserved the principal", /Principal reserved for issuance/, loanText);
+  await until("the fund reserved the principal", /Principal reserved for issuance|Bond ready to claim|Bond held in this wallet/, loanText);
+  await open("/originator");
+  await verifyNewIssuanceCard(js, previousIssuance);
   const project = process.env.CREDIT_WALK_RESTART_PROJECT;
   if (project) {
     const containers = execFileSync("docker", ["ps", "--quiet",
@@ -109,14 +112,7 @@ try {
     ], { encoding: "utf8" }).trim().split(/\s+/);
     expect("one shared backend belongs to the requested project", containers.length === 1 && /^[0-9a-f]+$/.test(containers[0]));
     execFileSync("docker", ["restart", containers[0]], { stdio: "ignore" });
-    await open("/investor");
-    await until("the fund retained the reservation after restarting", /Principal reserved for issuance/, loanText);
   }
-  await open("/originator");
-  await until("SCD can issue", /Principal reserved\. Ready to issue/, loanText);
-  const previousIssuance = await readIssuanceCard(js);
-  await press("Issue", {}, proposal);
-  await verifyNewIssuanceCard(js, previousIssuance);
   await open("/investor");
   await until("the fund received its bond", /Bond held in this wallet/, loanText);
   await shot("fund-funded");
