@@ -9,9 +9,42 @@ make demo
 
 Open the SCD desk to propose terms, or use the shared demo to walk between roles. [SCD desk](http://localhost:3221) · [Shared demo](http://localhost:3210) · [Credit walkthrough](#credit-issuance-on-the-network)
 
+## Evidence for the LIFT review (D8 to D10)
+
+This section maps the three test deliverables of the LIFT Learning review to the tests in this repository. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network), at protocol revision `deb4cd1b`. The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
+
+There are three kinds of tests.
+
+- **In-process tests** run the notes and the faucets on Miden's in-process chain. They need no network. [Tests](crates/credit/tests)
+- **Network scenarios** run the same flows as proven transactions against the local test network. [Runner](crates/ccb-runner/src/credit)
+- **Role tests** drive the seven role backends through their own APIs. [Drivers](verification/credit-roles)
+
+```sh
+git submodule update --init deps/protocol
+./scripts/prepare-credit-sdk.sh
+cargo +1.99.1 test --locked -p drex-credit    # in-process tests
+
+./scripts/credit-v2 build-node                # once for this protocol revision
+./scripts/credit-v2 credit-e2e                # all six network scenarios
+./scripts/credit-v2 credit-roles-up
+./scripts/credit-v2 credit-roles-check
+./scripts/credit-v2 credit-roles-verify
+```
+
+| Deliverable | In-process tests | Network scenarios (`CREDIT_SCENARIO`) | Role tests |
+| --- | --- | --- | --- |
+| D8, atomic delivery versus payment | `flow.rs`: `signed_scd_issues_the_fund_bond_and_the_exact_private_principal`, `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing` | `bond`: missing and mismatched inputs, exact payout, duplicate issuance. `escrow-reclaim`. `bond-tracking`: an underfunded purchase and a second purchase are refused | `credit-roles-verify`: automatic issuance, duplicate issuance refused after a restart, cancellation and escrow reclaim |
+| D8, composability | `composability.rs`: `a_bond_is_pledged_redeemed_and_liquidated`, `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`, `the_pool_releases_a_bond_only_by_its_rules`, `only_listed_accounts_take_the_bond` | `collateral`: a bond pledged to a lending pool and sold after the deadline | None |
+| D9, supervision and controls | `flow.rs`: `issuer_blocks_confiscates_and_remints_through_notes`, `issuer_controls_bind_a_private_holder`, `rejection_messages_are_the_protocol_ones`, `a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers`. `tracking.rs`: `originator_tracks_private_bond_transfers`, `ledgers_match_the_wallets_and_the_supply` | `confiscation`, `tracking`, `bond-tracking` | `credit-roles-check`: keys, storage, API and desk isolation. `credit-roles-verify`: stages `confiscation` and `private-controls` |
+| D10, payment reconciliation | `flow.rs`: `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing`. `tracking.rs`: `originator_tracks_private_bond_transfers` | `bond`: a repayment is refused to an account without the bond. `bond-tracking`: repayment to the new holder after a sale, refused to the seller | `credit-roles-verify`: repayment to a second fund after a sale |
+
+The local network runs a node, three validators, a prover, the explorer and seven role backends, each of which proves its own transactions. We run Docker with 16 GB for all of them together.
+
+**Not built.** Blocking, freezing, confiscation and re-minting act on the stablecoin. Nothing yet freezes, forcibly transfers or redeems a single bond. The demo's bond faucet has no receive policy, so any account can receive a bond. The allowlist runs in a test only, on a copy of the faucet (`only_listed_accounts_take_the_bond`).
+
 ## Older atomic CCB demo
 
-This executable demonstrates a primary loan of 1,000 BRL. In a single Miden transaction, the SCD's NFT faucet consumes the FIDC's reserve, pays the debtor and mints the CCB into a note for the FIDC. The two wallets can claim their notes independently. [LIFT scope and kickoff](https://midengroup.slack.com/archives/C0CFQ5R27K2/p1794574051225069)
+This executable demonstrates a primary loan of 1,000 BRL. In a single Miden transaction, the SCD's NFT faucet consumes the FIDC's reserve, pays the debtor and mints the CCB into a note for the FIDC. The two wallets can claim their notes independently.
 
 Prepare the pinned protocol and Rust client before building the workspace.
 
@@ -502,4 +535,4 @@ The [integration tests](verification/atomic-ccb/tests/settlement.rs) run the pro
 cargo +1.99.1 test --release --locked -p drex-atomic-ccb-verification
 ```
 
-The isolated Compose run verifies primary issuance and all-or-nothing settlement (D8). The BRL issuer can decrypt and track every BRL note. Freezing, seizure and supply restrictions, the remaining composability and privacy assessments (D9), and reconciliation of a later payment to the current holder after a transfer (D10) remain open. The protocol's public note header identifies the account that created each note. [LIFT development scope, D8–D10](https://midengroup.slack.com/files/U0BML2EQVQS/F0CHF1WKBD4/lift_learning_____development_scope_v0.6.pdf)
+These tests and the isolated Compose run belong to the older atomic CCB demo. They verify primary issuance and all-or-nothing settlement, and that the BRL issuer can decrypt and track every BRL note. Freezing, seizure and a later repayment are not part of that demo. The current credit flow has its own tests for them. [Evidence for the LIFT review](#evidence-for-the-lift-review-d8-to-d10) The protocol's public note header identifies the account that created each note.
