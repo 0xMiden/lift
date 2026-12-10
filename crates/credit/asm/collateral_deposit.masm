@@ -1,0 +1,84 @@
+# An offer to pledge a bond to a collateral pool (see `collateral_pool.masm`).
+#
+# The note holds the bond. Its storage names the loan the depositor asks for, the public P2ID
+# note in which the pool pays it to this note's sender, the loan's currency and the pool:
+#
+#   [loan, payback_tag, pool_suffix, pool_prefix, PAYBACK_SERIAL_NUM, CURRENCY_ASSET_ID,
+#    accept_by]
+#
+# The pool decides the deadline and the redemption amount, by its own terms. The last block
+# that can include a fill is accept_by. Once the chain reaches that height the sender can take
+# back the unfilled note.
+
+use drex::credit::collateral_pool
+use {ACCEPT_BY_PTR, DEPOSIT_POOL_PREFIX_PTR, DEPOSIT_POOL_SUFFIX_PTR,
+     ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS, NUM_DEPOSIT_ITEMS}
+    from drex::credit::collateral_pool
+use miden::protocol::active_note
+use miden::protocol::tx
+use {MAX_EXPIRATION_BLOCK_DELTA} from miden::protocol::tx
+use miden::standards::note::note_target
+use miden::standards::wallets::basic
+
+# CONSTANTS
+# =================================================================================================
+
+# Where the note's storage is loaded.
+const STORAGE_PTR = 0
+
+# NOTE SCRIPT
+# =================================================================================================
+
+#! The designated pool takes the bond and pays the loan in one transaction. On reclaim, the
+#! depositor receives the bond through its wallet.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Requires that the account exposes:
+#! - drex::credit::collateral_pool::lend procedure, before accept_by.
+#! - miden::standards::wallets::basic::receive_asset procedure, from accept_by on.
+#!
+#! Panics if:
+#! - the note does not have the storage of a deposit note.
+#! - the reference block is before accept_by and the active account is not the pool, or the
+#!   pool refuses the pledge.
+#! - the reference block is accept_by or later and the active account is not the note's sender.
+@note_script
+pub proc main()
+    push.NUM_DEPOSIT_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    eq.NUM_DEPOSIT_ITEMS assert.err=ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => []
+
+    mem_load.ACCEPT_BY_PTR u32assert exec.tx::get_reference_block_number
+    # => [reference_block, accept_by]
+
+    dup.1 dup.1 lte
+    # => [is_expired, reference_block, accept_by]
+
+    if.true
+        drop drop
+        # => []
+
+        exec.active_note::get_sender exec.note_target::assert_active_account_is_target_account
+        # => []
+
+        exec.basic::move_note_assets_to_account
+        # => []
+    else
+        # A fill proved against an earlier block must still land by accept_by.
+        sub push.MAX_EXPIRATION_BLOCK_DELTA u32min exec.tx::update_expiration_block_delta
+        # => []
+
+        mem_load.DEPOSIT_POOL_PREFIX_PTR mem_load.DEPOSIT_POOL_SUFFIX_PTR
+        # => [pool_suffix, pool_prefix]
+
+        exec.note_target::assert_active_account_is_target_account
+        # => []
+
+        call.collateral_pool::lend
+        # => []
+    end
+end

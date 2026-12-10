@@ -7,6 +7,7 @@ mod bond;
 mod collateral;
 mod confiscation;
 mod issuance;
+mod pool;
 mod record;
 mod tracking;
 pub mod web;
@@ -86,16 +87,19 @@ pub enum Scenario {
     BondTracking,
     /// A bond pledged to a lending pool and sold after the fund defaults.
     Collateral,
+    /// A bond pledged to a lending pool that is a network account whose rules are its code.
+    Pool,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Bond,
         Self::EscrowReclaim,
         Self::Confiscation,
         Self::Tracking,
         Self::BondTracking,
         Self::Collateral,
+        Self::Pool,
     ];
 
     fn name(self) -> &'static str {
@@ -106,6 +110,7 @@ impl Scenario {
             Self::Tracking => "tracking",
             Self::BondTracking => "bond-tracking",
             Self::Collateral => "collateral",
+            Self::Pool => "pool",
         }
     }
 }
@@ -136,6 +141,7 @@ pub async fn run(
             Scenario::Tracking => tracking::run(&mut net).await,
             Scenario::BondTracking => bond::run(&mut net, bond::Outcome::Sale).await,
             Scenario::Collateral => collateral::run(&mut net).await,
+            Scenario::Pool => pool::run(&mut net).await,
         }
         .with_context(|| format!("scenario {}", scenario.name()))?;
         println!("== {} passed ==", scenario.name());
@@ -982,27 +988,45 @@ pub(crate) async fn check_ledger(
     wallets: &[(&str, &Actor)],
     in_transit: u64,
 ) -> Result<()> {
+    check_ledger_with(net, stablecoin, tracker, through, wallets, &[], in_transit).await
+}
+
+/// Like [`check_ledger`], with `public` accounts nobody holds a store for, such as a network
+/// account: their balance is the one in their on-chain state.
+pub(crate) async fn check_ledger_with(
+    net: &Net,
+    stablecoin: &Stablecoin,
+    tracker: &mut Tracker,
+    through: BlockNumber,
+    wallets: &[(&str, &Actor)],
+    public: &[(&str, AccountId)],
+    in_transit: u64,
+) -> Result<()> {
     follow(net, tracker, &stablecoin.secret_key, through).await?;
     let faucet = stablecoin.faucet(net).await?;
     let mut held = 0;
     let mut confiscated = 0;
-    for (name, wallet) in wallets {
+    let holders = wallets
+        .iter()
+        .map(|(name, wallet)| (*name, wallet.id, Some(*wallet)))
+        .chain(public.iter().map(|(name, id)| (*name, *id, None)));
+    for (name, id, wallet) in holders {
         // a public account's balance is on-chain, a private one's only in its owner's store
-        let own = match wallet.id.is_public() {
-            true => net
-                .public_account(wallet.id)
+        let own = match wallet {
+            Some(wallet) if !id.is_public() => balance(wallet, stablecoin.asset_id()).await?,
+            _ => net
+                .public_account(id)
                 .await?
                 .vault()
                 .get_balance(stablecoin.asset_id())?,
-            false => balance(wallet, stablecoin.asset_id()).await?,
         };
         check(
             &format!("issuer's ledger: {name}'s balance is the wallet's own"),
-            tracker.balance(wallet.id, FUNGIBLE),
+            tracker.balance(id, FUNGIBLE),
             own.as_u64() as i64,
         )?;
         held += own.as_u64();
-        confiscated += restricted_amounts(&faucet, wallet.id)?.1.as_u64();
+        confiscated += restricted_amounts(&faucet, id)?.1.as_u64();
     }
     check(
         "issuer's ledger: nobody else holds stablecoins",

@@ -1,0 +1,83 @@
+# The note with which its sender pays a collateral pool for a bond (see `collateral_pool.masm`).
+#
+# The note holds the payment in the pool's currency. Its storage names the bond, the public P2ID
+# note in which the pool sends it to this note's sender, and the pool:
+#
+#   [BOND_ASSET_ID, RETURN_SERIAL_NUM, return_tag, pool_suffix, pool_prefix, reclaim_at]
+#
+# The pool accepts the note only if it pays at least the redemption amount of the bond's deal,
+# and before the deal's deadline only from the depositor. A note the pool refuses stays on the
+# chain: once the chain reaches reclaim_at, the sender can take the payment back.
+
+use drex::credit::collateral_pool
+use {ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS, NUM_RELEASE_ITEMS, RECLAIM_AT_PTR,
+     RELEASE_POOL_PREFIX_PTR, RELEASE_POOL_SUFFIX_PTR}
+    from drex::credit::collateral_pool
+use miden::protocol::active_note
+use miden::protocol::tx
+use {MAX_EXPIRATION_BLOCK_DELTA} from miden::protocol::tx
+use miden::standards::note::note_target
+use miden::standards::wallets::basic
+
+# CONSTANTS
+# =================================================================================================
+
+# Where the note's storage is loaded.
+const STORAGE_PTR = 0
+
+# NOTE SCRIPT
+# =================================================================================================
+
+#! The designated pool takes the payment and sends the bond to the note's sender in one
+#! transaction. On reclaim, the sender receives the payment through its wallet.
+#!
+#! Inputs:  []
+#! Outputs: []
+#!
+#! Requires that the account exposes:
+#! - drex::credit::collateral_pool::release procedure, before reclaim_at.
+#! - miden::standards::wallets::basic::receive_asset procedure, from reclaim_at on.
+#!
+#! Panics if:
+#! - the note does not have the storage of a release note.
+#! - the reference block is before reclaim_at and the active account is not the pool, or the
+#!   pool refuses the payment.
+#! - the reference block is reclaim_at or later and the active account is not the note's sender.
+@note_script
+pub proc main()
+    push.NUM_RELEASE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    eq.NUM_RELEASE_ITEMS assert.err=ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => []
+
+    mem_load.RECLAIM_AT_PTR u32assert exec.tx::get_reference_block_number
+    # => [reference_block, reclaim_at]
+
+    dup.1 dup.1 lte
+    # => [is_expired, reference_block, reclaim_at]
+
+    if.true
+        drop drop
+        # => []
+
+        exec.active_note::get_sender exec.note_target::assert_active_account_is_target_account
+        # => []
+
+        exec.basic::move_note_assets_to_account
+        # => []
+    else
+        # A release proved against an earlier block must land before the sender can reclaim.
+        sub push.MAX_EXPIRATION_BLOCK_DELTA u32min exec.tx::update_expiration_block_delta
+        # => []
+
+        mem_load.RELEASE_POOL_PREFIX_PTR mem_load.RELEASE_POOL_SUFFIX_PTR
+        # => [pool_suffix, pool_prefix]
+
+        exec.note_target::assert_active_account_is_target_account
+        # => []
+
+        call.collateral_pool::release
+        # => []
+    end
+end
