@@ -59,6 +59,10 @@ pub struct DirectoryFile {
     pub(super) stablecoin: String,
     /// A block before the stablecoin faucet's deployment, from which its issuer reads.
     pub(super) first_block: u32,
+    /// The lending pool, a public network account without a key. It is no role: it has no
+    /// contact, and every role reads it from the chain. The single-process demo has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pool: Option<String>,
     pub(super) peers: Vec<ContactFile>,
 }
 
@@ -73,6 +77,7 @@ pub(super) struct Directory {
     pub genesis: Word,
     pub stablecoin: AccountId,
     pub first_block: u32,
+    pub pool: Option<AccountId>,
     peers: Vec<Peer>,
 }
 
@@ -161,10 +166,29 @@ impl DirectoryFile {
                 peer.role.name()
             );
         }
+        let stablecoin = AccountId::from_hex(&self.stablecoin)?;
+        let pool = self
+            .pool
+            .as_deref()
+            .map(AccountId::from_hex)
+            .transpose()
+            .context("the lending pool is not an account")?;
+        if let Some(pool) = pool {
+            // nobody holds a key for the pool, so it can only be a public account of its own
+            ensure!(
+                pool.is_public(),
+                "the lending pool must be a public account"
+            );
+            ensure!(
+                pool != stablecoin && peers.iter().all(|peer| peer.account != pool),
+                "the lending pool must be an account of its own"
+            );
+        }
         Ok(Directory {
             genesis: Word::try_from(self.genesis.as_str())?,
-            stablecoin: AccountId::from_hex(&self.stablecoin)?,
+            stablecoin,
             first_block: self.first_block,
+            pool,
             peers,
         })
     }
@@ -379,6 +403,7 @@ pub(super) mod tests {
             genesis: Word::empty().to_hex(),
             stablecoin: contacts[0].account.clone(),
             first_block: 0,
+            pool: None,
             peers: contacts,
         };
         Role::ALL
@@ -494,6 +519,139 @@ pub(super) mod tests {
             Role::Borrower,
             Role::Investor
         ));
+        Ok(())
+    }
+
+    /// The lending pool is an account every role reads from its directory. It is no role: it
+    /// has no contact, and a directory without one is that of a demo without a pool.
+    #[test]
+    fn the_directory_names_the_lending_pool_as_a_public_account_of_its_own() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let roles = enrolled(work.path())?;
+        assert!(roles.iter().all(|role| role.directory.pool.is_none()));
+        let mut file = serde_json::from_slice::<DirectoryFile>(&fs::read(
+            work.path().join(Role::Originator.name()).join(PEER_FILE),
+        )?)?;
+        // an older directory has no such field
+        assert!(!serde_json::to_string(&file)?.contains("pool"));
+
+        let pool = create_wallet(rand::random(), AccountType::Public, None)?
+            .account()
+            .id();
+        file.pool = Some(pool.to_hex());
+        assert_eq!(file.validate(None)?.pool, Some(pool));
+        // every role gets it, a fund and the borrower included
+        for role in Role::ALL {
+            let own = file.for_role(role);
+            assert_eq!(own.validate(Some(role))?.pool, Some(pool));
+            let saved = serde_json::to_vec(&own)?;
+            let read = serde_json::from_slice::<DirectoryFile>(&saved)?;
+            assert_eq!(read.pool, Some(pool.to_hex()));
+        }
+
+        // nobody holds a key for the pool, so a private account cannot be one
+        let private = create_wallet(rand::random(), AccountType::Private, None)?
+            .account()
+            .id();
+        file.pool = Some(private.to_hex());
+        assert_eq!(
+            file.validate(None)
+                .err()
+                .expect("a private pool")
+                .to_string(),
+            "the lending pool must be a public account"
+        );
+        // and it is no role's account and not the stablecoin
+        for taken in [
+            roles[0].directory.account(Role::Holder)?.to_hex(),
+            file.stablecoin.clone(),
+        ] {
+            file.pool = Some(taken);
+            assert_eq!(
+                file.validate(None)
+                    .err()
+                    .expect("a taken account")
+                    .to_string(),
+                "the lending pool must be an account of its own"
+            );
+        }
+        file.pool = Some("not an account".into());
+        assert!(file.validate(None).is_err());
+        Ok(())
+    }
+
+    /// A fund that pledges a bond tells the other fund, and nobody else, what a buyer of the
+    /// bond needs. The notice survives the wire unchanged.
+    #[test]
+    fn a_pledge_notice_passes_between_the_two_funds_only() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let roles = enrolled(work.path())?;
+        let role = |role: Role| &roles[role as usize];
+        for sender in Role::ALL {
+            for recipient in Role::ALL {
+                let funds = matches!(
+                    (sender, recipient),
+                    (Role::Creditor, Role::Investor) | (Role::Investor, Role::Creditor)
+                );
+                assert_eq!(
+                    Message::allowed("pledge-notice", sender, recipient),
+                    funds,
+                    "{} to {}",
+                    sender.name(),
+                    recipient.name()
+                );
+            }
+        }
+        let terms = terms(&roles)?;
+        let offer = terms.offer(
+            roles[0].directory.account(Role::Creditor)?,
+            &terms.mint_request(Word::from([1u32, 3, 2, 5]))?,
+        )?;
+        let notice = Message::PledgeNotice {
+            terms: offer,
+            since: 77u32.into(),
+        };
+        assert_eq!(
+            (notice.kind(), notice.subject()),
+            ("pledge-notice", offer.id.to_hex())
+        );
+        // the tag has room for the kind next to the sender
+        for sender in Role::ALL {
+            let (kind, read) = Message::read_tag(notice.tag(sender))?;
+            assert_eq!((kind, read), ("pledge-notice", sender));
+        }
+        let sealed = role(Role::Creditor).seal_as(Role::Creditor, Role::Investor, &notice)?;
+        let (_, sender, opened) = role(Role::Investor).open(&sealed)?;
+        let Message::PledgeNotice { terms: read, since } = opened else {
+            panic!("a pledge notice");
+        };
+        assert_eq!((sender, read, since.as_u32()), (Role::Creditor, offer, 77));
+        // what the notice holds is the offer a buyer gets in a sale: a commitment to the
+        // borrower, and not the borrower's account
+        let borrower = terms.borrower.to_hex();
+        let bytes = notice.to_bytes();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert!(!hex.contains(borrower.trim_start_matches("0x")));
+
+        // nobody else opens it, and nobody else may send it
+        assert!(role(Role::Originator).open(&sealed).is_err());
+        let forged = role(Role::Holder).seal_as(Role::Creditor, Role::Investor, &notice)?;
+        assert!(role(Role::Investor).open(&forged).is_err());
+        assert!(
+            role(Role::Originator)
+                .enqueue(&Envelope {
+                    from: Role::Originator,
+                    to: Role::Creditor,
+                    message: notice.clone(),
+                })
+                .is_err()
+        );
+        role(Role::Investor).enqueue(&Envelope {
+            from: Role::Investor,
+            to: Role::Creditor,
+            message: notice,
+        })?;
+        assert_eq!(role(Role::Investor).pending(), 1);
         Ok(())
     }
 

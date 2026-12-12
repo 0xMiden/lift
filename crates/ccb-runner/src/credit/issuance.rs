@@ -97,6 +97,24 @@ impl Net {
         super::sealed_by(note, &receipt.result)
     }
 
+    /// Post a public note addressed to the network account `target`, which prices it, under
+    /// the journal key of a loan.
+    pub(super) async fn post_network_note(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        note: &Note,
+        target: miden_protocol::account::AccountId,
+    ) -> Result<(Note, BlockNumber)> {
+        let notes = std::slice::from_ref(note);
+        let request = send_request(notes, actor.id, &[target])?;
+        let receipt = self
+            .loan_transaction(label, id, actor, request, notes)
+            .await?;
+        Ok((super::sealed_by(note, &receipt.result)?, receipt.block))
+    }
+
     pub(super) async fn take_credit_note(
         &mut self,
         label: &str,

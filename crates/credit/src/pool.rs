@@ -20,7 +20,7 @@ use anyhow::{Context, Result, ensure};
 use miden_protocol::account::component::AccountComponentMetadata;
 use miden_protocol::account::{
     Account, AccountBuilder, AccountComponent, AccountId, AccountType, StorageMapKey, StorageSlot,
-    StorageSlotName,
+    StorageSlotContent, StorageSlotName,
 };
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, NonFungibleAsset};
 use miden_protocol::note::{
@@ -230,11 +230,31 @@ pub fn deal(pool: &Account, bond: NonFungibleAsset) -> Result<Option<Deal>> {
     if entry == Word::empty() {
         return Ok(None);
     }
-    Ok(Some(Deal {
+    Ok(Some(deal_of(entry)?))
+}
+
+fn deal_of(entry: Word) -> Result<Deal> {
+    Ok(Deal {
         depositor: AccountId::try_from_elements(entry[0], entry[1])?,
         deadline: u32::try_from(entry[2].as_canonical_u64()).context("the deadline is a block")?,
         redemption: AssetAmount::try_from(entry[3])?,
-    }))
+    })
+}
+
+/// Every deal the pool holds a bond under, each with the bond's asset ID, from the account's
+/// public storage. A bond in the pool's vault is under exactly one of these deals.
+pub fn deals(pool: &Account) -> Result<Vec<(Word, Deal)>> {
+    let slot = pool
+        .storage()
+        .get(&slot("deals"))
+        .context("the account has no deals: it is not a collateral pool")?;
+    let StorageSlotContent::Map(map) = slot.content() else {
+        anyhow::bail!("the pool's deals are not a map");
+    };
+    map.entries()
+        .filter(|(_, entry)| **entry != Word::empty())
+        .map(|(key, entry)| Ok((Word::from(*key), deal_of(*entry)?)))
+        .collect()
 }
 
 // NOTES

@@ -8,6 +8,7 @@ import {
   Banknote,
   Building2,
   CircleAlert,
+  Coins,
   Eye,
   FileText,
   Landmark,
@@ -26,7 +27,7 @@ import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
 import { durable, leave, locked, signIn, standing } from "./seat";
 import { ViewSwitch } from "./switch";
-import { advanced, business, refusal } from "./terms";
+import { advanced, business, percent, refusal } from "./terms";
 import { Transactions } from "./transactions";
 import { currentView, withView } from "./view";
 import "./views.css";
@@ -92,6 +93,18 @@ export const desks = {
       Icon: Wallet,
     },
   }),
+  // The lending pool is an account without an operator. With a backend per role it has a desk
+  // that shows its public state and has nothing to press.
+  ...(split && {
+    pool: {
+      name: names.pool,
+      title: "Lending pool",
+      about:
+        "A public network account without a key. It lends stablecoins against a bond of the originator's faucet and releases the bond by its own code: to the depositor for the loan and the fee before the deadline, to whoever pays that from the deadline on. This desk reads its public state.",
+      roles: ["pool"],
+      Icon: Coins,
+    },
+  }),
   // With a backend per role, the network is looked at in Midenscan, which every account and
   // transaction on a desk links to.
   ...(!split && {
@@ -121,6 +134,16 @@ const loanActions = {
   "accept-repayment": "Accept the repayment",
   "offer-sale": "Offer to the other fund",
   "buy-bond": "Buy the bond",
+  "pledge-bond": "Borrow against the bond",
+  "redeem-bond": "Redeem the bond",
+  "buy-from-pool": "Buy the bond from the pool",
+  "collect-from-pool": "Consume the pool's note",
+};
+const poolNext = {
+  loan: "Claim the loan note",
+  bond: "Claim the bond note",
+  pledge: "Reclaim the deposit note",
+  payment: "Reclaim the release note",
 };
 // The lists a desk sorts its loans into, by the stage its backend reports. The first is the
 // one a desk opens on: what is still in progress.
@@ -203,9 +226,17 @@ function bondPlace(bond) {
     case "awaiting-claim":
       return ["Bond", "Ready for the fund to claim"];
     case "held":
-      return ["Bond holder", from];
+      return ["Bond holder", bond.pool ? <AccountLink value={bond.account} label={names.pool} /> : from];
+    case "to-pool":
+      return ["Bond is in transit", <>Pledged by {from} in a public note for the lending pool, not yet executed</>];
     case "in-transit":
-      return ["Bond is in transit", <>From {from} to {who(bond.toRole, bond.toAccount)}, not yet taken</>];
+      return [
+        "Bond is in transit",
+        <>
+          From {bond.pool ? <AccountLink value={bond.account} label={names.pool} /> : from} to{" "}
+          {who(bond.toRole, bond.toAccount)}, not yet taken
+        </>,
+      ];
     case "offered":
       return ["Bond is in transit", <>Offered by {from} in a private note, not yet taken</>];
     case "returning":
@@ -217,10 +248,33 @@ function bondPlace(bond) {
   }
 }
 
-function Loan({ loan, role, submit, automatic }) {
+// A bond's passage through the lending pool, as a fund's backend reports it.
+function PoolDeal({ deal }) {
+  return (
+    <dl className="details pool-deal">
+      <Fact label="Lending pool">{deal.state}</Fact>
+      <Fact label="Depositor">{deal.mine ? "This fund" : "The other fund"}</Fact>
+      {deal.loan != null && <Fact label="Loan">{units(deal.loan)}</Fact>}
+      {deal.redemption != null && <Fact label="Redemption amount">{units(deal.redemption)}</Fact>}
+      {deal.deadline != null && (
+        <Fact label="Deadline">
+          Block {quantity.format(deal.deadline)}
+          {deal.deadlinePassed ? ", reached" : ""}
+        </Fact>
+      )}
+      {deal.returnsAt != null && <Fact label="Reclaimable from">Block {quantity.format(deal.returnsAt)}</Fact>}
+      {deal.reason && <Fact label="Not accepted so far">{deal.reason}</Fact>}
+      {deal.detail && <Fact label="The network's last error">{deal.detail}</Fact>}
+    </dl>
+  );
+}
+
+function Loan({ loan, role, submit, automatic, pool }) {
   const sale = loan.sale;
   // an account that claims by itself takes the loan note without a click
-  const actions = loan.actions.filter((name) => !(automatic && ["take-loan", "claim-bond"].includes(name)));
+  const actions = loan.actions.filter(
+    (name) => !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)) && !(name === "pledge-bond" && !pool),
+  );
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -262,6 +316,7 @@ function Loan({ loan, role, submit, automatic }) {
           </div>
         )}
       </div>
+      {loan.pool && <PoolDeal deal={loan.pool} />}
       <details>
         <summary>{loan.borrower ? "Terms" : "Details"}</summary>
         <dl className="details">
@@ -290,7 +345,39 @@ function Loan({ loan, role, submit, automatic }) {
         <p className="hint">This account takes the loan by itself, as it claims every note addressed to it.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+        <Step
+          key={name}
+          submit={submit}
+          name={name}
+          label={name === "collect-from-pool" ? (poolNext[loan.pool?.next] ?? loanActions[name]) : loanActions[name]}
+          fields={{ loan: loan.id, actor: role }}
+        >
+          {name === "pledge-bond" && (
+            <>
+              <label>
+                Loan
+                <input
+                  type="number"
+                  name="amount"
+                  min="1"
+                  max={pool.maxLoan}
+                  defaultValue={Math.max(1, Math.min(Math.floor((loan.principal * 80) / 100), pool.maxLoan))}
+                  required
+                />
+              </label>
+              <p className="hint">
+                The pool lends at most {units(pool.maxLoan)} per bond and holds {units(pool.balance)}. It sets the deadline{" "}
+                {quantity.format(pool.term)} blocks after its reference block and the redemption amount at the loan plus{" "}
+                {percent(pool.fee)}. The deposit note, the loan note and the deal are public.
+              </p>
+            </>
+          )}
+          {(name === "redeem-bond" || name === "buy-from-pool") && (
+            <p className="hint">
+              Posts a public release note with {units(loan.pool?.redemption)} stablecoins. The network executes it against
+              the pool, which sends the bond in a public P2ID note.
+            </p>
+          )}
           {name === "offer-loan" && (
             <label>
               Fund
@@ -324,7 +411,7 @@ function Loans({ view, role, submit, empty }) {
       panel: loans.length ? (
         <div className="records">
           {loans.map((loan) => (
-            <Loan key={loan.id} loan={loan} role={role} submit={submit} automatic={view.autoClaim === true} />
+            <Loan key={loan.id} loan={loan} role={role} submit={submit} automatic={view.autoClaim === true} pool={view.pool} />
           ))}
         </div>
       ) : (
@@ -546,7 +633,12 @@ function Party({ view, role, submit, targets, Icon }) {
           <Fact label="Account ID">
             <AccountLink value={view.account} />
           </Fact>
-          <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
+{view.pool && (
+            <Fact label="Lending pool">
+              <AccountLink value={view.pool.account} label={`holds ${units(view.pool.balance)}, read at block ${quantity.format(view.pool.block)}`} />
+            </Fact>
+          )}
+                    <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
           {role !== "borrower" && (
             <Fact label="Bonds held">{quantity.format(view.loans.filter((loan) => loan.holdsBond).length)}</Fact>
           )}
@@ -855,7 +947,7 @@ function Authority({ view, sync, submit }) {
               To
               <select name="target" defaultValue="borrower">
                 {view.customers
-                  .filter((customer) => customer.role !== "recovery")
+                  .filter((customer) => !["recovery", "pool"].includes(customer.role))
                   .map((customer) => (
                     <option key={customer.role} value={customer.role}>
                       {names[customer.role]}
@@ -1126,7 +1218,7 @@ function Shell({ desk, name, online, sync, seat, gated, view, query, children })
       <main>{children}</main>
       {view === "business" ? (
         <footer>
-          {split ? business.footerSplit : business.footerSingle}{" "}
+          {desk === "pool" ? business.footerPool : split ? business.footerSplit : business.footerSingle}{" "}
           {split &&
             (locked()
               ? `One person at a time holds this desk's seat, until they leave the desk or a presenter takes it over.${durable() ? "" : " The seats are kept in memory only: restarting this desk frees its seat."}`
@@ -1134,8 +1226,9 @@ function Shell({ desk, name, online, sync, seat, gated, view, query, children })
         </footer>
       ) : split ? (
         <footer>
-          This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other
-          desks through signed and encrypted messages and from the chain.{" "}
+          {desk === "pool"
+            ? "This desk has its own backend process, which holds no key and no wallet and exchanges no message. It reads the pool's public state from the chain."
+            : "This desk has its own backend process, which holds only this role's keys and wallet. It learns from the other desks through signed and encrypted messages and from the chain."}{" "}
           {locked()
             ? `One person at a time holds this desk's seat, until they leave the desk or a presenter takes it over.${durable() ? "" : " The seats are kept in memory only: restarting this desk frees its seat."}`
             : "No desk password is configured: this desk has no sign-in and is open to whoever can reach it, so it is published on this machine's loopback only."}
@@ -1331,6 +1424,71 @@ function SyncNotices({ syncs }) {
     ));
 }
 
+// The lending pool's public state, in the advanced view.
+function Pool({ view }) {
+  const role = (deal) => (deal.depositorRole ? names[deal.depositorRole] : null);
+  const deals = (list, closed) =>
+    list.map((deal) => (
+      <div className="activity-row" key={deal.bond + deal.deadline}>
+        <span className="tile">
+          <FileText size={18} />
+        </span>
+        <div>
+          <h3>
+            Bond <code>{short(deal.bond)}</code>, deposited by{" "}
+            <AccountLink value={deal.depositor} label={role(deal) ?? `account ${short(deal.depositor)}`} />
+          </h3>
+          <span className="caption">
+            {deal.loan != null && <>Loan {units(deal.loan)} · </>}
+            redemption {units(deal.redemption)} · deadline block {quantity.format(deal.deadline)}
+            {closed
+              ? ` · no longer held, seen at block ${quantity.format(deal.closed)}`
+              : deal.deadlinePassed
+                ? " · reached: anyone who pays takes the bond"
+                : " · before it only the depositor redeems"}
+          </span>
+        </div>
+        <span className="block">Seen at block {quantity.format(deal.seen)}</span>
+      </div>
+    ));
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Coins} label="Stablecoins in the pool's vault" amount={units(view.balance)} foot="Public state of a network account. Nobody holds a key for it" />
+        <Account title="Terms in the pool's storage">
+          <Fact label="Pool account">
+            <AccountLink value={view.account} />
+          </Fact>
+          <Fact label="Term">{quantity.format(view.term)} blocks</Fact>
+          <Fact label="Fee">
+            {quantity.format(view.fee)} basis points ({percent(view.fee)})
+          </Fact>
+          <Fact label="Highest loan per bond">{units(view.maxLoan)}</Fact>
+          <Fact label="Stablecoin faucet">
+            <AccountLink value={view.stablecoin} />
+          </Fact>
+          <Fact label="Collateral faucet">
+            <AccountLink value={view.collateral} />
+          </Fact>
+          <Fact label="Block interval">{view.blockSeconds == null ? "—" : `about ${view.blockSeconds} s`}</Fact>
+        </Account>
+      </section>
+      <section aria-label="Open deals">
+        <Heading>Open deals</Heading>
+        <div className="activity">
+          {view.deals.length ? deals(view.deals, false) : <Empty Icon={FileText}>The pool holds no bond</Empty>}
+        </div>
+      </section>
+      {view.closedDeals.length > 0 && (
+        <section aria-label="Closed deals">
+          <Heading>Closed deals seen by this desk</Heading>
+          <div className="activity">{deals(view.closedDeals, true)}</div>
+        </section>
+      )}
+    </>
+  );
+}
+
 // A desk's page under its heading, in the advanced view.
 function Advanced({ desk, state, view, roles, syncs, submit, example }) {
   const all = desk === "network";
@@ -1372,6 +1530,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
         <PublicAccount view={view[desk]} role={desk} submit={submit} />
       )}
       {desk === "authority" && view?.authority && <Authority view={view.authority} sync={syncs[0]} submit={submit} />}
+      {desk === "pool" && view?.pool && <Pool view={view.pool} />}
       {desk === "network" && view?.network && <Network view={view.network} state={state} sync={syncs[0]} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>

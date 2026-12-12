@@ -27,6 +27,7 @@ mod enroll;
 mod fund;
 mod messages;
 mod originator;
+mod pooldesk;
 mod role;
 mod transport;
 mod views;
@@ -73,6 +74,7 @@ use self::{
 };
 pub use self::{
     enroll::{bootstrap, provision},
+    pooldesk::{pool_token, serve_pool},
     role::{call, check_forgery, serve},
 };
 use super::record;
@@ -102,6 +104,8 @@ pub struct Starting {
     pub investor: u64,
     pub borrower: u64,
     pub holder: u64,
+    /// The stablecoins the lending pool starts with, where the demo has one.
+    pub pool: u64,
 }
 
 // ACTIONS
@@ -122,6 +126,14 @@ pub enum Action {
     AcceptRepayment,
     OfferSale,
     BuyBond,
+    /// Hand the bond to the lending pool for a loan.
+    PledgeBond,
+    /// Pay the pool the loan and its fee and take the bond back.
+    RedeemBond,
+    /// Buy a bond another fund pledged, from the pool's deadline on.
+    BuyFromPool,
+    /// Receive what the pool sent, or take back what it did not accept.
+    CollectFromPool,
     Pay,
     Claim,
     /// The wallet consumes the notes addressed to its account by itself. The default.
@@ -151,7 +163,7 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 31] = [
         Self::ProposeLoan,
         Self::OfferLoan,
         Self::CancelRequest,
@@ -165,6 +177,10 @@ impl Action {
         Self::AcceptRepayment,
         Self::OfferSale,
         Self::BuyBond,
+        Self::PledgeBond,
+        Self::RedeemBond,
+        Self::BuyFromPool,
+        Self::CollectFromPool,
         Self::Pay,
         Self::Claim,
         Self::AutoClaim,
@@ -196,6 +212,10 @@ impl Action {
             Self::AcceptRepayment => "accept-repayment",
             Self::OfferSale => "offer-sale",
             Self::BuyBond => "buy-bond",
+            Self::PledgeBond => "pledge-bond",
+            Self::RedeemBond => "redeem-bond",
+            Self::BuyFromPool => "buy-from-pool",
+            Self::CollectFromPool => "collect-from-pool",
             Self::Pay => "pay",
             Self::Claim => "claim",
             Self::AutoClaim => "auto-claim",
@@ -225,7 +245,11 @@ impl Action {
             | Self::ReclaimEscrow
             | Self::AcceptRepayment
             | Self::OfferSale
-            | Self::BuyBond => &FUNDS,
+            | Self::BuyBond
+            | Self::PledgeBond
+            | Self::RedeemBond
+            | Self::BuyFromPool
+            | Self::CollectFromPool => &FUNDS,
             Self::Pay | Self::Claim | Self::AutoClaim | Self::ManualClaim => &HOLDERS,
             Self::Mint
             | Self::Block
@@ -256,6 +280,10 @@ impl Action {
                 | Self::AcceptRepayment
                 | Self::OfferSale
                 | Self::BuyBond
+                | Self::PledgeBond
+                | Self::RedeemBond
+                | Self::BuyFromPool
+                | Self::CollectFromPool
         )
     }
 
@@ -274,6 +302,10 @@ impl Action {
             Self::AcceptRepayment => "Accept the repayment",
             Self::OfferSale => "Offer the bond for sale",
             Self::BuyBond => "Buy the bond",
+            Self::PledgeBond => "Borrow against the bond",
+            Self::RedeemBond => "Redeem the bond",
+            Self::BuyFromPool => "Buy the bond from the pool",
+            Self::CollectFromPool => "Receive from the lending pool",
             Self::Pay => "Send stablecoins",
             Self::Claim => "Claim received notes",
             Self::AutoClaim => "Claim automatically",
@@ -314,6 +346,23 @@ impl Action {
             Self::BuyBond => {
                 "Fills the sale note: takes the bond and pays the price to the seller in a \
                  private note."
+            }
+            Self::PledgeBond => {
+                "Puts the bond into a public note for the lending pool, a network account \
+                 without a key. The network executes it: the pool takes the bond and pays the \
+                 loan in one transaction. The pledge, the loan and the deadline are public."
+            }
+            Self::RedeemBond => {
+                "Pays the loan and the pool's fee in a public note. The network executes it: \
+                 the pool takes the payment and sends the bond back."
+            }
+            Self::BuyFromPool => {
+                "Pays the pool what the fund that pledged the bond owes, in a public note. From \
+                 the deadline on the pool sends the bond to whoever pays that."
+            }
+            Self::CollectFromPool => {
+                "Consumes the public note the pool created for this fund, or takes back a note \
+                 the pool did not accept in time."
             }
             Self::Pay => {
                 "Sends stablecoins in a private P2ID note. The faucet's send policy decides \
@@ -524,6 +573,87 @@ impl Action {
                 )?;
                 holds(sale.price, "price")?;
             }
+            (Self::PledgeBond, Some(loan)) => {
+                let pool = party
+                    .and_then(|party| party.pool.as_ref())
+                    .ok_or("This demo has no lending pool.")?;
+                needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                needs(
+                    !loan.collection_reserved,
+                    "The bond is reserved for repayment collection.",
+                )?;
+                needs(
+                    !loan.redeemed && !loan.burned,
+                    "The loan is already repaid.",
+                )?;
+                needs(
+                    loan.pool.is_none(),
+                    "The bond is already with the lending pool.",
+                )?;
+                let most = u64::from(pool.max_loan);
+                // by default 80 % of the principal, and no more than the pool lends
+                let default = (loan.principal * 80 / 100).clamp(1, most);
+                let asked = params.amount.unwrap_or(default);
+                needs(
+                    (1..=most).contains(&asked),
+                    &format!(
+                        "The lending pool lends between 1 and {most} against one bond, not \
+                         {asked}."
+                    ),
+                )?;
+                needs(
+                    asked <= pool.balance,
+                    &format!(
+                        "The lending pool holds {} stablecoins and cannot lend {asked}.",
+                        pool.balance
+                    ),
+                )?;
+                request.amount = asked;
+                request.deadline = pool.block + fund::POOL_PATIENCE;
+            }
+            (Self::RedeemBond, Some(loan)) => {
+                let pool = party
+                    .and_then(|party| party.pool.as_ref())
+                    .ok_or("This demo has no lending pool.")?;
+                let deal = loan
+                    .pool
+                    .as_ref()
+                    .filter(|deal| deal.mine && deal.state == "pledged")
+                    .ok_or("The fund has no bond of this loan with the lending pool.")?;
+                needs(
+                    !deal.deadline_passed,
+                    "The deadline has passed. The bond now goes to whoever pays the lending \
+                     pool.",
+                )?;
+                let redemption = deal
+                    .redemption
+                    .ok_or("The lending pool has not set the redemption amount yet.")?;
+                holds(redemption, "redemption amount")?;
+                request.amount = redemption;
+                request.deadline = pool.block + fund::POOL_PATIENCE;
+            }
+            (Self::BuyFromPool, Some(loan)) => {
+                let pool = party
+                    .and_then(|party| party.pool.as_ref())
+                    .ok_or("This demo has no lending pool.")?;
+                let deal = loan
+                    .pool
+                    .as_ref()
+                    .filter(|deal| !deal.mine && deal.state == "pledged")
+                    .ok_or("The lending pool holds no bond of this loan for another fund.")?;
+                needs(
+                    deal.deadline_passed,
+                    "Until the deadline only the fund that pledged the bond can take it back.",
+                )?;
+                let redemption = deal.redemption.ok_or("The redemption amount is unknown.")?;
+                holds(redemption, "price")?;
+                request.amount = redemption;
+                request.deadline = pool.block + fund::POOL_PATIENCE;
+            }
+            (Self::CollectFromPool, Some(loan)) => needs(
+                loan.pool.as_ref().is_some_and(|deal| deal.next.is_some()),
+                "Nothing from the lending pool is waiting for this fund.",
+            )?,
             (Self::Pay, _) => {
                 holds(1, "least to send")?;
                 request.amount = amount(params.amount, "amount", available)?;
@@ -560,12 +690,43 @@ impl Action {
                 request.target = Some(role(&params.target, &HOLDERS, "target")?);
             }
             (Self::Block | Self::Unblock | Self::Freeze | Self::Unfreeze | Self::Confiscate, _) => {
-                let target = role(&params.target, &HOLDERS, "target")?;
-                let customer = snapshot
-                    .authority
-                    .customer(target)
-                    .ok_or("The issuer does not know this account.")?;
-                request.target = Some(target);
+                // The lending pool is an account holder like any other, and no role.
+                struct Subject {
+                    blocked: bool,
+                    frozen: u64,
+                    confiscated: u64,
+                    balance: Option<i64>,
+                    public_balance: Option<u64>,
+                }
+                let customer = if params.target.as_deref() == Some(views::POOL) {
+                    let pool = snapshot
+                        .authority
+                        .pool
+                        .as_ref()
+                        .ok_or("This demo has no lending pool.")?;
+                    request.pool = true;
+                    Subject {
+                        blocked: pool.blocked,
+                        frozen: pool.frozen,
+                        confiscated: pool.confiscated,
+                        balance: pool.balance,
+                        public_balance: pool.public_balance,
+                    }
+                } else {
+                    let target = role(&params.target, &HOLDERS, "target")?;
+                    let customer = snapshot
+                        .authority
+                        .customer(target)
+                        .ok_or("The issuer does not know this account.")?;
+                    request.target = Some(target);
+                    Subject {
+                        blocked: customer.blocked,
+                        frozen: customer.frozen,
+                        confiscated: customer.confiscated,
+                        balance: customer.balance,
+                        public_balance: customer.public_balance,
+                    }
+                };
                 match self {
                     Self::Block => needs(!customer.blocked, "The account is already blocked.")?,
                     Self::Unblock => needs(customer.blocked, "The account is not blocked.")?,
@@ -665,6 +826,13 @@ struct Request {
     loan: Option<Word>,
     amount: u64,
     percent: u8,
+    /// The block through which the lending pool can accept what the action sends it. It is
+    /// part of the note, and fixed here so that a restart posts the same note.
+    #[serde(default)]
+    deadline: u32,
+    /// The issuer's action addresses the lending pool, which is no role.
+    #[serde(default)]
+    pool: bool,
 }
 
 impl Request {
@@ -677,13 +845,22 @@ impl Request {
             Action::IssueBond => "issue-credit",
             _ => self.action.name(),
         };
-        net.dir
-            .join(format!(
-                "{}-{}-{label}.transaction",
-                actor.to_hex(),
-                id.to_hex()
-            ))
-            .exists()
+        let stage = format!("{}-{}-{label}", actor.to_hex(), id.to_hex());
+        // A step with the lending pool can repeat on one loan, so its journal entries are
+        // numbered: `pledge-bond-1`, `pledge-bond-2`.
+        if matches!(
+            self.action,
+            Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool
+        ) {
+            return std::fs::read_dir(&net.dir).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().to_str().is_some_and(|name| {
+                        name.starts_with(&format!("{stage}-")) && name.ends_with(".transaction")
+                    })
+                })
+            });
+        }
+        net.dir.join(format!("{stage}.transaction")).exists()
     }
 
     fn new(action: Action, actor: Role) -> Self {
@@ -694,6 +871,8 @@ impl Request {
             loan: None,
             amount: 0,
             percent: 0,
+            deadline: 0,
+            pool: false,
         }
     }
 }
@@ -763,6 +942,7 @@ fn auto_label(action: Action) -> &'static str {
         Action::IssueBond => "Issue (automatic)",
         Action::TakeLoan => "Take the loan (automatic)",
         Action::ClaimBond => "Claim bond (automatic)",
+        Action::CollectFromPool => "Receive from the lending pool (automatic)",
         _ => "Claim received notes (automatic)",
     }
 }
@@ -1106,6 +1286,10 @@ impl Desk {
                 let (net, fund) = self.fund(actor)?;
                 (fund.buy(net, loan()?).await?, vec![])
             }
+            Action::PledgeBond
+            | Action::RedeemBond
+            | Action::BuyFromPool
+            | Action::CollectFromPool => bail!("the single-process demo has no lending pool"),
             Action::Pay => {
                 let (to, account) = match request.target {
                     Some(role) => (Some(role), self.account(role)),
@@ -1127,7 +1311,8 @@ impl Desk {
                 self.authority.mint(&mut self.net, to, amount).await?
             }
             Action::Block | Action::Unblock => {
-                let account = target(self)?;
+                let (role, account) = target(self)?;
+                let account = (role.label(), account);
                 let blocked = action == Action::Block;
                 let done = self
                     .authority
@@ -1136,7 +1321,8 @@ impl Desk {
                 (done, vec![])
             }
             Action::Freeze | Action::Unfreeze => {
-                let account = target(self)?;
+                let (role, account) = target(self)?;
+                let account = (role.label(), account);
                 let done = self
                     .authority
                     .set_frozen(&mut self.net, account, amount, action == Action::Freeze)
@@ -1144,7 +1330,8 @@ impl Desk {
                 (done, vec![])
             }
             Action::Confiscate => {
-                let account = target(self)?;
+                let (role, account) = target(self)?;
+                let account = (role.label(), account);
                 let done = self
                     .authority
                     .confiscate(&mut self.net, account, amount)
@@ -1852,6 +2039,40 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                 value
             })
             .collect();
+        let mut customers = customers;
+        if let Some(pool) = &authority.pool {
+            let held = pool
+                .balance
+                .map(i128::from)
+                .or_else(|| pool.public_balance.map(i128::from));
+            let mut value = account_amounts(
+                json!(pool),
+                held,
+                pool.in_transit,
+                pool.frozen,
+                pool.confiscated,
+            );
+            value["role"] = json!(views::POOL);
+            value["actions"] = [
+                Action::Block,
+                Action::Unblock,
+                Action::Freeze,
+                Action::Unfreeze,
+                Action::Confiscate,
+            ]
+            .into_iter()
+            .filter(|action| {
+                let params = Params {
+                    target: Some(views::POOL.into()),
+                    amount: Some(1),
+                    ..Params::default()
+                };
+                ready && allowed(*action, &params).is_ok()
+            })
+            .map(Action::name)
+            .collect();
+            customers.push(value);
+        }
         let others: Vec<Value> = authority
             .others
             .iter()
@@ -3182,6 +3403,306 @@ mod tests {
         assert!(Action::AutoClaim.request(&snapshot, &originator).is_err());
     }
 
+    /// The lending pool as a fund read it: 1000 to lend, 900 at most against one bond.
+    fn with_pool(snapshot: &mut Snapshot) {
+        for fund in FUNDS {
+            snapshot.parties.get_mut(&fund).unwrap().pool = Some(views::PoolView {
+                account: "0xpool".into(),
+                balance: 1000,
+                term: 20,
+                fee: 200,
+                max_loan: 900,
+                block: 100,
+                block_seconds: Some(12),
+            });
+        }
+    }
+
+    #[test]
+    fn a_fund_pledges_a_bond_it_holds_within_what_the_pool_lends() {
+        let mut snapshot = ready();
+        the_loan(&mut snapshot, Role::Creditor).holds_bond = true;
+        let pledge = |snapshot: &Snapshot, amount: Option<u64>| {
+            Action::PledgeBond.request(
+                snapshot,
+                &Params {
+                    amount,
+                    ..on_loan("creditor")
+                },
+            )
+        };
+        // without a pool, as in the single-process demo
+        assert_eq!(
+            pledge(&snapshot, None).unwrap_err(),
+            "This demo has no lending pool."
+        );
+        with_pool(&mut snapshot);
+        // by default 80 % of the principal, and the pool accepts it for a few blocks
+        let request = pledge(&snapshot, None).unwrap();
+        assert_eq!(request.amount, 800);
+        assert_eq!(request.deadline, 100 + fund::POOL_PATIENCE);
+        assert_eq!(pledge(&snapshot, Some(900)).unwrap().amount, 900);
+        // above the pool's cap, and above what it holds
+        assert!(
+            pledge(&snapshot, Some(901))
+                .unwrap_err()
+                .contains("between 1 and 900")
+        );
+        assert!(pledge(&snapshot, Some(0)).is_err());
+        snapshot
+            .parties
+            .get_mut(&Role::Creditor)
+            .unwrap()
+            .pool
+            .as_mut()
+            .unwrap()
+            .balance = 500;
+        assert_eq!(
+            pledge(&snapshot, None).unwrap_err(),
+            "The lending pool holds 500 stablecoins and cannot lend 800."
+        );
+        assert!(pledge(&snapshot, Some(500)).is_ok());
+        // a principal whose 80 % is above the cap is capped by default
+        the_loan(&mut snapshot, Role::Creditor).principal = 5000;
+        with_pool(&mut snapshot);
+        assert_eq!(pledge(&snapshot, None).unwrap().amount, 900);
+
+        // a bond reserved for collection or already with the pool cannot be pledged, and
+        // neither can one the fund does not hold
+        the_loan(&mut snapshot, Role::Creditor).collection_reserved = true;
+        assert!(pledge(&snapshot, None).unwrap_err().contains("reserved"));
+        let loan = the_loan(&mut snapshot, Role::Creditor);
+        loan.collection_reserved = false;
+        loan.pool = Some(views::PoolDealView {
+            state: "pledging",
+            mine: true,
+            ..views::PoolDealView::default()
+        });
+        assert!(pledge(&snapshot, None).unwrap_err().contains("already"));
+        let loan = the_loan(&mut snapshot, Role::Creditor);
+        loan.pool = None;
+        loan.holds_bond = false;
+        assert_eq!(
+            pledge(&snapshot, None).unwrap_err(),
+            "The fund does not hold the bond."
+        );
+    }
+
+    #[test]
+    fn a_pledged_bond_is_redeemed_before_the_deadline_and_bought_after_it() {
+        let mut snapshot = ready();
+        with_pool(&mut snapshot);
+        let deal = |mine: bool, passed: bool| views::PoolDealView {
+            state: "pledged",
+            mine,
+            loan: mine.then_some(800),
+            redemption: Some(816),
+            deadline: Some(120),
+            deadline_passed: passed,
+            ..views::PoolDealView::default()
+        };
+        let investor = snapshot.parties.get_mut(&Role::Investor).unwrap();
+        investor.loans.push(loan());
+        let redeem =
+            |snapshot: &Snapshot, fund: &str| Action::RedeemBond.request(snapshot, &on_loan(fund));
+        let buy =
+            |snapshot: &Snapshot, fund: &str| Action::BuyFromPool.request(snapshot, &on_loan(fund));
+        // nothing is with the pool yet
+        assert!(redeem(&snapshot, "creditor").is_err());
+        assert!(buy(&snapshot, "investor").is_err());
+
+        the_loan(&mut snapshot, Role::Creditor).pool = Some(deal(true, false));
+        the_loan(&mut snapshot, Role::Investor).pool = Some(deal(false, false));
+        // a pledged bond is neither sold nor collected: the fund does not hold it
+        assert!(
+            Action::OfferSale
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+        assert!(
+            Action::AcceptRepayment
+                .request(&snapshot, &on_loan("creditor"))
+                .is_err()
+        );
+        let request = redeem(&snapshot, "creditor").unwrap();
+        assert_eq!(
+            (request.amount, request.deadline),
+            (816, 100 + fund::POOL_PATIENCE)
+        );
+        // only the fund that pledged redeems, and before the deadline nobody else buys
+        assert!(redeem(&snapshot, "investor").is_err());
+        assert!(buy(&snapshot, "creditor").is_err());
+        assert!(
+            buy(&snapshot, "investor")
+                .unwrap_err()
+                .contains("Until the deadline")
+        );
+        // the fund needs the loan and the fee
+        snapshot.parties.get_mut(&Role::Creditor).unwrap().balance = Some(815);
+        assert!(
+            redeem(&snapshot, "creditor")
+                .unwrap_err()
+                .contains("redemption amount is 816")
+        );
+        snapshot.parties.get_mut(&Role::Creditor).unwrap().balance = Some(1800);
+
+        // from the deadline on the other fund buys, and the fund that pledged no longer redeems
+        the_loan(&mut snapshot, Role::Creditor).pool = Some(deal(true, true));
+        the_loan(&mut snapshot, Role::Investor).pool = Some(deal(false, true));
+        assert!(
+            redeem(&snapshot, "creditor")
+                .unwrap_err()
+                .contains("deadline has passed")
+        );
+        assert_eq!(buy(&snapshot, "investor").unwrap().amount, 816);
+        snapshot.parties.get_mut(&Role::Investor).unwrap().balance = Some(100);
+        assert!(
+            buy(&snapshot, "investor")
+                .unwrap_err()
+                .contains("price is 816")
+        );
+
+        // while the pool has not lent, or a payment is under way, there is nothing to pay
+        for state in ["pledging", "pledge-refused", "paying", "released"] {
+            the_loan(&mut snapshot, Role::Creditor).pool = Some(views::PoolDealView {
+                state,
+                ..deal(true, false)
+            });
+            assert!(redeem(&snapshot, "creditor").is_err(), "{state}");
+        }
+
+        // the fund receives what the pool sent only when something waits for it
+        let collect =
+            |snapshot: &Snapshot| Action::CollectFromPool.request(snapshot, &on_loan("creditor"));
+        assert!(collect(&snapshot).is_err());
+        the_loan(&mut snapshot, Role::Creditor)
+            .pool
+            .as_mut()
+            .unwrap()
+            .next = Some("bond");
+        assert!(collect(&snapshot).is_ok());
+    }
+
+    #[test]
+    fn the_pool_steps_are_listed_for_a_fund_only_where_there_is_a_pool() {
+        let mut snapshot = ready();
+        the_loan(&mut snapshot, Role::Creditor).holds_bond = true;
+        let actions = |snapshot: &Snapshot| -> Vec<String> {
+            role_json(snapshot, Role::Creditor, false)["loans"][0]["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|action| action.as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert!(
+            !actions(&snapshot)
+                .iter()
+                .any(|action| action == "pledge-bond")
+        );
+        with_pool(&mut snapshot);
+        assert!(
+            actions(&snapshot)
+                .iter()
+                .any(|action| action == "pledge-bond")
+        );
+        let state = role_json(&snapshot, Role::Creditor, false);
+        assert_eq!(state["pool"]["maxLoan"], 900);
+        assert_eq!(state["pool"]["balance"], 1000);
+        // every pool step is a step on one loan, which a restart reconciles
+        for action in [
+            Action::PledgeBond,
+            Action::RedeemBond,
+            Action::BuyFromPool,
+            Action::CollectFromPool,
+        ] {
+            assert!(action.on_loan());
+            assert_eq!(action.actors(), &FUNDS);
+        }
+    }
+
+    #[test]
+    fn the_issuer_blocks_the_lending_pool_like_any_account_holder() {
+        let mut snapshot = ready();
+        let on_pool = |amount: Option<u64>| Params {
+            target: Some("pool".into()),
+            amount,
+            ..Params::default()
+        };
+        assert_eq!(
+            Action::Block
+                .request(&snapshot, &on_pool(None))
+                .unwrap_err(),
+            "This demo has no lending pool."
+        );
+        snapshot.authority.pool = Some(views::PoolAccountView {
+            account: "0xpool".into(),
+            public_balance: Some(1000),
+            blocked: false,
+            frozen: 0,
+            confiscated: 0,
+            balance: None,
+            in_transit: None,
+        });
+        let block = Action::Block.request(&snapshot, &on_pool(None)).unwrap();
+        assert!(block.pool && block.target.is_none());
+        assert_eq!(advanced::facts(&block)["target"], "pool");
+        assert!(Action::Unblock.request(&snapshot, &on_pool(None)).is_err());
+        // its balance is public, so the issuer freezes and confiscates within it
+        assert!(
+            Action::Freeze
+                .request(&snapshot, &on_pool(Some(1000)))
+                .is_ok()
+        );
+        assert!(
+            Action::Freeze
+                .request(&snapshot, &on_pool(Some(1001)))
+                .is_err()
+        );
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on_pool(Some(1)))
+                .is_err()
+        );
+        snapshot.authority.pool.as_mut().unwrap().blocked = true;
+        assert!(Action::Block.request(&snapshot, &on_pool(None)).is_err());
+        assert!(
+            Action::Unblock
+                .request(&snapshot, &on_pool(None))
+                .unwrap()
+                .pool
+        );
+        assert!(
+            Action::Confiscate
+                .request(&snapshot, &on_pool(Some(300)))
+                .is_ok()
+        );
+        // a minted note names no network target, so nothing is minted to the pool
+        assert!(Action::Mint.request(&snapshot, &on_pool(Some(1))).is_err());
+
+        // the treasury lists the pool with the account holders, and offers its controls
+        let state = role_json(&snapshot, Role::Authority, false);
+        let rows = state["customers"].as_array().unwrap();
+        let pool = rows.iter().find(|row| row["role"] == "pool").unwrap();
+        assert_eq!(pool["heldAmount"], "1000");
+        assert_eq!(pool["blocked"], true);
+        assert!(
+            pool["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a == "unblock")
+        );
+
+        // a saved request without the new fields is one that addresses no pool
+        let saved = json!({"action": "Block", "actor": "authority", "target": "holder",
+            "loan": null, "amount": 0, "percent": 0});
+        let old: Request = serde_json::from_value(saved).unwrap();
+        assert!(!old.pool && old.deadline == 0);
+        let again: Request = serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
+        assert_eq!(again, block);
+    }
+
     #[test]
     fn only_the_holder_of_the_bond_sells_it() {
         let mut snapshot = ready();
@@ -3419,6 +3940,7 @@ mod tests {
                 investor: 0,
                 borrower: 0,
                 holder: 0,
+                pool: 0,
             },
         })
         .await;

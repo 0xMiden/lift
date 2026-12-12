@@ -10,17 +10,25 @@
 //! | `contact.json` | role | its account, message keys and address |
 //! | `funding.bin` | provisioner | the role's private note of the fee asset |
 //! | `stablecoin.txt` | authority | the stablecoin faucet it deployed |
-//! | `directory.json` | provisioner | the chain, the stablecoin and every role's contact |
+//! | `directory.json` | provisioner | the chain, the stablecoin, the lending pool and every role's contact |
+//!
+//! The lending pool is no role: it is a public network account without a key. The provisioner
+//! creates and deploys it, since it holds the fee asset a deployment needs and the pool's terms
+//! are public. The issuer's bootstrap then funds it with stablecoins, as it mints every other
+//! starting balance. The pool's desk backend reads `pool/pool.json`, which names public
+//! accounts only.
 
 use std::{fs, path::Path};
 
 use crate::credit::issuance::scd_account;
 use anyhow::{Context, Result, ensure};
 use drex_atomic_ccb::{cash::new_issuer_key, offer::decode_message};
+use drex_credit::pool::{self, PoolTerms};
 use drex_participant::{
     API_TOKEN_FILE,
     bootstrap::{create_wallet, load_or_create_account},
 };
+use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
     account::{AccountId, AccountType},
@@ -47,6 +55,28 @@ const STABLECOIN: &str = "stablecoin.txt";
 const DIRECTORY: &str = "directory.json";
 const STABLECOIN_FAUCET: &str = "stablecoin-faucet.id";
 const STARTING_DONE: &str = "starting-balances.done";
+const POOL_ACCOUNT: &str = "pool.mac";
+const POOL_SERIALS: &str = "pool-capital.serials";
+const POOL_FUNDED: &str = "pool-capital.done";
+/// The directory of the pool's desk backend, next to the roles' enrolment directories.
+pub(super) const POOL_DIRECTORY: &str = "pool.json";
+/// How many blocks a fund has to redeem a bond, and the pool's fee in basis points.
+const POOL_TERM: u32 = 20;
+const POOL_FEE: u16 = 200;
+
+/// What the pool's desk backend knows: public accounts and nothing else. The funds are named so
+/// that the desk can say which fund pledged a bond. The pool's deals name those accounts on
+/// the chain anyway.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub(super) struct PoolDirectory {
+    pub genesis: String,
+    pub pool: String,
+    pub stablecoin: String,
+    /// The faucet whose bonds the pool takes: the originator's.
+    pub collateral: String,
+    pub first_block: u32,
+    pub funds: Vec<(Role, String)>,
+}
 
 /// Prepare one role in its own volume: wallet, message keys and API token, its funding, the
 /// faucet it controls if it has one, and the directory of its peers. Safe to run again.
@@ -176,6 +206,48 @@ pub async fn bootstrap(
         }
         save(&done, &[])?;
     }
+    // The issuer funds the lending pool: it mints to its own wallet and sends the stablecoins
+    // on in a note the network executes against the pool. Nobody else could: a minted note
+    // names its target and nothing makes the network execute it. The serials are saved first,
+    // so a second run derives the same notes and the journal finds what the first one sent.
+    let funded = state.join(POOL_FUNDED);
+    if role == Role::Authority
+        && starting.pool > 0
+        && !funded.try_exists()?
+        && let Some(pool) = directory.pool
+    {
+        let path = state.join(POOL_SERIALS);
+        if !path.try_exists()? {
+            let serials: [Word; 3] = [rand::random(), rand::random(), rand::random()];
+            save(&path, &serials.to_bytes())?;
+        }
+        let serials: [Word; 3] = decode_message(&fs::read(&path)?)?;
+        let mut backend = Backend::open(state, role, rpc).await?;
+        backend.net.scope = "bootstrap".into();
+        // the provisioner hands out the directory before it has deployed the pool
+        let waiting = tokio::time::Instant::now() + HANDOFF_TIMEOUT;
+        while backend.net.rpc().get_account_details(pool).await?.is_none() {
+            ensure!(
+                tokio::time::Instant::now() < waiting,
+                "the lending pool was not deployed"
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        let Party::Authority(authority) = &mut backend.party else {
+            unreachable!("the issuer's backend");
+        };
+        authority
+            .fund_pool(
+                &mut backend.net,
+                pool,
+                starting.pool,
+                serials,
+                directory.first_block,
+            )
+            .await?;
+        backend.save()?;
+        save(&funded, &[])?;
+    }
     println!("{} is ready", role.name());
     Ok(())
 }
@@ -187,6 +259,7 @@ pub async fn provision(
     state: &Path,
     enrollments: &Path,
     funding_account: &Path,
+    pool_max_loan: u32,
 ) -> Result<()> {
     private_dir(state)?;
     let mut contacts = Vec::new();
@@ -240,10 +313,30 @@ pub async fn provision(
         drex_credit::faucets::token_supply(&deployed).is_ok(),
         "the issuer registered an account that is not its stablecoin faucet"
     );
+    // The lending pool: created once, with the terms it keeps for good. Its ID follows from
+    // the saved account, so the roles get their directories before it is deployed.
+    let terms = PoolTerms {
+        stablecoin_faucet_id: stablecoin,
+        collateral_faucet_id: accounts[Role::Originator as usize],
+        term: POOL_TERM,
+        fee: POOL_FEE,
+        max_loan: pool_max_loan,
+    };
+    let pool_file = state.join(POOL_ACCOUNT);
+    if !pool_file.try_exists()? {
+        let account = pool::create_pool(rand::random(), terms, net.fee_faucet)?;
+        save(&pool_file, &AccountFile::new(account, vec![]).to_bytes())?;
+    }
+    let pool_account = AccountFile::read(&pool_file)
+        .context("reading the lending pool's account")?
+        .account()
+        .clone();
+    let pool = pool_account.id();
     let directory = DirectoryFile {
         genesis: net.ledger.genesis.to_hex(),
         stablecoin: stablecoin.to_hex(),
         first_block,
+        pool: Some(pool.to_hex()),
         peers: contacts,
     };
     directory.validate(None)?;
@@ -253,6 +346,35 @@ pub async fn provision(
         let bytes = serde_json::to_vec_pretty(&directory.for_role(role))?;
         save_enrollment(&enrollments.join(role.name()).join(DIRECTORY), &bytes)?;
     }
+    let funds = [Role::Creditor, Role::Investor]
+        .map(|role| (role, accounts[role as usize].to_hex()))
+        .to_vec();
+    let pool_directory = PoolDirectory {
+        genesis: directory.genesis.clone(),
+        pool: pool.to_hex(),
+        stablecoin: stablecoin.to_hex(),
+        collateral: terms.collateral_faucet_id.to_hex(),
+        first_block,
+        funds,
+    };
+    private_dir(&enrollments.join("pool"))?;
+    save_enrollment(
+        &enrollments.join("pool").join(POOL_DIRECTORY),
+        &serde_json::to_vec_pretty(&pool_directory)?,
+    )?;
     println!("funded and enrolled {} roles", Role::ALL.len());
+
+    // Deploy the pool with the distributor's fee asset. Nobody holds a key for it: this is
+    // the one transaction of a network account that a user submits.
+    if net.rpc().get_account_details(pool).await?.is_none() {
+        net.deploy_from_distributor("pool", pool_account).await?;
+    }
+    let deployed = PoolTerms::of(&net.public_account(pool).await?)?;
+    ensure!(
+        deployed == terms,
+        "the deployed lending pool has other terms than this provisioner was asked for. Its \
+         terms cannot change: reset the roles to create a pool with new ones"
+    );
+    println!("the lending pool is {}", pool.to_hex());
     Ok(())
 }

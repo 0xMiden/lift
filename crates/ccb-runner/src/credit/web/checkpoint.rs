@@ -53,6 +53,8 @@ impl Desk {
             genesis: self.net.ledger.genesis.to_hex(),
             stablecoin: self.authority.stablecoin.faucet_id.to_hex(),
             first_block: first,
+            // the single-process demo has no lending pool
+            pool: None,
             peers,
         };
         for role in Role::ALL {

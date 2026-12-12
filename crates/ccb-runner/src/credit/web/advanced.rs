@@ -64,6 +64,9 @@ pub(super) fn facts(request: &Request) -> Value {
     if let Some(target) = request.target {
         facts["target"] = json!(target.name());
     }
+    if request.pool {
+        facts["target"] = json!(super::views::POOL);
+    }
     if let Some(loan) = request.loan {
         facts["loan"] = json!(loan.to_hex());
     }

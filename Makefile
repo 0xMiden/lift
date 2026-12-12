@@ -148,7 +148,9 @@ credit-web-down: $(ROLE_TOKEN)
 
 # The credit demo with one backend and one desk per role.
 CREDIT_PARTIES = originator creditor investor borrower authority holder recovery
-CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES))
+# The lending pool has a backend and a desk and no bootstrap: it is an account without a key,
+# which the provisioner deploys and the issuer's bootstrap funds.
+CREDIT_BACKENDS = $(addprefix credit-,$(CREDIT_PARTIES) pool)
 CREDIT_BOOTSTRAP = $(addprefix credit-bootstrap-,$(CREDIT_PARTIES))
 CREDIT_ROLES = $(ROLE_NETWORK) -f compose.credit-roles.yaml
 .PHONY: credit-roles-up credit-roles-claim credit-roles-check credit-roles-verify credit-roles-down credit-roles-reset
@@ -193,7 +195,7 @@ credit-roles-down: $(ROLE_TOKEN)
 
 # Discard every role's wallet, keys and state, and nothing else: the chain and the other
 # services of the project stay. `credit-roles-up` then enrols a fresh set of roles.
-CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES),$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
+CREDIT_VOLUMES = $(foreach role,$(CREDIT_PARTIES) pool,$(addprefix $(ROLE_PROJECT)_credit-$(role)-,state token enrollment)) $(ROLE_PROJECT)_credit-provision-state
 # The volumes of the retired network desk's observer, so that an update leaves none behind.
 CREDIT_RETIRED_VOLUMES = $(addprefix $(ROLE_PROJECT)_credit-observer-,state token enrollment seat)
 credit-roles-reset: credit-roles-down

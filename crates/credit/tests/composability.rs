@@ -899,7 +899,15 @@ impl World {
 
     /// The deal under which the pool holds `bond`, from the pool's public state.
     fn deal(&self, bond: NonFungibleAsset) -> Result<Option<Deal>> {
-        pool::deal(self.chain.committed_account(self.id(Pool))?, bond)
+        let pool = self.chain.committed_account(self.id(Pool))?;
+        let deal = pool::deal(pool, bond)?;
+        // the listing of the pool's deals agrees with the lookup of one
+        let listed = pool::deals(pool)?
+            .into_iter()
+            .find(|(id, _)| *id == Asset::from(bond).to_id_word())
+            .map(|(_, deal)| deal);
+        assert_eq!(listed, deal);
+        Ok(deal)
     }
 
     fn pledge_terms(&self, bond: NonFungibleAsset, loan: u64) -> Result<Pledge> {

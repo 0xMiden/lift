@@ -53,6 +53,8 @@ pub(super) struct Originator {
     ledger: Tracker,
     first: u32,
     pub directory: Vec<(Role, AccountId)>,
+    /// The lending pool, which can hold a bond and is no role: it gets no message.
+    pool: Option<AccountId>,
     loans: Vec<Loan>,
 }
 impl Originator {
@@ -71,6 +73,7 @@ impl Originator {
             ledger: Tracker::new(nft_faucet, first),
             first,
             directory: vec![],
+            pool: None,
             loans: vec![],
         }
     }
@@ -79,6 +82,13 @@ impl Originator {
             self.ledger.know(*id);
         }
         self.directory = directory;
+    }
+    /// Tell the originator of the lending pool, so that its ledger names it.
+    pub fn know_pool(&mut self, pool: Option<AccountId>) {
+        if let Some(pool) = pool {
+            self.ledger.know(pool);
+        }
+        self.pool = pool;
     }
     fn loan(&mut self, id: Word) -> Result<&mut Loan> {
         self.loans
@@ -323,6 +333,9 @@ impl Originator {
             let Some(offer) = l.offer else { continue };
             let item = offer.bond().to_value_word();
             match self.ledger.whereabouts(item) {
+                // The pool holds the bond as collateral and collects nothing: it gets no
+                // message, and a repayment waits until a fund holds the bond again.
+                Whereabouts::Held(id) if self.pool == Some(id) => {}
                 Whereabouts::Held(id) if l.repayment.is_some() => {
                     let role = role_of(id)?;
                     if l.delivered != Some(role) {
@@ -375,6 +388,7 @@ impl Originator {
             state,
             account: Some(account.to_hex()),
             role: self.role_of(account),
+            pool: self.pool == Some(account),
             block,
             ..BondView::default()
         };
@@ -400,15 +414,20 @@ impl Originator {
                 ..BondView::default()
             },
             Whereabouts::InNote(note) => {
+                // A fund pledges a bond in a public note of the pool's own script. Every
+                // other note of a script the ledger does not know is private.
+                let to_pool = self.pool.is_some() && note.kind == NoteKind::Other && !note.private;
                 let state = match note.kind {
                     NoteKind::Burn => "returning",
                     NoteKind::P2id => "in-transit",
+                    NoteKind::Other if to_pool => "to-pool",
                     NoteKind::Swap | NoteKind::Other | NoteKind::BlindedPayment => "offered",
                 };
                 let to = note.target.filter(|_| note.kind == NoteKind::P2id);
                 BondView {
                     to_account: to.map(|account| account.to_hex()),
                     to_role: to.and_then(|account| self.role_of(account)),
+                    to_pool,
                     ..of(state, note.sender, Some(note.created))
                 }
             }
@@ -431,7 +450,12 @@ impl Originator {
                     ("burned", "Bond burned after collection.")
                 } else if l.bond_status == "issued" {
                     match bond.state {
+                        "held" if bond.pool => ("pledged", "Bond held by the lending pool."),
                         "held" => ("funded", "Bond held by the fund."),
+                        "to-pool" => ("pledging", "Bond on its way to the lending pool."),
+                        "in-transit" if bond.pool => {
+                            ("leaving-pool", "Bond on its way from the lending pool.")
+                        }
                         "offered" | "in-transit" => {
                             ("changing-hands", "Bond transfer in progress.")
                         }

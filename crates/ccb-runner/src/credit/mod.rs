@@ -643,6 +643,46 @@ impl Net {
         Ok(id)
     }
 
+    /// Deploy a network account that the distributor funds with the fee asset. For a
+    /// provisioner, which holds the distributor and no other wallet.
+    pub async fn deploy_from_distributor(
+        &mut self,
+        label: &str,
+        account: Account,
+    ) -> Result<AccountId> {
+        let mut distributor = self.distributor.take().context("distributor is in use")?;
+        let deployed = self
+            .deploy_network_account(label, &mut distributor, account)
+            .await;
+        self.distributor = Some(distributor);
+        deployed
+    }
+
+    /// How many seconds a block takes, from the timestamps of the last blocks. `None` on a
+    /// chain too short to tell.
+    pub async fn block_seconds(&self) -> Result<Option<u32>> {
+        const SPAN: u32 = 20;
+        let (tip, _) = self.rpc().get_block_header_by_number(None, false).await?;
+        let number = tip.block_num().as_u32();
+        let span = SPAN.min(number.saturating_sub(1));
+        if span == 0 {
+            return Ok(None);
+        }
+        let (earlier, _) = self
+            .rpc()
+            .get_block_header_by_number(Some((number - span).into()), false)
+            .await?;
+        let elapsed = tip.timestamp().saturating_sub(earlier.timestamp());
+        Ok(Some((elapsed + span / 2) / span).filter(|seconds| *seconds > 0))
+    }
+
+    /// Why the network has not executed a network note so far: the error of its last attempt,
+    /// if it made one. `None` while it has not tried, or if the node cannot say.
+    pub async fn network_refusal(&self, note: miden_protocol::note::NoteId) -> Option<String> {
+        let info = self.rpc().get_network_note_status(note).await.ok()?;
+        info.last_error.filter(|_| info.attempt_count > 0)
+    }
+
     /// The current public state of an account, from the node.
     pub async fn public_account(&self, id: AccountId) -> Result<Account> {
         self.rpc()

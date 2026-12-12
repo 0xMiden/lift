@@ -166,12 +166,20 @@ impl Backend {
                     accounts.push((known, directory.account(known)?));
                 }
                 originator.know(accounts);
+                originator.know_pool(directory.pool);
                 Party::Originator(originator)
             }
-            Role::Creditor | Role::Investor => Party::Fund(Fund::new(
-                Wallet::new(role, actor, token),
-                directory.account(Role::Originator)?,
-            )),
+            Role::Creditor | Role::Investor => {
+                let other = match role {
+                    Role::Creditor => Role::Investor,
+                    _ => Role::Creditor,
+                };
+                let fund = Fund::new(
+                    Wallet::new(role, actor, token),
+                    directory.account(Role::Originator)?,
+                );
+                Party::Fund(fund.with_pool(directory.pool, other))
+            }
             Role::Borrower => Party::Borrower(Borrower::new(Wallet::new(role, actor, token))),
             Role::Holder | Role::Recovery => Party::Holder(Wallet::new(role, actor, token)),
             Role::Authority => {
@@ -184,6 +192,7 @@ impl Backend {
                     secret_key,
                 };
                 let mut authority = Authority::new(stablecoin, directory.first_block);
+                authority.pool = directory.pool;
                 for holder in HOLDERS {
                     authority
                         .customers
@@ -365,6 +374,15 @@ impl Backend {
             let role = request.target.context("the action needs a target")?;
             anyhow::Ok((role, directory.account(role)?))
         };
+        // an account the issuer acts on: an enrolled role's, or the lending pool
+        let subject = || {
+            if request.pool {
+                let pool = directory.pool.context("this demo has no lending pool")?;
+                return anyhow::Ok((super::views::POOL_LABEL, pool));
+            }
+            let (role, account) = target()?;
+            Ok((role.label(), account))
+        };
         let net = &mut self.net;
         if matches!(
             action,
@@ -412,24 +430,36 @@ impl Backend {
                 fund.offer_sale(net, loan()?, target()?, amount).await?
             }
             (Party::Fund(fund), Action::BuyBond) => (fund.buy(net, loan()?).await?, vec![]),
+            (Party::Fund(fund), Action::PledgeBond) => {
+                fund.pledge(net, loan()?, amount, request.deadline).await?
+            }
+            (Party::Fund(fund), Action::RedeemBond | Action::BuyFromPool) => {
+                let done = fund
+                    .pay_pool(net, loan()?, amount, request.deadline, action.name())
+                    .await?;
+                (done, vec![])
+            }
+            (Party::Fund(fund), Action::CollectFromPool) => {
+                (fund.collect_from_pool(net, loan()?).await?, vec![])
+            }
             (Party::Authority(authority), Action::Mint) => {
                 authority.mint(net, target()?, amount).await?
             }
             (Party::Authority(authority), Action::Block | Action::Unblock) => {
                 let blocked = action == Action::Block;
                 (
-                    authority.set_blocked(net, target()?, blocked).await?,
+                    authority.set_blocked(net, subject()?, blocked).await?,
                     vec![],
                 )
             }
             (Party::Authority(authority), Action::Freeze | Action::Unfreeze) => {
                 let done = authority
-                    .set_frozen(net, target()?, amount, action == Action::Freeze)
+                    .set_frozen(net, subject()?, amount, action == Action::Freeze)
                     .await?;
                 (done, vec![])
             }
             (Party::Authority(authority), Action::Confiscate) => {
-                (authority.confiscate(net, target()?, amount).await?, vec![])
+                (authority.confiscate(net, subject()?, amount).await?, vec![])
             }
             (Party::Authority(authority), Action::Remint) => {
                 authority.remint(net, target()?, amount).await?
@@ -466,6 +496,11 @@ impl Backend {
                     && sale.stablecoin_faucet_id == directory.stablecoin
                     && terms.cash == directory.stablecoin,
                 "the offer is not from the enrolled seller"
+            ),
+            Message::PledgeNotice { terms, .. } => ensure!(
+                terms.storage.faucet_id() == directory.account(Role::Originator)?
+                    && terms.cash == directory.stablecoin,
+                "the pledged bond is not of the enrolled accounts"
             ),
             Message::Escrow { .. }
             | Message::Repayment { .. }
@@ -508,7 +543,8 @@ impl Backend {
                 .map_err(MessageError::Rejected)?;
             if let Message::ReserveCollection { loan } = &message
                 && self.pending.as_ref().is_some_and(|request| {
-                    request.action == Action::OfferSale && request.loan == Some(*loan)
+                    matches!(request.action, Action::OfferSale | Action::PledgeBond)
+                        && request.loan == Some(*loan)
                 })
             {
                 return Err(MessageError::Retry(anyhow::anyhow!(
@@ -529,7 +565,18 @@ impl Backend {
     /// The step this role can take from its latest observation of the chain.
     fn auto_step(&self, issuance: &mut AutoIssuance) -> Option<Request> {
         match &self.party {
-            Party::Fund(fund) => super::auto_step(&fund.wallet, fund.bond_to_claim()),
+            Party::Fund(fund) => {
+                super::auto_step(&fund.wallet, fund.bond_to_claim()).or_else(|| {
+                    fund.wallet
+                        .claims_now()
+                        .then(|| fund.pool_step())
+                        .flatten()
+                        .map(|loan| Request {
+                            loan: Some(loan),
+                            ..Request::new(Action::CollectFromPool, self.role)
+                        })
+                })
+            }
             Party::Borrower(borrower) => {
                 super::auto_step(&borrower.wallet, borrower.loan_to_take())
             }
@@ -958,7 +1005,10 @@ async fn act(
     let started = json!({
         "started": action.name(),
         "actor": role.name(),
-        "target": request.target.map(Role::name),
+        "target": match request.pool {
+            true => Some(super::views::POOL),
+            false => request.target.map(Role::name),
+        },
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });

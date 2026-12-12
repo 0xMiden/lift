@@ -59,6 +59,10 @@ services:
     <<: *public-desk
     volumes:
       - credit-recovery-seat:/run/credit-seat
+  credit-pool-web:
+    <<: *public-desk
+    volumes:
+      - credit-pool-seat:/run/credit-seat
 
   explorer-frontend:
     networks: [credit-explorer]
@@ -103,5 +107,6 @@ volumes:
   credit-authority-seat:
   credit-holder-seat:
   credit-recovery-seat:
+  credit-pool-seat:
   credit-caddy-data:
   credit-caddy-config:

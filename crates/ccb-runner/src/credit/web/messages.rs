@@ -132,10 +132,19 @@ pub(super) enum Message {
     CollectionReserved {
         loan: Word,
     },
+    /// A fund that pledges a bond to the lending pool tells the other fund what it knows of
+    /// the loan, as it would for a sale, and the block from which the pledge can be on the
+    /// chain. From the pool's deadline on the other fund can buy the bond from the pool, and
+    /// with this it can hold it and collect. It names no borrower: an [`Offer`] holds only a
+    /// commitment to the borrower's account.
+    PledgeNotice {
+        terms: Offer,
+        since: BlockNumber,
+    },
 }
 
 /// The kinds of message, as the envelope names them.
-const KINDS: [&str; 10] = [
+const KINDS: [&str; 11] = [
     "terms",
     "acceptance",
     "sale-offer",
@@ -146,6 +155,7 @@ const KINDS: [&str; 10] = [
     "cancelled",
     "reserve-collection",
     "collection-reserved",
+    "pledge-notice",
 ];
 
 impl Message {
@@ -170,7 +180,7 @@ impl Message {
             "collection-reserved" => {
                 matches!(sender, Creditor | Investor) && recipient == Originator
             }
-            "sale-offer" => matches!(
+            "sale-offer" | "pledge-notice" => matches!(
                 (sender, recipient),
                 (Creditor, Investor) | (Investor, Creditor)
             ),
@@ -219,6 +229,7 @@ impl Message {
             | Self::ReserveCollection { loan }
             | Self::CollectionReserved { loan } => loan.to_bytes(),
             Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
+            Self::PledgeNotice { terms, since } => (*terms, since.as_u32()).to_bytes(),
             Self::Payment { note } => note.to_bytes(),
             Self::Funding { terms } => terms.to_bytes(),
         }
@@ -263,6 +274,13 @@ impl Message {
                     since: since.into(),
                 }
             }
+            "pledge-notice" => {
+                let (terms, since): (Offer, u32) = decode_message(bytes)?;
+                Self::PledgeNotice {
+                    terms,
+                    since: since.into(),
+                }
+            }
             "payment" => Self::Payment {
                 note: decode_message(bytes)?,
             },
@@ -283,6 +301,7 @@ impl Message {
             Self::ReserveCollection { .. } => "reserve-collection",
             Self::CollectionReserved { .. } => "collection-reserved",
             Self::SaleOffer { .. } => "sale-offer",
+            Self::PledgeNotice { .. } => "pledge-notice",
             Self::Payment { .. } => "payment",
             Self::Funding { .. } => "funding",
         }
@@ -292,7 +311,9 @@ impl Message {
     pub fn subject(&self) -> String {
         match self {
             Self::Terms { terms } => terms.id.to_hex(),
-            Self::Funding { terms } | Self::SaleOffer { terms, .. } => terms.id.to_hex(),
+            Self::Funding { terms }
+            | Self::SaleOffer { terms, .. }
+            | Self::PledgeNotice { terms, .. } => terms.id.to_hex(),
             Self::Acceptance { loan, .. }
             | Self::Escrow { loan, .. }
             | Self::Repayment { loan, .. }

@@ -14,6 +14,10 @@
 // balance and with the faucet's supply. The originator keeps the holder of each bond, which the
 // script compares with what the funds hold.
 //
+// The lending pool is an account without a key, which holds stablecoins and, as collateral,
+// bonds. The stablecoin authority's ledger has it like any account holder, and the script
+// compares that with the pool's public balance, which the pool's read-only backend serves.
+//
 //   CREDIT_TOKENS='{"originator":"…",…}' node drive.mjs <stage>...
 //
 // drive.sh coordinates restarts during the bond and cancellation scenarios.
@@ -124,13 +128,23 @@ const balance = async (role) => (await view(role)).balance;
 const loanOf = (party, id) => party.loans.find((loan) => loan.id === id);
 const customer = (authority, role) => authority.customers.find((c) => c.role === role);
 const holders = ["creditor", "investor", "borrower", "holder", "recovery"];
+// The lending pool has a backend of its own to read, where the deployment has one.
+const pooled = Boolean(tokens.pool);
+/// The pool's public state once its backend has read the chain as far as a wallet has.
+async function poolView() {
+  const tip = (await view("creditor")).sync.block;
+  return until("pool", `the pool's public state at block ${tip} or later`, (v) => v && !v.sync.error && v.block >= tip);
+}
 /// The authority's ledger at rest: it has read up to the chain tip, its balance of every account
 /// is that account's own, and balances plus what is in transit, less what is confiscated, is the
 /// supply in the faucet's public storage. `inTransit` is what no account has claimed yet.
 async function reconcile(what, inTransit = 0) {
   const own = Object.fromEntries(await Promise.all(holders.map(async (role) => [role, await balance(role)])));
+  // the pool's balance is public: its own backend reads it from the chain, and so does the authority
+  if (pooled) own.pool = (await poolView()).balance;
   const settled = (v) => v.tracking.decrypting && v.tracking.caughtUp && v.totals.inTransit === inTransit &&
-    holders.every((role) => customer(v, role).balance === own[role]);
+    Object.keys(own).every((role) => customer(v, role).balance === own[role]) &&
+    (!pooled || customer(v, "pool").publicBalance === own.pool);
   let authority;
   try {
     authority = await until("authority", `its ledger equal to every wallet (${what})`, settled, 60);
@@ -649,6 +663,193 @@ for (const stage of stages) {
     authority = await audit("the seizure", 0, false);
     check("authority's ledger: the borrower keeps what it cannot spend", [customer(authority, "borrower").balance, customer(authority, "borrower").confiscated], [confiscated, confiscated]);
     await claiming("borrower", automatic);
+  }
+  if (stage === "pool") {
+    console.log("== pool: a bond pledged to the lending pool, redeemed, refused twice, and bought after the deadline ==");
+    if (!pooled) throw new Error("this deployment has no lending pool backend to read");
+    const stuck = 900; // seconds for a pledge the pool refuses to come back, or for a deadline to pass
+    await claiming("creditor", true);
+    await claiming("investor", true);
+    if (!(await view("authority")).tracking.decrypting) await act("authority", "decrypt");
+    let authority = await until("authority", "every block up to the tip, decrypted", (v) => v.tracking.decrypting && v.tracking.caughtUp && v.totals);
+    // what earlier stages left in notes nobody claims
+    const inTransit = authority.totals.inTransit;
+    const accounts = { creditor: (await view("creditor")).account, investor: (await view("investor")).account };
+    /// Wait until the originator's ledger names the lending pool as the bond's holder.
+    const bondAtPool = async (loan) => {
+      const originator = await until("originator", "the bond held by the lending pool, read from the chain with its key",
+        (v) => loanOf(v, loan)?.bond.state === "held" && loanOf(v, loan).bond.pool === true, 300);
+      const bond = loanOf(originator, loan).bond;
+      check("originator's ledger: the holder is the pool's account and no role", [bond.account, bond.role ?? null], [pool.account, null]);
+      check("the originator's own words for it", loanOf(originator, loan).statusCode, "pledged");
+    };
+    /// The fund's view of the loan once its bond is back in its wallet and nothing is with the pool.
+    const back = (fund, loan, seconds) => until(fund, "the bond in its wallet again",
+      (v, all) => loanOf(v, loan).holdsBond && !loanOf(v, loan).pool && !all.running, seconds);
+
+    // THE POOL'S TERMS: PUBLIC, AND THE SAME AT ITS OWN DESK AND AT A FUND'S
+    let pool = await poolView();
+    check("the pool's terms: 20 blocks, 2 %, and a cap per bond", [pool.term, pool.fee, pool.maxLoan > 0], [20, 200, true]);
+    check("the pool's desk has nothing to press", [pool.actions, pool.loans], [[], null]);
+    for (const [path, method] of [["/actions/claim", "POST"], ["/actions/pledge-bond", "POST"], ["/messages", "POST"]]) {
+      check(`the pool's backend has no ${path}`, (await call("pool", path, method))[0], 404);
+    }
+    const terms = (await until("creditor", "the pool's terms, read from the chain", (v) => v.pool)).pool;
+    check("the fund reads the same terms from the chain", [terms.account, terms.term, terms.fee, terms.maxLoan], [pool.account, pool.term, pool.fee, pool.maxLoan]);
+    check("the authority lists the pool as an account holder", [customer(authority, "pool").account, customer(authority, "pool").blocked], [pool.account, false]);
+    // what the pool holds before this stage lends any of it
+    const start = pool.balance;
+    check("the fund reads the same balance", terms.balance, start);
+    const lent = Math.min(800, pool.maxLoan);
+    const redemption = lent + Math.floor((lent * pool.fee) / 10_000);
+    if (pool.balance < lent) throw new Error(`the pool holds ${pool.balance}, too little for this stage's loan of ${lent}`);
+    await reconcile("the funded pool", inTransit);
+
+    // THE LOAN THE BOND STANDS FOR
+    const loan = await originate(1000, 5);
+    const id = { loan: loan.id };
+    await hold("creditor", 1000);
+    await refused("creditor", "pledge-bond", id, "does not hold the bond");
+    await act("creditor", "fund-loan", id);
+    await waitForIssuance(loan);
+    await until("creditor", "the bond claimed by itself", (v, all) => loanOf(v, loan.id).holdsBond && !all.running, 300);
+    await bondIs(loan.id, "held", "creditor");
+    const borrower = await until("borrower", "the principal note", (v) => loanOf(v, loan.id).loanNoteSeen, 300);
+    if (!loanOf(borrower, loan.id).drawn && !borrower.autoClaim) await act("borrower", "take-loan", id);
+    await until("borrower", "the loan taken", (v, all) => loanOf(v, loan.id).drawn && !all.running, 300);
+    await reconcile("the issued loan", inTransit);
+
+    // (c) WHAT THE POOL CANNOT LEND IS REFUSED BEFORE ANYTHING IS SENT
+    await refused("creditor", "pledge-bond", { ...id, amount: pool.maxLoan + 1 }, `between 1 and ${pool.maxLoan}`);
+    await refused("investor", "pledge-bond", id, "knows no loan");
+    await refused("creditor", "redeem-bond", id, "no bond of this loan with the lending pool");
+
+    // (a) PLEDGE AND REDEEM
+    let creditor = await balance("creditor");
+    const pledged = await act("creditor", "pledge-bond", { ...id, amount: lent });
+    const [deposit] = recorded("the pledge", pledged, ["own"]);
+    check("the pledge is one public note", deposit.outputs.filter((note) => !note.fee).map((note) => note.noteType), ["public"]);
+    // nobody acts for the pool: the network executes the note, and the fund's account takes the loan
+    let held = await until("creditor", "the pool's loan in its account, received by itself",
+      (v, all) => loanOf(v, loan.id).pool?.state === "pledged" && !loanOf(v, loan.id).pool.loanToClaim && v.balance === creditor + lent && !all.running, 420);
+    let deal = loanOf(held, loan.id).pool;
+    check("the fund's view: pledged, with the loan and what redeems it", [deal.mine, deal.loan, deal.redemption, deal.deadlinePassed, loanOf(held, loan.id).holdsBond, loanOf(held, loan.id).statusCode],
+      [true, lent, redemption, false, false, "pledged"]);
+    check("the deadline is told as time as well", [Number.isInteger(deal.deadline), deal.secondsLeft > 0], [true, true]);
+    await bondAtPool(loan.id);
+    pool = await until("pool", "the deal in the pool's public storage", (v) => v.deals.length === 1 && v.balance === start - lent, 120);
+    check("the pool's deal: the fund, the loan, the redemption amount and the deadline",
+      [pool.deals[0].depositor, pool.deals[0].depositorRole, pool.deals[0].loan, pool.deals[0].redemption, pool.deals[0].deadline, pool.deals[0].deadlinePassed],
+      [accounts.creditor, "creditor", lent, redemption, deal.deadline, false]);
+    await reconcile("the pledged bond and the loan paid out", inTransit);
+    // a pledged bond is neither sold nor collected by the fund, which does not hold it
+    await refused("creditor", "offer-sale", id, "does not hold the bond");
+    await refused("creditor", "accept-repayment", id, "does not hold the bond");
+    await refused("creditor", "pledge-bond", id, "does not hold the bond");
+    // the other fund was told of the loan, as a buyer would be, and may not buy before the deadline
+    const told = await until("investor", "the pledge, from the first fund's message and the pool's public state",
+      (v) => loanOf(v, loan.id)?.pool?.state === "pledged", 120);
+    check("the other fund sees the price and not the loan", [loanOf(told, loan.id).pool.mine, loanOf(told, loan.id).pool.loan ?? null, loanOf(told, loan.id).pool.redemption, loanOf(told, loan.id).principal],
+      [false, null, redemption, 1000]);
+    await hold("investor", redemption);
+    await refused("investor", "buy-from-pool", id, "Until the deadline");
+    await refused("investor", "redeem-bond", id, "no bond of this loan with the lending pool");
+    await fundsBlind("the bond pledged and the other fund told");
+
+    await hold("creditor", redemption);
+    creditor = await balance("creditor");
+    await act("creditor", "redeem-bond", id);
+    await back("creditor", loan.id, 420);
+    check("the fund paid the loan and the fee", await balance("creditor"), creditor - redemption);
+    await bondIs(loan.id, "held", "creditor");
+    pool = await until("pool", "the deal closed and the payment in the pool", (v) => v.deals.length === 0 && v.balance === start - lent + redemption, 120);
+    check("the pool earned its fee, and its desk remembers the closed deal", [pool.balance - start, pool.closedDeals[0]?.redemption, pool.closedDeals[0]?.deadlinePassed], [redemption - lent, redemption, false]);
+    check("the other fund sees the bond gone from the pool", loanOf(await until("investor", "no deal for the bond", (v) => !loanOf(v, loan.id).pool, 120), loan.id).holdsBond, false);
+    await reconcile("the redeemed bond", inTransit);
+
+    // (c) A LOAN THE POOL CANNOT FUND, AND (d) A BLOCKED POOL: REFUSED ON THE LEDGER, AND THE BOND COMES BACK
+    const refusedOnLedger = async (what, reason, restrict, release) => {
+      await restrict();
+      const before = await balance("creditor");
+      const poolBefore = (await poolView()).balance;
+      await act("creditor", "pledge-bond", { ...id, amount: lent });
+      await bondIs(loan.id, "to-pool", "creditor");
+      const waiting = await until("creditor", `the pool's refusal (${what})`, (v) => loanOf(v, loan.id).pool?.state === "pledge-refused", 420);
+      const refusal = loanOf(waiting, loan.id).pool;
+      console.log(`    the network reported: ${refusal.detail}`);
+      check(`${what}: the reason, as a code and in words`, [refusal.reasonCode, typeof refusal.reason, refusal.returnsAt > 0], [reason, "string", true]);
+      check(`${what}: the pool recorded no deal and paid nothing`, [(await poolView()).deals.length, (await poolView()).balance], [0, poolBefore]);
+      // the fund's backend takes the pledge back by itself once the pool can no longer accept it
+      await back("creditor", loan.id, stuck);
+      check(`${what}: the fund holds the bond again and received no loan`, [await balance("creditor"), loanOf(await view("creditor"), loan.id).statusCode], [before, "funded"]);
+      await bondIs(loan.id, "held", "creditor");
+      await release();
+      await reconcile(what, inTransit);
+    };
+    await refusedOnLedger("a pool with nothing available to lend", "insufficient-available",
+      async () => {
+        const frozen = (await act("authority", "freeze", { target: "pool", amount: (await poolView()).balance })).view;
+        check("the pool's whole balance is frozen", customer(frozen, "pool").frozen, customer(frozen, "pool").publicBalance);
+      },
+      async () => {
+        const released = (await act("authority", "unfreeze", { target: "pool", amount: (await poolView()).balance })).view;
+        check("the pool's balance is released", customer(released, "pool").frozen, 0);
+      });
+    await refusedOnLedger("a blocked pool", "account-blocked",
+      async () => check("the pool is blocked", customer((await act("authority", "block", { target: "pool" })).view, "pool").blocked, true),
+      async () => check("the pool is unblocked", customer((await act("authority", "unblock", { target: "pool" })).view, "pool").blocked, false));
+
+    // (b) PLEDGE, THE DEADLINE PASSES, THE OTHER FUND BUYS AND COLLECTS
+    creditor = await balance("creditor");
+    const poolBefore = (await poolView()).balance;
+    await act("creditor", "pledge-bond", { ...id, amount: lent });
+    held = await until("creditor", "the pool's loan in its account",
+      (v, all) => loanOf(v, loan.id).pool?.state === "pledged" && !loanOf(v, loan.id).pool.loanToClaim && v.balance === creditor + lent && !all.running, 420);
+    deal = loanOf(held, loan.id).pool;
+    await bondAtPool(loan.id);
+    // the borrower repays meanwhile: the pool collects nothing, and the repayment waits
+    const due = await view("borrower");
+    const available = Number(due.availableBalance ?? due.balance);
+    if (available < loan.repayment) {
+      await act("authority", "mint", { target: "borrower", amount: loan.repayment - available });
+      await claim("borrower", due.balance + loan.repayment - available);
+    }
+    await act("borrower", "repay", id);
+    await reconcile("the repayment waiting while the pool holds the bond", inTransit + loan.repayment);
+    await hold("investor", redemption);
+    await refused("investor", "buy-from-pool", id, "Until the deadline");
+    // the deadline is the pool's own rule: nobody extends it and nobody enforces it by hand
+    const due2 = await until("investor", "the pool's deadline passed", (v) => loanOf(v, loan.id).pool?.deadlinePassed, stuck);
+    check("no fund was asked to collect while the pool held the bond",
+      [loanOf(await view("creditor"), loan.id).repaymentSeen, loanOf(due2, loan.id).repaymentSeen, loanOf(await view("originator"), loan.id).bond.pool], [false, false, true]);
+    await until("creditor", "the passed deadline", (v) => loanOf(v, loan.id).pool?.deadlinePassed, 120);
+    await refused("creditor", "redeem-bond", id, "deadline has passed");
+    check("the pool's desk says the same", (await until("pool", "the deadline passed", (v) => v.deals[0]?.deadlinePassed, 120)).deals[0].depositorRole, "creditor");
+    const investor = await balance("investor");
+    await act("investor", "buy-from-pool", id);
+    const bought = await back("investor", loan.id, 420);
+    check("the buyer paid what the first fund owed the pool", bought.balance, investor - redemption);
+    const buyer = await bondIs(loan.id, "held", "investor");
+    check("originator's ledger: the bond's holder is the buyer's account", buyer.account, accounts.investor);
+    pool = await until("pool", "the purchase in the pool", (v) => v.deals.length === 0 && v.balance === poolBefore - lent + redemption, 120);
+    check("the pool's desk: the deal ended after its deadline", pool.closedDeals[0]?.deadlinePassed, true);
+    const lost = await until("creditor", "its bond sold by the pool", (v) => loanOf(v, loan.id).statusCode === "pool-forfeited", 120);
+    check("the first fund keeps the loan and no longer holds the bond", [lost.balance, loanOf(lost, loan.id).holdsBond, loanOf(lost, loan.id).stage], [creditor + lent, false, "sold"]);
+    await refused("creditor", "accept-repayment", id, "does not hold the bond");
+    await fundsBlind("the bond bought from the pool");
+    await reconcile("the bond bought from the pool", inTransit + loan.repayment);
+
+    // the buyer holds the bond as after a sale: the originator now routes the waiting repayment to it
+    await until("investor", "the repayment, routed to the bond's new holder", (v) => loanOf(v, loan.id).repaymentSeen, 300);
+    const collected = await act("investor", "accept-repayment", id);
+    check("the buyer collected principal and interest", collected.view.balance, investor - redemption + loan.repayment);
+    check("the buyer alone learnt who repaid", [loanOf(collected.view, loan.id).repaymentSender, loanOf(await view("creditor"), loan.id).repaymentSender ?? null], [(await view("borrower")).account, null]);
+    await until("originator", "the bond burned", (v) => loanOf(v, loan.id).bondStatus === "burned", 300);
+    await bondIs(loan.id, "burned", "investor");
+    pool = await poolView();
+    check("the pool's terms did not change, and it holds no bond", [pool.term, pool.fee, pool.maxLoan, pool.deals.length], [terms.term, terms.fee, terms.maxLoan, 0]);
+    authority = await reconcile("the pledged, bought and repaid loan", inTransit);
+    check("the authority knows no loan", authority.loans, null);
   }
   console.log(`passed: ${stage}`);
 }

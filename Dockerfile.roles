@@ -138,9 +138,10 @@ ENTRYPOINT ["drex-credit-api"]
 FROM runtime AS credit-role
 # One image for every role of the credit demo. Each role runs under its own user, and only that
 # user can enter the role's state directory. A role shares its enrolment directory with the
-# provisioner's group, and its token directory with its own desk.
+# provisioner's group, and its token directory with its own desk. The last one, `pool`, is no
+# role: its backend serves the lending pool's public state and holds no wallet and no key.
 RUN set -e; uid=11011; \
-    for role in originator creditor investor borrower authority holder recovery; do \
+    for role in originator creditor investor borrower authority holder recovery pool; do \
       install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role"; \
       install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role"; \
       install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role"; \
