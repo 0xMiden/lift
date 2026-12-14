@@ -22,11 +22,12 @@ import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
 import BusinessDesk, { BusinessStatus, BusinessSyncNotice } from "./business";
 import { AutoRefresh, Leave, SignIn, Step, Tabs } from "./controls";
+import { AccountsTable } from "./ledger";
 import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
 import { durable, leave, locked, signIn, standing } from "./seat";
 import { ViewSwitch } from "./switch";
-import { advanced, business, refusal } from "./terms";
+import { advanced, business, capitalized, pillLabel, reference, refusal, sentence, spelled } from "./terms";
 import { Transactions } from "./transactions";
 import { currentView, withView } from "./view";
 import "./views.css";
@@ -42,21 +43,21 @@ export const desks = {
   originator: {
     name: names.originator,
     title: "Loan origination",
-    about: `Agrees terms with ${names.borrower}, selects a fund and issues the bond and principal together after funding.`,
+    about: `Agrees terms with ${names.borrower}, selects a fund once the borrower authorizes, and issues the bond and principal together once the fund reserves the money.`,
     roles: ["originator"],
     Icon: Landmark,
   },
   fund: {
     name: names.creditor,
     title: "FIDC 1 portfolio",
-    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It receives the borrower’s account when collecting repayment.`,
+    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It learns the borrower's account only when it collects a repayment.`,
     roles: ["creditor"],
     Icon: Layers,
   },
   investor: {
     name: names.investor,
     title: "FIDC 2 portfolio",
-    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. It receives the borrower’s account when collecting repayment.`,
+    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before the loan is repaid. It learns the borrower's account only when it collects a repayment.`,
     roles: ["investor"],
     Icon: Layers,
   },
@@ -70,7 +71,7 @@ export const desks = {
   authority: {
     name: names.authority,
     title: "Stablecoin treasury",
-    about: "Issues the stablecoin, blocks accounts, freezes or confiscates funds, re-mints, and follows every account's balance once it decrypts the chain.",
+    about: "Issues the stablecoin, can block accounts, freeze or confiscate funds and re-mint them, and follows every account's balance once it decrypts the chain.",
     roles: ["authority"],
     Icon: Banknote,
   },
@@ -119,9 +120,16 @@ const loanActions = {
   "take-loan": "Take the loan",
   repay: "Repay",
   "accept-repayment": "Accept the repayment",
-  "offer-sale": "Offer to the other fund",
+  "offer-sale": "Offer the bond to the other fund",
   "buy-bond": "Buy the bond",
 };
+// The fund a fund can sell a bond to, which the button to offer it names.
+const otherFund = { creditor: "investor", investor: "creditor" };
+const loanActionLabel = (name, role) =>
+  name === "offer-sale" && otherFund[role] ? `Offer the bond to ${names[otherFund[role]]}` : loanActions[name];
+// What a sale's price is called, by whether this fund sells or buys and whether it happened.
+const saleCaption = (sale) =>
+  sale.selling ? (sale.filled ? "Sold for" : "Offered for") : sale.filled ? "Bought for" : "Offered to this fund for";
 // The lists a desk sorts its loans into, by the stage its backend reports. The first is the
 // one a desk opens on: what is still in progress.
 const loanTabs = {
@@ -230,11 +238,14 @@ function Loan({ loan, role, submit, automatic }) {
             <FileText size={20} />
           </span>
           <div>
-            <h3>Loan and bond</h3>
-            <code>{short(loan.id)}</code>
+            {/* the same reference as the business view, so that a loan is found in both */}
+            <h3>{reference(loan.id)}</h3>
+            <span className="caption">
+              Loan and bond · <code>{short(loan.id)}</code>
+            </span>
           </div>
         </div>
-        <span className={"pill " + (actions.length ? "ready" : "")}>{loan.status}</span>
+        <span className={"pill " + (actions.length ? "ready" : "")}>{pillLabel(loan.status)}</span>
       </div>
       <div className="record-main">
         <div>
@@ -251,7 +262,7 @@ function Loan({ loan, role, submit, automatic }) {
         </div>
         {sale && (
           <div>
-            <span className="caption">{sale.selling ? "Offered for" : "Offered to this fund for"}</span>
+            <span className="caption">{saleCaption(sale)}</span>
             <b>{units(sale.price)}</b>
           </div>
         )}
@@ -277,7 +288,7 @@ function Loan({ loan, role, submit, automatic }) {
           {loan.creditor && <Fact label="Fund account"><AccountLink value={loan.creditor} /></Fact>}
           {loan.repaymentSender && <Fact label="Repayment sender"><Identifier value={loan.repaymentSender} /></Fact>}
           {loan.accepted != null && <Fact label="Authorized by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
-          {loan.bondStatus && <Fact label="Bond in the faucet's public record">{loan.bondStatus}</Fact>}
+          {loan.bondStatus && <Fact label="Bond in the faucet's public record">{capitalized(loan.bondStatus)}</Fact>}
           {loan.bond?.account && (
             <Fact label={loan.bond.state === "held" ? "Holder's account" : "Last account to hold it"}>
               <AccountLink value={loan.bond.account} />
@@ -287,10 +298,10 @@ function Loan({ loan, role, submit, automatic }) {
         </dl>
       </details>
       {actions.length < loan.actions.length && (
-        <p className="hint">This account takes the loan by itself, as it claims every note addressed to it.</p>
+        <p className="hint">This account claims the loan's notes by itself, as it claims every note addressed to it.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActionLabel(name, role)} fields={{ loan: loan.id, actor: role }}>
           {name === "offer-loan" && (
             <label>
               Fund
@@ -357,7 +368,7 @@ function WalletPanel({ view, role, submit, targets, title }) {
           </span>
           <span className="hint">
             {automatic
-              ? "Notes addressed to this account are claimed by themselves, a few seconds after they arrive."
+              ? "Notes addressed to this account are claimed automatically, a few seconds after they arrive."
               : "Notes addressed to this account wait until they are claimed here."}
           </span>
           <Step
@@ -455,10 +466,11 @@ function Account({ title, children }) {
 }
 
 // Terms the presenter can fill in with one click. The first is the protocol test's loan.
+// The fund is chosen once the borrower authorizes, so an example names none.
 const examples = [
-  { label: "1,000 at 5% from FIDC 1", principal: 1000, interest: 5, creditor: "creditor" },
-  { label: "500 at 4% from FIDC 1", principal: 500, interest: 4, creditor: "creditor" },
-  { label: "250 at 12% from FIDC 2", principal: 250, interest: 12, creditor: "investor" },
+  { label: "1,000 at 5%", principal: 1000, interest: 5 },
+  { label: "500 at 4%", principal: 500, interest: 4 },
+  { label: "250 at 12%", principal: 250, interest: 12 },
 ];
 
 function Originator({ view, submit, example }) {
@@ -511,7 +523,7 @@ function Originator({ view, submit, example }) {
             {examples.map((terms, index) => (
               <span key={terms.label}>
                 {index > 0 && " · "}
-                <a href={withView({ principal: terms.principal, interest: terms.interest, creditor: terms.creditor }, example)}>
+                <a href={withView({ principal: terms.principal, interest: terms.interest }, example)}>
                   {terms.label}
                 </a>
               </span>
@@ -524,7 +536,7 @@ function Originator({ view, submit, example }) {
         The originator follows each bond with a key of its own. The bond faucet attaches the contents of every private
         note that carries a bond, readable only with that key. Nobody reports a sale to the originator: it reads from
         the chain who holds the bond. It cannot read what was paid, because notes that carry stablecoins open only with
-        the stablecoin authority's key.
+        the stablecoin issuer's key.
       </div>
       <Loans view={view} role="originator" submit={submit} empty="No loan proposed yet" />
     </>
@@ -555,7 +567,8 @@ function Party({ view, role, submit, targets, Icon }) {
       {role !== "borrower" && (
         <div className="notice">
           <Eye size={17} />
-          Funding uses a private offer. When the holder receives repayment from SCD, the payment identifies its sender.
+          The offer to fund a loan names no borrower. Only the fund that holds the bond when the loan is repaid learns
+          the borrower's account: it is the sender of the repayment note, which {names.originator} passes on.
         </div>
       )}
       <Loans
@@ -634,10 +647,11 @@ function Holder({ holder, recovery, submit }) {
   );
 }
 
-// One line of the authority's log: a note that moved stablecoins, in words.
-function movementText(movement, named) {
+// One line of the issuer's log: a note that moved stablecoins, in words. `Named` names an
+// account at the start of the line.
+function movementText(movement, named, Named = named) {
   const amount = units(movement.amount);
-  const from = named(movement.from);
+  const from = Named(movement.from);
   if (movement.minted) {
     const to = movement.to ? named(movement.to) : "an account";
     return movement.consumedBy ? <>Minted {amount} to {named(movement.consumedBy)}</> : <>Minted {amount} for {to}, not yet claimed</>;
@@ -647,16 +661,29 @@ function movementText(movement, named) {
   }
   if (movement.consumedBy) return <>{from} paid {amount} to {named(movement.consumedBy)}</>;
   if (movement.kind === "payment") {
-    return <>{from} sent {amount} to {movement.to ? named(movement.to) : "an account the authority cannot name"}, not yet claimed</>;
+    return <>{from} sent {amount} to {movement.to ? named(movement.to) : "an account the issuer cannot name"}, not yet claimed</>;
   }
   return <>{from} put {amount} into a private note that the recipient has not taken yet</>;
 }
+
+// What the issuer's table of accounts says of its columns and of notes it cannot place.
+const ledgerWords = {
+  balance: "What the account holds, worked out from the decrypted notes",
+  inTransit: "Sent to the account in a note it has not claimed yet",
+  frozen: "Part of the balance the issuer has frozen for now. It cannot be spent until it is released",
+  confiscated: "Part of the balance the issuer seized. It stays in the account and cannot be spent",
+  available: "What the account can spend: its balance, less what is frozen or confiscated",
+  unnamed: "In notes to accounts the issuer cannot name",
+};
 
 function Authority({ view, sync, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the faucet";
   const named = (account) =>
     account ? <AccountLink value={account} label={who[account] ?? `account ${short(account)}`} /> : null;
+  // the same, at the start of a sentence
+  const Named = (account) =>
+    account ? <AccountLink value={account} label={capitalized(who[account] ?? `account ${short(account)}`)} /> : null;
   const mint = action(view, "mint");
   const remint = action(view, "remint");
   const decrypt = action(view, "decrypt");
@@ -675,7 +702,7 @@ function Authority({ view, sync, submit }) {
   // Amounts come as decimal strings where a number could lose digits.
   const rows = [
     ...view.customers.map((customer) => ({ ...customer, name: names[customer.role] })),
-    ...view.others.map((other) => ({ ...other, name: "Not a desk of this demo", actions: [] })),
+    ...view.others.map((other, index) => ({ ...other, name: `Outside account ${index + 1}`, actions: [] })),
   ].map((row) => {
     // what the account holds: by the ledger once the chain is decrypted, or on-chain if public
     const heldAmount = row.heldAmount ?? row.balance ?? row.publicBalance;
@@ -695,7 +722,7 @@ function Authority({ view, sync, submit }) {
     <>
       <section className="overview" aria-label="Overview">
         <Hero Icon={Banknote} label="Stablecoins in circulation" amount={supply} foot="Token supply in the faucet's public storage" />
-        <Account title="Authority details">
+        <Account title="Issuer details">
           <Fact label="Issuer account">
             <AccountLink value={view.account} />
           </Fact>
@@ -709,9 +736,9 @@ function Authority({ view, sync, submit }) {
       <div className="notice">
         <Eye size={17} />
         Private notes hide their contents from everyone. A note that carries this stablecoin also carries its contents
-        encrypted to the authority, so the authority's key opens it. With that, the authority works out every account's
-        balance. It receives no terms and no message from the other desks, and its key does not open the notes that
-        carry a bond.
+        encrypted to the issuer, so the issuer's key opens it. With that, the issuer works out every account's balance.
+        It receives no terms and no message from the other desks, and its key does not open the notes that carry a
+        bond.
       </div>
 
       <section aria-label="Accounts">
@@ -743,93 +770,23 @@ function Authority({ view, sync, submit }) {
             </>
           )}
         </div>
-        <div className="activity ledger" style={{ marginTop: 12 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="number" title="What the account holds, worked out from the decrypted notes">Balance</th>
-                <th className="number" title="Sent to the account in a note it has not claimed yet">In transit to it</th>
-                <th className="number" title="Part of the balance the authority has frozen for now. It cannot be spent until it is released">Frozen</th>
-                <th className="number" title="Part of the balance the authority seized. It stays in the account and cannot be spent">Confiscated</th>
-                <th className="number" title="What the account can spend: its balance, less what is frozen or confiscated">Available</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr className="activity-row" key={row.account}>
-                  <td>
-                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
-                    <br />
-                    <AccountLink value={row.account} label={<code className="identifier">{short(row.account)}</code>} />
-                  </td>
-                  <td className="number">{balance(row)}</td>
-                  <td className="number">{units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozen)}</td>
-                  <td className="number">{units(row.confiscated)}</td>
-                  <td className="number">{units(row.available)}</td>
-                  <td>
-                    <div className="row-actions">
-                      {row.actions.includes("block") && (
-                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
-                      )}
-                      {row.actions.includes("unblock") && (
-                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
-                      )}
-                      <Step
-                        submit={submit}
-                        fields={{ target: row.role }}
-                        buttons={[
-                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
-                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
-                        ]}
-                        secondary
-                      >
-                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
-                      </Step>
-                      {row.actions.includes("confiscate") && (
-                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
-                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
-                        </Step>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {totals && (
-              <tfoot>
-                {totals.inTransitUnnamed > 0n && (
-                  <tr>
-                    <td>In notes that name no account the authority knows</td>
-                    <td className="number" />
-                    <td className="number">{units(totals.inTransitUnnamed)}</td>
-                    <td className="number" />
-                    <td className="number" />
-                    <td className="number" />
-                    <td />
-                  </tr>
-                )}
-                {/* the totals are of what the accounts hold, which is what the line below adds up */}
-                <tr>
-                  <td>
-                    <b>Total</b>
-                  </td>
-                  <td className="number">{units(totals.held)}</td>
-                  <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0n))}</td>
-                  <td className="number">{units(totals.confiscated)}</td>
-                  <td className="number" />
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
+        <AccountsTable
+          rows={rows}
+          totals={totals}
+          submit={submit}
+          name={(row) => (
+            <>
+              <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
+              <br />
+              <AccountLink value={row.account} label={<code className="identifier">{short(row.account)}</code>} />
+            </>
+          )}
+          balance={balance}
+          words={ledgerWords}
+        />
         <p className="reconciliation">
-          No more than an account holds can be confiscated. For a private account the authority knows that only from
-          the decrypted ledger, so it has to decrypt and catch up first. Freezing more than a private account holds is
+          No more than an account holds can be confiscated. For a private account the issuer knows that only from the
+          decrypted ledger, so it has to decrypt and catch up first. Freezing more than a private account holds is
           allowed: the faucet then also freezes what the account receives later.
         </p>
         {totals && (
@@ -876,7 +833,8 @@ function Authority({ view, sync, submit }) {
               Minted so far:{" "}
               {view.minted.map((mint, index) => (
                 <Fragment key={mint.note}>
-                  {index > 0 && ", "}{units(mint.amount)} to {named(mint.account)} (block {mint.block})
+                  {index > 0 && ", "}
+                  {units(mint.amount)} to {named(mint.account)} (block {quantity.format(mint.block)})
                 </Fragment>
               ))}
             </p>
@@ -892,7 +850,7 @@ function Authority({ view, sync, submit }) {
               <div className="activity-row" key={movement.note}>
                 <span className="tile">{movement.consumedBy ? <ArrowDownLeft size={16} /> : <ArrowRight size={16} />}</span>
                 <div>
-                  <h3>{movementText(movement, named)}</h3>
+                  <h3>{movementText(movement, named, Named)}</h3>
                 </div>
                 <span className="block">
                   Block {quantity.format(movement.consumedBlock ?? movement.block)}
@@ -907,20 +865,55 @@ function Authority({ view, sync, submit }) {
   );
 }
 
-// A step of the timeline in words: the backend labels a step by its internal role, as in
-// `creditor-fills-issue-note`, and the page puts the party's name there.
-const stepActors = { ...names, issuer: names.authority, "other-fund": names.investor, faucet: "The network faucet" };
-function stepLabel(label) {
+// A step of the timeline in words. The backend labels a step by its internal role, as in
+// `creditor-fills-issue-note`, and the page puts the party's name there; a step labelled
+// without one, as `fund-loan`, is named for the account that ran it. `owners` names the
+// demo's accounts.
+const stepActors = { ...names, issuer: names.authority, "other-fund": names.investor, faucet: "Stablecoin faucet" };
+// what a party does in a step labelled without its name, said of the party
+const stepDeeds = {
+  "authorize-loan": "authorizes the loan",
+  "fund-loan": "funds the loan",
+  "issue-credit": "issues the bond and the principal",
+  "claim-bond": "claims the bond",
+  "take-loan": "takes the loan",
+  repay: "repays the loan",
+  "accept-repayment": "accepts the repayment",
+  "burn-bond": "burns the bond",
+  "offer-sale": "offers the bond for sale",
+  "buy-bond": "buys the bond",
+  "cancel-request": "cancels the funding request",
+  "reclaim-escrow": "reclaims the reserved funds",
+  "fund-stablecoin-faucet": "funds the stablecoin faucet",
+};
+const stepScopes = { provision: "Demo setup", sync: "Chain sync" };
+// The demo's accounts by the party each belongs to.
+const accountOwners = (state) =>
+  Object.fromEntries(
+    Object.entries(state.roles ?? {})
+      .filter(([, part]) => part?.account)
+      .map(([party, part]) => [part.account, names[party]]),
+  );
+function stepLabel(event, owners) {
+  const label = event.label ?? "";
   const actor = Object.keys(stepActors)
     .sort((one, other) => other.length - one.length)
     .find((candidate) => label.startsWith(candidate + "-"));
-  const words = (text) => text.replaceAll("-", " ");
-  return actor ? `${stepActors[actor]}: ${words(label.slice(actor.length + 1))}` : words(label);
+  const rest = actor ? label.slice(actor.length + 1) : label;
+  // a step that ends in `-to-creditor` names the party it is for
+  const target = Object.keys(names).find((role) => rest.endsWith("-to-" + role));
+  const words = target
+    ? rest.slice(0, rest.length - target.length).replaceAll("-", " ") + names[target]
+    : rest.replaceAll("-", " ");
+  if (actor) return `${stepActors[actor]}: ${words}`;
+  const owner = owners[event.account];
+  return owner ? `${owner}: ${stepDeeds[label] ?? words}` : capitalized(words);
 }
 
 function Network({ view, state, sync, submit }) {
   const reset = state.system.actions[0];
   const events = [...state.log].reverse();
+  const owners = accountOwners(state);
   const tipLabel = sync.block == null || sync.freshness === "fresh"
     ? "Chain tip"
     : sync.freshness === "stale" ? "Last known chain tip" : "Last reported chain tip";
@@ -953,15 +946,17 @@ function Network({ view, state, sync, submit }) {
               <span className="tile">{event.kind === "rejected" ? <CircleAlert size={18} /> : <ArrowDownLeft size={18} />}</span>
               <div>
                 <h3>
-                  {stepLabel(event.label)}{" "}
+                  {stepLabel(event, owners)}{" "}
                   <span className={"pill " + (event.kind === "rejected" ? "warn" : event.kind === "network" ? "sealed" : "")}>
                     {event.kind === "network" ? "Executed by the network" : event.kind === "rejected" ? "Rejected" : "Transaction"}
                   </span>
                 </h3>
                 {event.transaction ? <TransactionLink value={event.transaction} /> : <Identifier value={event.detail} />}
                 <div className="facts">
-                  <span>{event.scope}</span>
-                  <span>account <AccountLink value={event.account} label={short(event.account)} /></span>
+                  {event.scope && <span>{stepScopes[event.scope] ?? spelled(event.scope)}</span>}
+                  <span>
+                    Account <AccountLink value={event.account} label={short(event.account)} />
+                  </span>
                 </div>
               </div>
               <span className="block">{event.block == null ? "Not submitted" : `Block ${quantity.format(event.block)}`}</span>
@@ -981,7 +976,7 @@ function Network({ view, state, sync, submit }) {
               </span>
               <div>
                 <h3>
-                  {names[message.from]} → {names[message.to]}: {message.kind}
+                  {names[message.from]} → {names[message.to]}: {spelled(message.kind)}
                 </h3>
                 <Identifier value={short(message.subject)} />
               </div>
@@ -998,7 +993,7 @@ function Network({ view, state, sync, submit }) {
           {state.presets.map((preset) => (
             <article className="record" key={preset.name}>
               <h3>
-                {preset.name} <code>{preset.test}</code>
+                {capitalized(preset.name)} <code>{preset.test}</code>
               </h3>
               <ol className="guide">
                 {preset.steps.map((step) => (
@@ -1162,15 +1157,15 @@ function Status({ state, roles, all }) {
         <div className="notice running" role="status">
           <Activity size={17} className="spinning" />
           {mine(running)
-            ? `Running: ${running.label} (${elapsed}s). A step takes a few blocks of proving and confirmation.`
-            : `Another desk's step is running (${elapsed}s). One step runs at a time.`}
+            ? `Running: ${running.label}, ${elapsed}s so far. A step takes a few blocks of proving and confirmation.`
+            : `Another desk's step is running, ${elapsed}s so far. One step runs at a time.`}
           {running.action === "provision" && ` ${state.log.length} transactions so far.`}
         </div>
       )}
       {phase === "failed" && (
         <div className="notice failed" role="alert">
           <CircleAlert size={17} />
-          The scenario could not be provisioned: {state.error} Start a fresh scenario at the network desk.
+          The scenario could not be provisioned: {sentence(state.error)} Start a fresh scenario at the network desk.
         </div>
       )}
       {!running && last && (
@@ -1180,7 +1175,7 @@ function Status({ state, roles, all }) {
             <b>
               {last.label}: {last.outcome}.
             </b>{" "}
-            {last.message}
+            {sentence(last.message)}
           </span>
         </div>
       )}
@@ -1363,8 +1358,7 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
       {state?.undelivered > 0 && (
         <div className="notice" role="status">
           <Mail size={17} />
-          {state.undelivered} message(s) from this desk have not been acknowledged by their recipient yet. They are sent
-          again until they are.
+          {business.undelivered(state.undelivered)}
         </div>
       )}
       {view && desk === "holder" && !split && <Holder holder={view.holder} recovery={view.recovery} submit={submit} />}
@@ -1384,10 +1378,10 @@ function Advanced({ desk, state, view, roles, syncs, submit, example }) {
                     <ArrowDownLeft size={18} />
                   </span>
                   <div>
-                    <h3>{stepLabel(event.label)}</h3>
+                    <h3>{stepLabel(event, accountOwners(state))}</h3>
                     {event.transaction ? <TransactionLink value={event.transaction} /> : <Identifier value={event.detail} />}
                   </div>
-                  <span className="block">Block {quantity.format(event.block)}</span>
+                  <span className="block">{event.block == null ? "Not submitted" : `Block ${quantity.format(event.block)}`}</span>
                 </div>
               ))}
               {!state.log.length && <Empty Icon={Activity}>No step executed yet</Empty>}

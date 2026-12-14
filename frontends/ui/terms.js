@@ -42,9 +42,9 @@ const deskAbout = {
   originator: () =>
     `Agrees terms with ${names.borrower}, selects a fund after authorization, and delivers the bond and principal together once the fund reserves the money.`,
   fund: () =>
-    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. The repayment identifies its sender to the holder.`,
+    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It learns who borrowed only when it collects a repayment.`,
   investor: () =>
-    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before repayment. The repayment identifies its sender to the holder.`,
+    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before the loan is repaid. It learns who borrowed only when it collects a repayment.`,
   borrower: () => "Accepts loan terms, receives the principal and repays it with interest.",
   authority: () =>
     "Issues the stablecoin, can block accounts, freeze or confiscate funds and re-issue them, and follows every account's balance once it opens the supervisory view.",
@@ -83,7 +83,9 @@ export const business = {
   provisionFailed: "The demo could not be set up. Start a fresh scenario at the network desk.",
   outOfDate: "This desk is temporarily out of date. It catches up by itself.",
   undelivered: (count) =>
-    `${count} message(s) from this desk have not been acknowledged by their recipient yet. They are sent again until they are.`,
+    count === 1
+      ? "1 message from this desk has not been acknowledged by its recipient yet. It is sent again until it is."
+      : `${count} messages from this desk have not been acknowledged by their recipients yet. They are sent again until they are.`,
   outcome: { confirmed: "done", rejected: "refused", failed: "not completed" },
 };
 
@@ -168,56 +170,61 @@ export function refusal(message) {
   const range = /must be between 1 and ([0-9]+)/.exec(message ?? "");
   if (range) return `The amount must be between 1 and ${units(BigInt(range[1]))}.`;
   if (/in use by|Sign in at this desk/.test(message ?? "")) return message;
-  return "This could not be started. Check the amount and try again.";
+  // another desk's step started first: the backend names it, which this desk does not repeat
+  if (/^Another step/.test(message ?? "")) return "Another step is settling. Try again in a moment.";
+  return "This could not be started. Check what you entered and try again.";
 }
 
 // A LOAN
 // ================================================================================================
 
-// A loan's state in words, by the kind of desk and the backend's `statusCode`.
+// A loan's state in words, by the kind of desk and the backend's `statusCode`. Each is the label
+// of a pill: short, with no final period, and " · " before what comes next.
 const statuses = {
   originator: {
-    proposed: "Waiting for borrower authorization.",
-    authorized: "Authorized. Choose a fund.",
-    offered: "Loan offered to the fund.",
-    reserved: "Funds reserved. Awaiting issuance.",
-    cancelled: "Authorization cancelled.",
-    reclaimed: "Principal returned to the fund.",
-    accepted: "Accepted by the borrower, and the fund was told. The bond is not issued.",
-    "mint-sent": "Bond requested. Waiting for the registry to confirm.",
-    issued: "Bond and principal delivered.",
-    funded: "Funded. The bond is with its holder.",
-    "changing-hands": "The bond is changing hands.",
-    repaid: "Repaid. The bond is being cancelled.",
-    burned: "Repaid. The bond is cancelled.",
+    proposed: "Awaiting borrower authorization",
+    authorized: "Authorized · choose a fund",
+    offered: "Offered to the fund",
+    reserved: "Funds reserved · awaiting issuance",
+    cancelled: "Authorization cancelled",
+    reclaimed: "Principal returned to the fund",
+    accepted: "Accepted · the fund was told",
+    "mint-sent": "Bond requested · awaiting the registry",
+    issued: "Bond and principal delivered",
+    funded: "Funded · the bond is with its holder",
+    "changing-hands": "Bond changing hands",
+    repaid: "Repaid · bond being cancelled",
+    burned: "Repaid · bond cancelled",
   },
   borrower: {
-    proposed: "Terms ready for acceptance.",
-    authorized: "Authorized. Waiting for funding and issuance.",
-    issued: "Principal ready to claim.",
-    cancelled: "Authorization cancelled.",
-    accepted: "Accepted. Waiting for the fund to pay the principal.",
-    funded: "The principal is paid and ready to be received.",
-    drawn: "Holds the principal. The repayment is due.",
-    repaid: "Repaid principal plus interest.",
+    proposed: "Terms to accept",
+    authorized: "Authorized · awaiting funding",
+    issued: "Principal ready to receive",
+    cancelled: "Authorization cancelled",
+    accepted: "Accepted · awaiting the principal",
+    funded: "Principal ready to receive",
+    drawn: "Principal received · repayment due",
+    repaid: "Repaid with interest",
   },
   fund: {
-    offered: "Loan offered for funding.",
-    reserved: "Funds reserved for issuance.",
-    cancelled: "Authorization cancelled.",
-    reclaimed: "Reserved funds returned.",
-    issued: "Bond ready to claim.",
-    "sale-proposed": "Offered this bond. The offer is on its way.",
-    "sale-available": "Offered this bond. It can be bought now.",
-    funded: "Holds the bond. Waiting for the repayment.",
-    "repayment-available": "Holds the bond. The repayment is ready to collect.",
-    "sale-offered": "The bond is offered for sale, waiting for the buyer.",
-    sold: "Sold the bond. The buyer collects the repayment.",
-    repaid: "Repaid. The bond is being cancelled.",
-    burned: "Repaid with interest. The bond is cancelled.",
+    offered: "Offered for funding",
+    reserved: "Funds reserved for issuance",
+    cancelled: "Authorization cancelled",
+    reclaimed: "Reserved funds returned",
+    issued: "Bond ready to claim",
+    // a sale as its buyer sees it
+    "sale-proposed": "Bond offered to this fund · on its way",
+    "sale-available": "Bond offered to this fund · ready to buy",
+    funded: "Holds the bond · awaiting repayment",
+    "repayment-available": "Holds the bond · repayment ready to collect",
+    // a sale as its seller sees it
+    "sale-offered": "Offered for sale · awaiting the buyer",
+    sold: "Bond sold · the buyer collects the repayment",
+    repaid: "Repaid · bond being cancelled",
+    burned: "Repaid with interest · bond cancelled",
   },
 };
-export const loanStatus = (kind, loan) => statuses[kind]?.[loan.statusCode] ?? "In progress.";
+export const loanStatus = (kind, loan) => statuses[kind]?.[loan.statusCode] ?? "In progress";
 
 // Where a bond is, as the originator follows it: a caption and a line.
 export function bondPlace(bond) {
@@ -282,11 +289,12 @@ const done = {
     "The supervisory view is open: the issuer sees every payment in this stablecoin, and every account's balance.",
   "stop-decrypting.confirmed": () => "The supervisory view is closed. Balances are hidden from the issuer again.",
 };
+// The status line already says "refused", so these say why.
 const refused = {
-  "account-blocked": "Refused: this account is blocked. Nothing was sent.",
+  "account-blocked": "This account is blocked. Nothing was sent.",
   "exceeds-unrestricted-balance":
-    "Refused: the amount is more than this account may spend, because part of its balance is frozen or confiscated. Nothing was sent.",
-  other: "Refused by the rules of the network. Nothing was sent.",
+    "The amount is more than this account may spend, because part of its balance is frozen or confiscated. Nothing was sent.",
+  other: "The network's rules did not allow it. Nothing was sent.",
 };
 // How a step was settled, from its `shape`: whether it was indivisible.
 function settled(step) {
@@ -332,7 +340,7 @@ export function stepSummary(step) {
 export function movement(entry, named) {
   const amount = units(entry.amount);
   const who = (account) => named(account) ?? "an outside account";
-  const from = who(entry.from);
+  const from = capitalized(who(entry.from));
   if (entry.minted) {
     return entry.consumedBy
       ? `Issued ${amount} to ${who(entry.consumedBy)}`
@@ -345,3 +353,27 @@ export function movement(entry, named) {
   }
   return `${from} set ${amount} aside in an offer that its recipient has not taken yet`;
 }
+
+// TEXT FROM A BACKEND
+// ================================================================================================
+
+// Text a backend reports in its own words, such as an error, as a sentence: a capital first
+// letter and a final stop. The advanced view prints it as it comes otherwise.
+export function sentence(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return trimmed;
+  return capitalized(/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".");
+}
+export const capitalized = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : text);
+// A backend's status sentence as the label of a pill: "Principal reserved. Awaiting automatic
+// issuance." reads "Principal reserved · awaiting automatic issuance". A word that is all
+// capitals, such as SCD, keeps them.
+export function pillLabel(text) {
+  return String(text ?? "")
+    .trim()
+    .replace(/\.$/, "")
+    .replace(/\. (\p{Lu})(?=\p{Ll})/gu, (_, letter) => " · " + letter.toLowerCase())
+    .replace(/\. /g, " · ");
+}
+// An identifier of the backend, such as `collection-reserved` or `take-loan`, in words.
+export const spelled = (id) => capitalized(String(id ?? "").replaceAll("-", " ").replaceAll("_", " "));

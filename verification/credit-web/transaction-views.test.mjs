@@ -214,12 +214,13 @@ for (const desk of [undefined, "fund"]) {
       const payments = section(markup, "Payments outside a loan");
       assert.equal(amountField(payments), exact);
       assert.match(visible(payments), layout === "business"
-        ? /1 payment\(s\), 9,007,199,254,740,993 stablecoins in all/
+        ? /1 payment, 9,007,199,254,740,993 stablecoins in all/
         : /not yet claimed: 9,007,199,254,740,993 \( 0xprivate-note \)/);
       const loans = section(markup, "Loans");
       assert.match(visible(loans), /Principal 9,007,199,254,740,993 Interest \( *5 *%\) 9,007,199,254,740,995 Repayment 18,014,398,509,481,988 Offered for 9,007,199,254,740,997/);
       assert.match(loans, /name="price"[^>]*value="9007199254740993"/);
-      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk."));
+      // the status is a pill's label, without its final period
+      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk<"));
 
       if (!desk) {
         const holderPage = await page(`/holder?view=${layout}`);
@@ -239,7 +240,7 @@ for (const desk of [undefined, "fund"]) {
 
     creditor.unclaimed = [{ note: "0xfirst", amount: 9007199254740991 }, { note: "0xsecond", amount: 2 }];
     const sum = await page(`${desk ? "/" : "/fund"}?view=business`);
-    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payment\(s\), 9,007,199,254,740,993 stablecoins in all/);
+    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payments, 9,007,199,254,740,993 stablecoins in all/);
 
     delete creditor.balance;
     for (const [balance, available, displayed, value] of [
@@ -562,7 +563,7 @@ for (const desk of [undefined, "authority"]) {
         const accounts = visible(section(markup, "Accounts"));
         assert.match(accounts, /9,007,199,254,740,993 \(public account\) 9,007,199,254,740,995 2 1 9,007,199,254,740,990/);
         assert.match(accounts, /-9,007,199,254,740,993 0 9,007,199,254,740,995 9,007,199,254,740,997 0/);
-        assert.match(accounts, /In (?:payments to recipients the issuer cannot name|notes that name no account the authority knows) 9,007,199,254,740,997/);
+        assert.match(accounts, /In (?:payments to recipients|notes to accounts) the issuer cannot name 9,007,199,254,740,997/);
         assert.match(accounts, /Balances -9,007,199,254,740,993 \+ in transit 18,014,398,509,481,987 − confiscated 1 = 9,007,199,254,740,993/);
         const issuance = visible(section(markup, "Issuance"));
         assert.match(issuance, /Re-(issue|mint) 9,007,199,254,740,993 to the recovery account/);
