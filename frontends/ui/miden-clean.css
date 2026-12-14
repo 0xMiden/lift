@@ -1,0 +1,80 @@
+/* On top of miden.css: no grey panels around the sections. A section is its heading and
+   white cards with a hairline, straight on the white page. Only the figure card keeps its
+   grey ground, for the glow. */
+.desk main section:not(.overview) {
+  margin-top: 44px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+.desk main section:not(.overview) section {
+  margin-top: 16px;
+}
+.desk .section-heading {
+  margin: 0 0 16px;
+}
+.desk .tablist {
+  top: 0;
+  right: 0;
+  border: 1px solid var(--line);
+}
+.desk .tx-replay {
+  right: 0;
+  border: 1px solid var(--line);
+}
+.desk .tx-group-top {
+  margin: 0 0 12px;
+}
+/* account details is a card to match the figure card beside it: title inside, same padding,
+   and its rows sit at the foot so the two cards share a top and a bottom */
+.desk .account {
+  padding: 22px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.desk .account h2 {
+  margin: 0;
+}
+.desk .account h2 svg {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.desk .account dl {
+  margin-top: auto;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.desk .account dl > div:last-child {
+  padding-bottom: 0;
+}
+/* the hairline is the card's edge: no shadow as well */
+.desk .panel,
+.desk .record,
+.desk .empty,
+.desk .activity,
+.desk .tx-card,
+.desk .tx-earlier {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.desk .panel,
+.desk .record,
+.desk .empty {
+  padding: 20px;
+}
+/* the index keeps its band of glow above the text */
+.desk .desks .record {
+  padding: 54px 20px 22px;
+  background: var(--paper);
+}
+.desk .desks a:hover .record {
+  box-shadow: 0 0 0 1px var(--green);
+}
+@media (max-width: 720px) {
+  .desk main section:not(.overview) {
+    margin-top: 32px;
+    padding: 0;
+  }
+}

@@ -30,6 +30,8 @@ import { advanced, business, refusal } from "./terms";
 import { Transactions } from "./transactions";
 import { currentView, withView } from "./view";
 import "./views.css";
+import "./miden.css";
+import "./miden-clean.css";
 
 // With CREDIT_DESK set, this app is one role's desk and talks to that role's own backend. Without
 // it, the app serves every desk from the single backend that plays all roles.
