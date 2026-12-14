@@ -139,6 +139,9 @@ pub async fn bootstrap(
         net.claim("claims-fees", &mut actor, &[funding]).await?;
     }
 
+    // The wallet's store allows one instance. Unless the faucet's deployment takes this one,
+    // it is dropped below, before the issuer's backend opens the store again.
+    let mut actor = Some(actor);
     match role {
         Role::Originator => save(&state.join(NFT_FAUCET), account.to_hex().as_bytes())?,
         Role::Authority => {
@@ -150,6 +153,7 @@ pub async fn bootstrap(
             let path = state.join(STABLECOIN_FAUCET);
             if !path.try_exists()? {
                 let key = drex_atomic_ccb::cash::issuer_key_from_bytes(&fs::read(&key_path)?)?;
+                let actor = actor.take().context("the issuer's wallet is open")?;
                 let stablecoin = Stablecoin::deploy_faucet(&mut net, actor, key).await?;
                 save(&path, stablecoin.faucet_id.to_hex().as_bytes())?;
             }
@@ -177,14 +181,25 @@ pub async fn bootstrap(
         );
     }
     save(&state.join(PEER_FILE), &bytes)?;
+    drop(actor);
     drop(net);
 
     // The issuer mints the starting balances and leaves the notes' details in its outbox,
     // from where its backend delivers them. Each account holder claims its own.
     let done = state.join(STARTING_DONE);
-    if role == Role::Authority && !done.try_exists()? {
+    let funded = state.join(POOL_FUNDED);
+    let pool = directory.pool.filter(|_| starting.pool > 0);
+    let mints = role == Role::Authority && !done.try_exists()?;
+    let funds_pool = role == Role::Authority && pool.is_some() && !funded.try_exists()?;
+    // One backend serves both steps.
+    let mut backend = if mints || funds_pool {
         let mut backend = Backend::open(state, role, rpc).await?;
         backend.net.scope = "bootstrap".into();
+        Some(backend)
+    } else {
+        None
+    };
+    if mints && let Some(backend) = &mut backend {
         let amounts = [
             starting.creditor,
             starting.investor,
@@ -210,11 +225,9 @@ pub async fn bootstrap(
     // on in a note the network executes against the pool. Nobody else could: a minted note
     // names its target and nothing makes the network execute it. The serials are saved first,
     // so a second run derives the same notes and the journal finds what the first one sent.
-    let funded = state.join(POOL_FUNDED);
-    if role == Role::Authority
-        && starting.pool > 0
-        && !funded.try_exists()?
-        && let Some(pool) = directory.pool
+    if funds_pool
+        && let Some(pool) = pool
+        && let Some(backend) = &mut backend
     {
         let path = state.join(POOL_SERIALS);
         if !path.try_exists()? {
@@ -222,11 +235,9 @@ pub async fn bootstrap(
             save(&path, &serials.to_bytes())?;
         }
         let serials: [Word; 3] = decode_message(&fs::read(&path)?)?;
-        let mut backend = Backend::open(state, role, rpc).await?;
-        backend.net.scope = "bootstrap".into();
         // the provisioner hands out the directory before it has deployed the pool
         let waiting = tokio::time::Instant::now() + HANDOFF_TIMEOUT;
-        while backend.net.rpc().get_account_details(pool).await?.is_none() {
+        while backend.net.deployed(pool).await?.is_none() {
             ensure!(
                 tokio::time::Instant::now() < waiting,
                 "the lending pool was not deployed"
@@ -366,7 +377,7 @@ pub async fn provision(
 
     // Deploy the pool with the distributor's fee asset. Nobody holds a key for it: this is
     // the one transaction of a network account that a user submits.
-    if net.rpc().get_account_details(pool).await?.is_none() {
+    if net.deployed(pool).await?.is_none() {
         net.deploy_from_distributor("pool", pool_account).await?;
     }
     let deployed = PoolTerms::of(&net.public_account(pool).await?)?;

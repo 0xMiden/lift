@@ -795,7 +795,7 @@ impl Fund {
         let me = self.wallet.id();
         // Until the provisioner has deployed the pool it has no public state: the fund then
         // shows no pool, and everything else of it works.
-        let Some(account) = net.rpc().get_account_details(pool_id).await? else {
+        let Some(account) = net.deployed(pool_id).await? else {
             self.pool_state = None;
             self.tip = tip;
             return Ok(());

@@ -427,7 +427,7 @@ impl Authority {
             let (frozen, confiscated) = restricted_amounts(faucet, account)?;
             confiscated_total += confiscated.as_u64();
             // before its deployment the pool has no public state and holds nothing
-            let public_balance = match net.rpc().get_account_details(account).await? {
+            let public_balance = match net.deployed(account).await? {
                 Some(state) => Some(
                     state
                         .vault()

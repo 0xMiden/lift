@@ -683,6 +683,16 @@ impl Net {
         info.last_error.filter(|_| info.attempt_count > 0)
     }
 
+    /// The public state of an account, or `None` while the account is not on-chain. The node
+    /// answers a lookup of an unknown public account with an error, not with an empty result.
+    pub async fn deployed(&self, id: AccountId) -> Result<Option<Account>> {
+        match self.rpc().get_account_details(id).await {
+            Ok(account) => Ok(account),
+            Err(error) if error.to_string().contains("account not found") => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// The current public state of an account, from the node.
     pub async fn public_account(&self, id: AccountId) -> Result<Account> {
         self.rpc()
