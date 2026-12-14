@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { pledgeDefault } from "./terms";
 
 export function Refresh() {
   const router = useRouter();
@@ -150,5 +151,15 @@ export function Tabs({ tabs, label }) {
         {current.panel}
       </div>
     </div>
+  );
+}
+
+// The one thing a fund chooses when it borrows against a bond.
+export function PledgeAmount({ label, pool, loan }) {
+  return (
+    <label>
+      {label}
+      <input type="number" name="amount" min="1" max={pool.maxLoan} defaultValue={pledgeDefault(pool, loan)} required />
+    </label>
   );
 }

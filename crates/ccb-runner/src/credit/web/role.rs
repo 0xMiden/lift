@@ -54,7 +54,7 @@ use super::{
     StateQuery, StateSnapshot,
     authority::Authority,
     borrower::Borrower,
-    fund::Fund,
+    fund::{Fund, Side},
     messages::{Envelope, Message, Role},
     now,
     originator::Originator,
@@ -170,15 +170,12 @@ impl Backend {
                 Party::Originator(originator)
             }
             Role::Creditor | Role::Investor => {
-                let other = match role {
-                    Role::Creditor => Role::Investor,
-                    _ => Role::Creditor,
-                };
-                let fund = Fund::new(
+                let mut fund = Fund::new(
                     Wallet::new(role, actor, token),
                     directory.account(Role::Originator)?,
                 );
-                Party::Fund(fund.with_pool(directory.pool, other))
+                fund.pool = directory.pool;
+                Party::Fund(fund)
             }
             Role::Borrower => Party::Borrower(Borrower::new(Wallet::new(role, actor, token))),
             Role::Holder | Role::Recovery => Party::Holder(Wallet::new(role, actor, token)),
@@ -430,14 +427,14 @@ impl Backend {
                 fund.offer_sale(net, loan()?, target()?, amount).await?
             }
             (Party::Fund(fund), Action::BuyBond) => (fund.buy(net, loan()?).await?, vec![]),
-            (Party::Fund(fund), Action::PledgeBond) => {
-                fund.pledge(net, loan()?, amount, request.deadline).await?
-            }
-            (Party::Fund(fund), Action::RedeemBond | Action::BuyFromPool) => {
-                let done = fund
-                    .pay_pool(net, loan()?, amount, request.deadline, action.name())
-                    .await?;
-                (done, vec![])
+            (Party::Fund(fund), Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool) => {
+                let side = match action {
+                    Action::PledgeBond => Side::Pledge,
+                    _ => Side::Payment,
+                };
+                let terms = (amount, request.deadline);
+                fund.send_to_pool(net, loan()?, side, terms, action.name())
+                    .await?
             }
             (Party::Fund(fund), Action::CollectFromPool) => {
                 (fund.collect_from_pool(net, loan()?).await?, vec![])

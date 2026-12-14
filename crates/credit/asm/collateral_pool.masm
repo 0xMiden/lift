@@ -1,28 +1,13 @@
 # A lending pool that holds bonds as collateral and lets one go only by its rules.
 #
-# The pool is a public network account. Nobody holds a key for it: the network executes the
-# notes addressed to it, and its auth component admits only the note scripts on its allowlist
-# (`collateral_deposit.masm`, `collateral_release.masm`, and P2ID, which funds it). The account
-# has no procedure that moves an arbitrary asset out of its vault: it does not install the basic
-# wallet's `move_asset_to_note`. An asset leaves the vault only through the two procedures below.
+# The pool is a public network account without a key: the network executes the notes addressed
+# to it (`collateral_deposit.masm`, `collateral_release.masm`, and P2ID, which funds it). It does
+# not install the basic wallet's `move_asset_to_note`, so an asset leaves the vault only through
+# `lend` and `release`. Both read their arguments and assets from the note being consumed.
 #
-# The pool sets the terms, at its creation: the currency it lends, the faucet whose bonds it
-# takes, the term of a deal in blocks, its fee in basis points and the most it lends per bond.
-#
-# - `lend` takes a bond out of a deposit note and pays the loan the note asks for to the note's
-#   sender, in a public P2ID note. It records the deal under the bond: the depositor, the
-#   deadline (the transaction's reference block plus the term) and the redemption amount (the
-#   loan plus the fee).
-# - `release` takes a payment out of a release note and sends the bond to the note's sender in a
-#   public P2ID note. The payment must be at least the redemption amount. Before the deadline
-#   the sender must be the depositor. From the deadline on, anyone who pays takes the bond.
-#
-# Both procedures read their arguments and assets from the note being consumed. Every note the
-# pool creates is public: the network executes without an encryption seed, so it cannot seal a
-# private note of a token whose faucet attaches the note's details for its authority.
-#
-# The pool can also receive assets like a wallet (`receive_asset`), so that anyone can fund it
-# with the stablecoins it lends. A bond received that way has no deal and stays in the vault.
+# Every note the pool creates is public: the network executes without an encryption seed, so it
+# cannot seal a private note of a token whose faucet attaches the note's details for its
+# authority. A bond received through `receive_asset` has no deal and stays in the vault.
 #
 # Storage:
 # - DEALS_SLOT: map BOND_ASSET_ID => [depositor_suffix, depositor_prefix, deadline, redemption]
@@ -153,10 +138,8 @@ proc compute_fee_amount
 end
 
 #! Takes the bond out of the deposit note being consumed, records the deal and pays the loan to
-#! the note's sender in a public P2ID note.
-#!
-#! The pool sets the terms: the deadline is the transaction's reference block plus the pool's
-#! term, and the redemption amount is the loan plus the pool's fee on it.
+#! the note's sender in a public P2ID note. The deal's deadline is the transaction's reference
+#! block plus the pool's term, and its redemption amount the loan plus the pool's fee on it.
 #!
 #! Inputs:  [pad(16)]
 #! Outputs: [pad(16)]
@@ -283,8 +266,8 @@ pub proc lend
     # => []
 end
 
-#! Takes the payment out of the release note being consumed and sends the bond the note names,
-#! as the vault holds it, to the note's sender in a public P2ID note.
+#! Takes the payment out of the release note being consumed, closes the deal and sends the bond
+#! the note names, as the vault holds it, to the note's sender in a public P2ID note.
 #!
 #! Inputs:  [pad(16)]
 #! Outputs: [pad(16)]

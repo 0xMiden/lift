@@ -36,11 +36,9 @@ pub(super) struct PoolView {
     pub account: String,
     /// The stablecoins the pool holds and can lend.
     pub balance: u64,
-    /// How many blocks after a loan only the depositor can take the bond back.
+    /// The pool's terms, as [`drex_credit::pool::PoolTerms`] has them.
     pub term: u32,
-    /// The pool's fee on a loan, in basis points.
     pub fee: u16,
-    /// The most the pool lends against one bond.
     pub max_loan: u32,
     /// The block at which this was read.
     pub block: u32,
@@ -101,9 +99,6 @@ pub(super) struct BondView {
     /// Whether `account` is the lending pool, which is no role.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pool: bool,
-    /// Whether the note the bond is in goes to the lending pool, or comes from it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub to_pool: bool,
     /// The account a payment note names, if the originator knows such an account.
     pub to_account: Option<String>,
     pub to_role: Option<Role>,
@@ -228,7 +223,8 @@ impl PartyView {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CustomerView {
-    pub role: Role,
+    /// `None` for the lending pool, an account holder that is no role.
+    pub role: Option<Role>,
     pub account: String,
     pub public_balance: Option<u64>,
     pub blocked: bool,
@@ -237,20 +233,6 @@ pub(super) struct CustomerView {
     /// What the account holds by the issuer's ledger. `None` while the issuer does not decrypt.
     pub balance: Option<i64>,
     /// What is on its way to the account in notes it has not consumed.
-    pub in_transit: Option<u64>,
-}
-
-/// The lending pool as the stablecoin's issuer sees it: an account holder like any other, with
-/// a public balance, and no role.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PoolAccountView {
-    pub account: String,
-    pub public_balance: Option<u64>,
-    pub blocked: bool,
-    pub frozen: u64,
-    pub confiscated: u64,
-    pub balance: Option<i64>,
     pub in_transit: Option<u64>,
 }
 
@@ -334,9 +316,6 @@ pub(super) struct AuthorityView {
     pub faucet: String,
     pub supply: u64,
     pub customers: Vec<CustomerView>,
-    /// The lending pool, where the demo has one.
-    #[serde(skip)]
-    pub pool: Option<PoolAccountView>,
     pub others: Vec<OtherAccountView>,
     /// Confiscated and not yet re-minted.
     pub pending_remint: u64,
@@ -349,7 +328,7 @@ pub(super) struct AuthorityView {
 }
 
 impl AuthorityView {
-    pub fn customer(&self, role: Role) -> Option<&CustomerView> {
+    pub fn customer(&self, role: Option<Role>) -> Option<&CustomerView> {
         self.customers.iter().find(|customer| customer.role == role)
     }
 }

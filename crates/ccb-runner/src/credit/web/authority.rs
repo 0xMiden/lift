@@ -28,8 +28,8 @@ use super::{
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
     views::{
-        AuthorityView, CustomerView, MintedView, MovementView, OtherAccountView, PoolAccountView,
-        SyncView, TotalsView, TrackingView,
+        AuthorityView, CustomerView, MintedView, MovementView, OtherAccountView, SyncView,
+        TotalsView, TrackingView,
     },
     wallet::Done,
 };
@@ -396,49 +396,25 @@ impl Authority {
         let ledger = self.ledger.as_ref();
         let mut customers = Vec::new();
         let mut confiscated_total = 0;
-        for (role, account) in &self.customers {
-            let (frozen, confiscated) = restricted_amounts(faucet, *account)?;
-            confiscated_total += confiscated.as_u64();
-            let public_balance = match account.is_public() {
-                true => Some(
-                    net.public_account(*account)
-                        .await?
-                        .vault()
-                        .get_balance(self.stablecoin.asset_id())?
-                        .as_u64(),
-                ),
-                false => None,
-            };
-            customers.push(CustomerView {
-                role: *role,
-                account: account.to_hex(),
-                public_balance,
-                blocked: is_blocked(faucet, *account)?,
-                frozen: frozen.as_u64(),
-                confiscated: confiscated.as_u64(),
-                balance: ledger.map(|ledger| ledger.balance(*account, FUNGIBLE)),
-                in_transit: ledger.map(|ledger| ledger.in_transit_to(*account, FUNGIBLE)),
-            });
-        }
-
-        // The pool is a public account: its balance is on-chain, like the holder's.
-        let mut pool = None;
-        if let Some(account) = self.pool {
+        // the lending pool is an account holder like any other, and no role
+        let holders = self.customers.iter().map(|(role, id)| (Some(*role), *id));
+        for (role, account) in holders.chain(self.pool.map(|pool| (None, pool))) {
             let (frozen, confiscated) = restricted_amounts(faucet, account)?;
             confiscated_total += confiscated.as_u64();
-            // before its deployment the pool has no public state and holds nothing
-            let public_balance = match net.deployed(account).await? {
-                Some(state) => Some(
-                    state
-                        .vault()
-                        .get_balance(self.stablecoin.asset_id())?
-                        .as_u64(),
-                ),
+            let state = match (account.is_public(), role) {
+                (false, _) => None,
+                (true, Some(_)) => Some(net.public_account(account).await?),
+                // before its deployment the pool has no public state and holds nothing
+                (true, None) => net.deployed(account).await?,
+            };
+            let public_balance = match state {
+                Some(state) => Some(state.vault().get_balance(self.stablecoin.asset_id())?),
                 None => None,
             };
-            pool = Some(PoolAccountView {
+            customers.push(CustomerView {
+                role,
                 account: account.to_hex(),
-                public_balance,
+                public_balance: public_balance.map(|balance| balance.as_u64()),
                 blocked: is_blocked(faucet, account)?,
                 frozen: frozen.as_u64(),
                 confiscated: confiscated.as_u64(),
@@ -470,7 +446,6 @@ impl Authority {
             for customer in &customers {
                 named += customer.in_transit.unwrap_or(0);
             }
-            named += pool.as_ref().and_then(|pool| pool.in_transit).unwrap_or(0);
             named += others.iter().map(|other| other.in_transit).sum::<u64>();
             let (held, in_transit) = (ledger.held(FUNGIBLE), ledger.in_transit_amount(FUNGIBLE));
             totals = Some(TotalsView {
@@ -497,7 +472,6 @@ impl Authority {
             faucet: self.stablecoin.faucet_id.to_hex(),
             supply,
             customers,
-            pool,
             others,
             pending_remint: self.pending_remint,
             minted: self.minted.clone(),

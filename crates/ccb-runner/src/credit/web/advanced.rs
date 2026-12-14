@@ -267,7 +267,7 @@ mod tests {
             ..Snapshot::default()
         };
         snapshot.authority.customers.push(CustomerView {
-            role: Role::Holder,
+            role: Some(Role::Holder),
             account: String::new(),
             public_balance: Some(9_007_199_254_740_993),
             blocked: false,

@@ -1,7 +1,7 @@
 import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
-import { Step, Tabs } from "./controls";
+import { PledgeAmount, Step, Tabs } from "./controls";
 import { names } from "./parties";
-import { bondPlace, business, lasting, loanStatus, movement, percent, poolRefusal, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
+import { bondPlace, business, lasting, loanSteps, loanStatus, movement, percent, pledgeDefault, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
 import { withView } from "./view";
 
 // The desks in the business view: the same state and the same steps as the advanced pages in
@@ -109,83 +109,63 @@ const loanActions = {
   "accept-repayment": "Accept the repayment",
   "offer-sale": "Offer to the other fund",
   "buy-bond": "Buy the bond",
-  "pledge-bond": "Borrow against the CCB",
-  "redeem-bond": "Redeem the CCB",
-  "buy-from-pool": "Buy the CCB from the pool",
-  "collect-from-pool": "Receive from the lending pool",
+  // what the fund receives from the lending pool or takes back, by hand when it does not accept by itself
+  "collect-from-pool:loan": "Receive the loan",
+  "collect-from-pool:bond": "Receive the CCB",
+  "collect-from-pool:pledge": "Take the CCB back",
+  "collect-from-pool:payment": "Take the payment back",
 };
-
-// What the fund receives from the lending pool or takes back, for the button that does it by
-// hand when the account does not accept by itself.
-const poolNext = {
-  loan: "Receive the loan",
-  bond: "Receive the CCB",
-  pledge: "Take the CCB back",
-  payment: "Take the payment back",
-};
-// What the pool charges on top of a loan, as the pool works it out: rounded down.
-const poolFee = (pool, loan) => Math.floor((loan * (pool.fee ?? 0)) / 10_000);
-// The deadline of a pledged CCB, as time.
 const deadline = (deal) => (deal.deadlinePassed ? "passed" : within(deal.secondsLeft));
 
 // A CCB's passage through the lending pool, on a fund's loan.
 function PoolDeal({ deal, role }) {
   const other = names[role === "creditor" ? "investor" : "creditor"];
   const back = deal.returnsInSeconds == null ? "shortly" : within(deal.returnsInSeconds);
+  const pledged = deal.state === "pledged";
+  const hints = [
+    deal.state === "pledging" && "The lending pool lends by itself, usually within a minute or two.",
+    deal.state === "pledge-refused" && `${deal.reason} If the pool still does not lend, the CCB comes back to this fund ${back}.`,
+    pledged && deal.mine && deal.loanToClaim && "The loan is paid out and on its way to this fund.",
+    pledged && deal.mine && !deal.deadlinePassed && "Until the deadline only this fund can take the CCB back, for the loan and the fee.",
+    pledged && deal.mine && deal.deadlinePassed && `The deadline has passed: whoever pays the amount to redeem now gets the CCB, ${other} included.`,
+    pledged && !deal.mine && deal.deadlinePassed && "The deadline has passed: this fund can buy the CCB for the price at the pool.",
+    pledged && !deal.mine && !deal.deadlinePassed && `Until the deadline only ${other} can take the CCB back. After it this fund can buy the CCB.`,
+    deal.state === "paying" && "The lending pool hands the CCB over by itself, usually within a minute or two.",
+    deal.state === "payment-refused" && `${deal.reason} If the pool still does not accept the payment, it comes back to this fund ${back}.`,
+    deal.state === "released" && "The CCB is on its way to this fund.",
+  ];
   return (
     <div className="pool-deal">
       <dl className="details">
         <Fact label="Pledged to">{names.pool}</Fact>
         {!deal.mine && <Fact label="Pledged by">{other}</Fact>}
-        {deal.loan != null && <Fact label={deal.state === "pledged" ? "Loan received" : "Loan asked for"}>{units(deal.loan)}</Fact>}
+        {deal.loan != null && <Fact label={pledged ? "Loan received" : "Loan asked for"}>{units(deal.loan)}</Fact>}
         {deal.redemption != null && <Fact label={deal.mine ? "To redeem" : "Price at the pool"}>{units(deal.redemption)}</Fact>}
-        {deal.deadline != null && <Fact label={deal.mine ? "Redeem by" : "Can be bought"}>{deal.mine ? deadline(deal) : deal.deadlinePassed ? "now" : within(deal.secondsLeft)}</Fact>}
+        {deal.deadline != null && <Fact label={deal.mine ? "Redeem by" : "Can be bought"}>{!deal.mine && deal.deadlinePassed ? "now" : deadline(deal)}</Fact>}
       </dl>
-      {deal.state === "pledging" && <p className="hint">The lending pool lends by itself, usually within a minute or two.</p>}
-      {deal.state === "pledge-refused" && (
-        <p className="hint">
-          {poolRefusal(deal)} If the pool still does not lend, the CCB comes back to this fund {back}.
+      {hints.filter(Boolean).map((hint) => (
+        <p className="hint" key={hint}>
+          {hint}
         </p>
-      )}
-      {deal.state === "pledged" && deal.mine && deal.loanToClaim && <p className="hint">The loan is paid out and on its way to this fund.</p>}
-      {deal.state === "pledged" && deal.mine && !deal.deadlinePassed && (
-        <p className="hint">Until the deadline only this fund can take the CCB back, for the loan and the fee.</p>
-      )}
-      {deal.state === "pledged" && deal.deadlinePassed && (
-        <p className="hint">
-          The deadline has passed: {deal.mine ? `whoever pays the amount to redeem now gets the CCB, ${other} included` : "this fund can buy the CCB for the price at the pool"}.
-        </p>
-      )}
-      {deal.state === "pledged" && !deal.mine && !deal.deadlinePassed && (
-        <p className="hint">Until the deadline only {other} can take the CCB back. After it this fund can buy the CCB.</p>
-      )}
-      {deal.state === "paying" && <p className="hint">The lending pool hands the CCB over by itself, usually within a minute or two.</p>}
-      {deal.state === "payment-refused" && (
-        <p className="hint">
-          {poolRefusal(deal)} If the pool still does not accept the payment, it comes back to this fund {back}.
-        </p>
-      )}
-      {deal.state === "released" && <p className="hint">The CCB is on its way to this fund.</p>}
+      ))}
     </div>
   );
 }
 
 // What the fund reads before it borrows against a CCB: the pool's own terms, and what is public.
 function PoolTerms({ pool, loan }) {
-  const lent = Math.min(Math.floor((loan.principal * 80) / 100), pool.maxLoan);
-  const time = lasting(pool.blockSeconds == null ? null : pool.term * pool.blockSeconds);
+  const lent = pledgeDefault(pool, loan);
+  const fee = Math.floor((lent * pool.fee) / 10_000);
   return (
     <>
-      <label>
-        Loan amount
-        <input type="number" name="amount" min="1" max={pool.maxLoan} defaultValue={Math.max(1, lent)} required />
-      </label>
+      <PledgeAmount label="Loan amount" pool={pool} loan={loan} />
       <p className="hint pool-terms">
         The {names.pool.toLowerCase()} lends up to {units(pool.maxLoan)} against one CCB and has {units(pool.balance)}{" "}
-        to lend. Its fee is {percent(pool.fee)} of the loan: for {units(lent)} this fund pays back{" "}
-        {units(lent + poolFee(pool, lent))}. The fund has {time} to do so. After that, anyone who pays that amount gets
-        the CCB, and this fund keeps the loan. The pool has no operator: it follows fixed rules that nobody can change.
-        Unlike a sale between the funds, the pledge, the loan and the CCB’s return are publicly visible.
+        to lend. Its fee is {percent(pool.fee)} of the loan: for {units(lent)} this fund pays back {units(lent + fee)}.
+        The fund has {lasting(pool.blockSeconds == null ? null : pool.term * pool.blockSeconds)} to do so. After that,
+        anyone who pays that amount gets the CCB, and this fund keeps the loan. The pool has no operator: it follows
+        fixed rules that nobody can change. Unlike a sale between the funds, the pledge, the loan and the CCB’s return
+        are publicly visible.
       </p>
     </>
   );
@@ -243,9 +223,7 @@ export function BusinessStatus({ state, roles = [] }) {
 function Loan({ loan, role, kind, submit, automatic, pool }) {
   const sale = loan.sale;
   // an account that accepts payments by itself receives the loan without a click
-  const actions = loan.actions.filter(
-    (name) => !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)) && !(name === "pledge-bond" && !pool),
-  );
+  const actions = loanSteps(loan, automatic, pool);
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -302,13 +280,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
         <p className="hint">Incoming loan payments and bonds are claimed automatically.</p>
       )}
       {actions.map((name) => (
-        <Step
-          key={name}
-          submit={submit}
-          name={name}
-          label={name === "collect-from-pool" ? (poolNext[loan.pool?.next] ?? loanActions[name]) : loanActions[name]}
-          fields={{ loan: loan.id, actor: role }}
-        >
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? loanActions[name] ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
           {name === "offer-loan" && (
             <label>
               Fund
@@ -325,16 +297,12 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
             </label>
           )}
           {name === "pledge-bond" && <PoolTerms pool={pool} loan={loan} />}
-          {name === "redeem-bond" && (
+          {(name === "redeem-bond" || name === "buy-from-pool") && (
             <p className="hint pool-terms">
-              Pays the {names.pool.toLowerCase()} {units(loan.pool?.redemption)} stablecoins, the loan and its fee, and
-              takes the CCB back. The payment is publicly visible.
-            </p>
-          )}
-          {name === "buy-from-pool" && (
-            <p className="hint pool-terms">
-              Pays the {names.pool.toLowerCase()} {units(loan.pool?.redemption)} stablecoins. This fund then holds the
-              CCB and collects its repayment. The purchase is publicly visible.
+              Pays the {names.pool.toLowerCase()} {units(loan.pool?.redemption)} stablecoins
+              {name === "redeem-bond"
+                ? ", the loan and its fee, and takes the CCB back. The payment is publicly visible."
+                : ". This fund then holds the CCB and collects its repayment. The purchase is publicly visible."}
             </p>
           )}
         </Step>
@@ -559,8 +527,7 @@ function PublicAccount({ view, role, submit, label = "Stablecoin balance", title
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the issuer";
-  // the issuer's own account, from which it funds the lending pool
-  who[view.account] = "the issuer";
+  who[view.account] = "the issuer"; // its own account, from which it funds the lending pool
   const named = (account) => (account ? (who[account] ?? null) : null);
   const mint = action(view, "mint");
   const remint = action(view, "remint");
@@ -859,13 +826,9 @@ export function BusinessSyncNotice({ sync }) {
   );
 }
 
-// A desk's page under its heading, in the business view. `view` holds the roles this desk may
-// read, `split` says whether each role has a backend of its own, and `tabs` and `examples` are
-// the advanced page's.
 // The lending pool's desk: what anyone can read about it. Nobody operates the pool, so the desk
 // has nothing to press.
 function Pool({ view }) {
-  const time = lasting(view.termSeconds);
   const by = (deal) => names[deal.depositorRole] ?? "an outside account";
   return (
     <>
@@ -874,7 +837,7 @@ function Pool({ view }) {
         <Account title="The pool's terms">
           <Fact label="Lends at most">{units(view.maxLoan)} per CCB</Fact>
           <Fact label="Fee">{percent(view.fee)} of the loan</Fact>
-          <Fact label="Time to redeem">{time}</Fact>
+          <Fact label="Time to redeem">{lasting(view.termSeconds)}</Fact>
           <Fact label="Operator">None</Fact>
         </Account>
       </section>
@@ -927,32 +890,13 @@ function Pool({ view }) {
           <Empty Icon={FileText}>The pool holds no CCB</Empty>
         )}
       </section>
-      {view.closedDeals.length > 0 && (
-        <section aria-label="Earlier agreements">
-          <Heading>Earlier agreements</Heading>
-          <div className="activity">
-            {view.closedDeals.map((deal) => (
-              <div className="activity-row" key={deal.bond + deal.deadline}>
-                <span className="tile">
-                  <FileText size={18} />
-                </span>
-                <div>
-                  <h3>
-                    Pledged by {by(deal)} for {units(deal.redemption)} to redeem
-                  </h3>
-                  <span className="caption">
-                    {deal.deadlinePassed ? "Left the pool after its deadline" : "Left the pool before its deadline"}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </>
   );
 }
 
+// A desk's page under its heading, in the business view. `view` holds the roles this desk may
+// read, `split` says whether each role has a backend of its own, and `tabs` and `examples` are
+// the advanced page's.
 export default function BusinessDesk({ desk, state, view, sync, submit, query, split, tabs, examples, targets }) {
   return (
     <>

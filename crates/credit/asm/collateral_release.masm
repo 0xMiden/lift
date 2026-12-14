@@ -1,13 +1,8 @@
 # The note with which its sender pays a collateral pool for a bond (see `collateral_pool.masm`).
 #
-# The note holds the payment in the pool's currency. Its storage names the bond, the public P2ID
-# note in which the pool sends it to this note's sender, and the pool:
-#
-#   [BOND_ASSET_ID, RETURN_SERIAL_NUM, return_tag, pool_suffix, pool_prefix, reclaim_at]
-#
-# The pool accepts the note only if it pays at least the redemption amount of the bond's deal,
-# and before the deal's deadline only from the depositor. A note the pool refuses stays on the
-# chain: once the chain reaches reclaim_at, the sender can take the payment back.
+# The note holds the payment in the pool's currency. Its storage is that of a release note (see
+# `NUM_RELEASE_ITEMS`). A note the pool refuses stays on the chain: once the chain reaches
+# reclaim_at, the sender can take the payment back.
 
 use drex::credit::collateral_pool
 use {ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS, NUM_RELEASE_ITEMS, RECLAIM_AT_PTR,

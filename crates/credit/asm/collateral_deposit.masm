@@ -1,14 +1,8 @@
 # An offer to pledge a bond to a collateral pool (see `collateral_pool.masm`).
 #
-# The note holds the bond. Its storage names the loan the depositor asks for, the public P2ID
-# note in which the pool pays it to this note's sender, the loan's currency and the pool:
-#
-#   [loan, payback_tag, pool_suffix, pool_prefix, PAYBACK_SERIAL_NUM, CURRENCY_ASSET_ID,
-#    accept_by]
-#
-# The pool decides the deadline and the redemption amount, by its own terms. The last block
-# that can include a fill is accept_by. Once the chain reaches that height the sender can take
-# back the unfilled note.
+# The note holds the bond. Its storage is that of a deposit note (see `NUM_DEPOSIT_ITEMS`). The
+# last block that can include a fill is accept_by. Once the chain reaches that height the sender
+# can take back the unfilled note.
 
 use drex::credit::collateral_pool
 use {ACCEPT_BY_PTR, DEPOSIT_POOL_PREFIX_PTR, DEPOSIT_POOL_SUFFIX_PTR,

@@ -74,7 +74,6 @@ pub(super) struct PoolDirectory {
     pub stablecoin: String,
     /// The faucet whose bonds the pool takes: the originator's.
     pub collateral: String,
-    pub first_block: u32,
     pub funds: Vec<(Role, String)>,
 }
 
@@ -187,19 +186,9 @@ pub async fn bootstrap(
     // The issuer mints the starting balances and leaves the notes' details in its outbox,
     // from where its backend delivers them. Each account holder claims its own.
     let done = state.join(STARTING_DONE);
-    let funded = state.join(POOL_FUNDED);
-    let pool = directory.pool.filter(|_| starting.pool > 0);
-    let mints = role == Role::Authority && !done.try_exists()?;
-    let funds_pool = role == Role::Authority && pool.is_some() && !funded.try_exists()?;
-    // One backend serves both steps.
-    let mut backend = if mints || funds_pool {
+    if role == Role::Authority && !done.try_exists()? {
         let mut backend = Backend::open(state, role, rpc).await?;
         backend.net.scope = "bootstrap".into();
-        Some(backend)
-    } else {
-        None
-    };
-    if mints && let Some(backend) = &mut backend {
         let amounts = [
             starting.creditor,
             starting.investor,
@@ -222,13 +211,15 @@ pub async fn bootstrap(
         save(&done, &[])?;
     }
     // The issuer funds the lending pool: it mints to its own wallet and sends the stablecoins
-    // on in a note the network executes against the pool. Nobody else could: a minted note
-    // names its target and nothing makes the network execute it. The serials are saved first,
-    // so a second run derives the same notes and the journal finds what the first one sent.
-    if funds_pool
-        && let Some(pool) = pool
-        && let Some(backend) = &mut backend
+    // on in a note the network executes against the pool. The serials are saved first, so a
+    // second run derives the same notes and the journal finds what the first one sent.
+    let funded = state.join(POOL_FUNDED);
+    if role == Role::Authority
+        && let Some(pool) = directory.pool.filter(|_| starting.pool > 0)
+        && !funded.try_exists()?
     {
+        let mut backend = Backend::open(state, role, rpc).await?;
+        backend.net.scope = "bootstrap".into();
         let path = state.join(POOL_SERIALS);
         if !path.try_exists()? {
             let serials: [Word; 3] = [rand::random(), rand::random(), rand::random()];
@@ -365,7 +356,6 @@ pub async fn provision(
         pool: pool.to_hex(),
         stablecoin: stablecoin.to_hex(),
         collateral: terms.collateral_faucet_id.to_hex(),
-        first_block,
         funds,
     };
     private_dir(&enrollments.join("pool"))?;
@@ -378,7 +368,10 @@ pub async fn provision(
     // Deploy the pool with the distributor's fee asset. Nobody holds a key for it: this is
     // the one transaction of a network account that a user submits.
     if net.deployed(pool).await?.is_none() {
-        net.deploy_from_distributor("pool", pool_account).await?;
+        let mut distributor = net.distributor.take().context("distributor is in use")?;
+        net.deploy_network_account("pool", &mut distributor, pool_account)
+            .await?;
+        net.distributor = Some(distributor);
     }
     let deployed = PoolTerms::of(&net.public_account(pool).await?)?;
     ensure!(

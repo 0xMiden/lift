@@ -9,6 +9,7 @@
 //
 // Business wording is made from what a backend reports as structure, never from its prose: a
 // loan's `statusCode`, a finished step's `code`, `facts` and `shape`, an action's `reasonCode`.
+// The one exception is the `reason` of a lending pool's refusal, which a backend words for a desk.
 import { names } from "./parties";
 
 export const VIEWS = ["business", "advanced"];
@@ -34,39 +35,26 @@ export function reference(id) {
   return Number.isFinite(digits) ? `CCB-${String(digits % 1_000_000).padStart(6, "0")}` : "CCB";
 }
 
-// How long until something, from a number of seconds a backend worked out from the pace of the
-// ledger: "in about 4 minutes". Never a count of anything else.
-export function within(seconds) {
-  if (seconds == null) return "soon";
-  if (seconds <= 0) return "now";
-  if (seconds < 45) return "in under a minute";
-  const minutes = Math.round(seconds / 60);
-  return minutes === 1 ? "in about a minute" : `in about ${quantity.format(minutes)} minutes`;
-}
-// The same as a length of time: "about 4 minutes".
+// A length of time, from a number of seconds a backend worked out from the pace of the ledger:
+// "about 4 minutes". Never a count of anything else.
 export function lasting(seconds) {
   if (seconds == null) return "a few minutes";
   if (seconds < 45) return "under a minute";
   const minutes = Math.round(seconds / 60);
   return minutes === 1 ? "about a minute" : `about ${quantity.format(minutes)} minutes`;
 }
+// How long until something: "in about 4 minutes".
+export const within = (seconds) => (seconds == null ? "soon" : seconds <= 0 ? "now" : `in ${lasting(seconds)}`);
 // The pool's fee as a percentage, from basis points.
 export const percent = (basisPoints) => `${Number((basisPoints ?? 0) / 100)}%`;
 
-// Why the lending pool has not accepted a pledge or a payment, from the backend's `reasonCode`.
-const poolRefusals = {
-  "above-cap": "The lending pool lends less than this against one CCB.",
-  "before-deadline": "Until the deadline only the fund that pledged the CCB can take it back.",
-  underpaid: "The payment is less than the loan and the fee.",
-  "no-deal": "The lending pool no longer holds this CCB.",
-  "already-pledged": "The lending pool already holds this CCB.",
-  "not-accepted-collateral": "The lending pool takes only CCBs of this originator.",
-  "other-currency": "The lending pool lends in another currency.",
-  "account-blocked": "The stablecoin issuer has blocked the lending pool or this fund, so the pool cannot settle.",
-  "insufficient-available": "The lending pool has too little available to lend: part of what it holds is frozen or confiscated.",
-  other: "The lending pool could not settle this, for example because it has too little to lend.",
-};
-export const poolRefusal = (deal) => poolRefusals[deal?.reasonCode] ?? poolRefusals.other;
+// The steps a fund's loan shows: none that its account takes by itself, and no pledge without a pool.
+export const loanSteps = (loan, automatic, pool) =>
+  loan.actions.filter(
+    (name) => !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)) && !(name === "pledge-bond" && !pool),
+  );
+// The loan a pledge form proposes: 80% of the principal, within the pool's cap.
+export const pledgeDefault = (pool, loan) => Math.max(1, Math.min(Math.floor((loan.principal * 80) / 100), pool.maxLoan));
 
 // THE DESKS
 // ================================================================================================

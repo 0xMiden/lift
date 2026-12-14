@@ -1,18 +1,16 @@
 //! A lending pool that takes a bond as collateral and lets it go only by its rules.
 //!
-//! The pool is a public network account: nobody holds a key for it. The network executes the
-//! notes addressed to it, its auth component admits only the note scripts of this module (and
-//! P2ID, which funds it), and its rules are its code (`asm/collateral_pool.masm`). The account
-//! has no procedure that moves an arbitrary asset out of its vault. A bond leaves it only to
-//! its depositor for the loan and the fee before the deadline, and to whoever pays that amount
-//! from the deadline on.
+//! The pool is a public network account without a key: the network executes the notes addressed
+//! to it, and its rules are its code (`asm/collateral_pool.masm`). A bond leaves it only to its
+//! depositor for the loan and the fee before the deadline, and to whoever pays that amount from
+//! the deadline on.
 //!
-//! The pool sets the terms ([`PoolTerms`]), at its creation. Anyone funds it
-//! ([`funding_note`]). [`Pledge`] is what a depositor asks the pool for, and [`Release`] what a
-//! redemption or a purchase pays. Each derives its notes, as [`crate::sale::BondSale`] does for
-//! a sale. Every note of this module is public: a note addressed to a network account has to
-//! be, and the network executes without an encryption seed, so the pool cannot seal a private
-//! note of a token whose faucet attaches the note's details for its authority.
+//! The pool sets its terms ([`PoolTerms`]) at its creation, and anyone funds it
+//! ([`funding_note`]). [`Pledge`] and [`Release`] derive the notes of a deal, as
+//! [`crate::sale::BondSale`] does for a sale. Every note of this module is public: a note
+//! addressed to a network account has to be, and the network executes without an encryption
+//! seed, so the pool cannot seal a private note of a token whose faucet attaches the note's
+//! details for its authority.
 
 use std::sync::LazyLock;
 
@@ -24,8 +22,8 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, NonFungibleAsset};
 use miden_protocol::note::{
-    Note, NoteAssets, NoteAttachment, NoteAttachments, NoteRecipient, NoteScript, NoteScriptRoot,
-    NoteStorage, NoteTag, NoteType, PartialNoteMetadata,
+    Note, NoteAssets, NoteAttachment, NoteAttachments, NoteRecipient, NoteScript, NoteStorage,
+    NoteTag, NoteType, PartialNoteMetadata,
 };
 use miden_protocol::{Felt, Hasher, Word};
 use miden_standards::account::auth::AuthNetworkAccount;
@@ -75,16 +73,6 @@ static DEPOSIT_SCRIPT: LazyLock<NoteScript> =
 static RELEASE_SCRIPT: LazyLock<NoteScript> =
     LazyLock::new(|| note_script(include_str!("../asm/collateral_release.masm")));
 
-/// The root of the script of a [`Pledge::deposit_note`].
-pub fn deposit_script_root() -> NoteScriptRoot {
-    DEPOSIT_SCRIPT.root()
-}
-
-/// The root of the script of a [`Release::release_note`].
-pub fn release_script_root() -> NoteScriptRoot {
-    RELEASE_SCRIPT.root()
-}
-
 // THE POOL
 // ================================================================================================
 
@@ -115,19 +103,12 @@ impl PoolTerms {
         Ok(())
     }
 
-    /// The pool's fee on `loan`, rounded down, as `compute_fee_amount` computes it.
-    pub fn fee_amount(&self, loan: AssetAmount) -> Result<AssetAmount> {
-        let fee = u128::from(loan.as_u64()) * u128::from(self.fee) / u128::from(BASIS_POINTS);
-        Ok(AssetAmount::new(u64::try_from(fee)?)?)
-    }
-
-    /// What takes a bond out of the pool that it lent `loan` against: the loan and the fee.
+    /// What takes a bond out of the pool that it lent `loan` against: the loan and the fee,
+    /// rounded down as `compute_fee_amount` does.
     pub fn redemption(&self, loan: AssetAmount) -> Result<AssetAmount> {
-        let total = loan
-            .as_u64()
-            .checked_add(self.fee_amount(loan)?.as_u64())
-            .context("the redemption amount overflows")?;
-        Ok(AssetAmount::new(total)?)
+        let loan = u128::from(loan.as_u64());
+        let total = loan + loan * u128::from(self.fee) / u128::from(BASIS_POINTS);
+        Ok(AssetAmount::new(u64::try_from(total)?)?)
     }
 
     /// The pool's terms, from the account's public storage.
@@ -153,7 +134,7 @@ impl PoolTerms {
 /// The component that makes an account a collateral pool with these terms. The account needs
 /// an auth component and nothing else: with the basic wallet next to it, its assets could
 /// leave past the pool's rules.
-pub fn component(terms: PoolTerms) -> Result<AccountComponent> {
+fn component(terms: PoolTerms) -> Result<AccountComponent> {
     terms.validate()?;
     let code = CodeBuilder::default().compile_component_code(COMPONENT, POOL_CODE)?;
     let collateral = terms.collateral_faucet_id;
@@ -186,9 +167,7 @@ pub fn component(terms: PoolTerms) -> Result<AccountComponent> {
 /// A new pool: a public network account with the pool's component and no key.
 ///
 /// Its auth component admits deposit and release notes, P2ID notes, with which anyone funds the
-/// pool, and fee sponsorship notes. It prices all of them at zero in the chain's fee asset, so
-/// the pool pays the fees of the transactions the network executes against it out of its vault
-/// (see [`crate::faucets::create_stablecoin_faucet`] for why the account must be a network
+/// pool, and fee sponsorship notes, each priced at zero in the chain's fee asset (see [`crate::faucets::create_stablecoin_faucet`] for why the account must be a network
 /// account). The only transaction script it admits is the one the network attaches to set the
 /// expiration. It has no owner: nobody can change the allowlists or the fees.
 pub fn create_pool(
@@ -196,7 +175,7 @@ pub fn create_pool(
     terms: PoolTerms,
     fee_faucet_id: AccountId,
 ) -> Result<Account> {
-    let accepted = [deposit_script_root(), release_script_root()];
+    let accepted = [DEPOSIT_SCRIPT.root(), RELEASE_SCRIPT.root()];
     // `custom` installs neither the basic wallet nor the note that reconfigures the account
     let auth = AuthNetworkAccount::custom(
         accepted
@@ -297,10 +276,9 @@ fn payout(pool: AccountId, target: AccountId, asset: Asset, serial_number: Word)
     ))
 }
 
-/// The note with which `sender` gives `asset` to the pool, such as the stablecoins the pool
-/// lends: a public P2ID note with the pool as its network target, so that the network executes
-/// it. A P2ID note without that target stays on the chain, since nobody else can execute a
-/// transaction of the pool.
+/// The note with which `sender` gives `asset` to the pool, such as the stablecoins it lends: a
+/// public P2ID note with the pool as its network target. Without that target the note stays on
+/// the chain, since only the network executes a transaction of the pool.
 pub fn funding_note(
     sender: AccountId,
     pool: AccountId,

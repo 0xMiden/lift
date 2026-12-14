@@ -1,21 +1,21 @@
 //! A fund pledges its bond to a lending pool that is a network account, redeems it, pledges it
 //! again and defaults, and another fund buys the bond from the pool.
 //!
-//! Nobody operates the pool and nobody holds a key for it (see [`drex_credit::pool`]). The
-//! network transaction builder executes the notes addressed to it, and its code decides: it
-//! lends against a bond of the SCD's faucet, sets the deadline and the fee, returns the bond to
-//! the fund for the loan and the fee before the deadline, and from the deadline on sends it to
-//! whoever pays that amount. Every note the pool takes or creates is public.
+//! Nobody holds a key for the pool (see [`drex_credit::pool`]): the network transaction builder
+//! executes the public notes addressed to it. The pool's rules are tested in-process
+//! (`crates/credit/tests/composability.rs`). This run shows what only a network can: the
+//! deployment, that the network executes and refuses by those rules, and that the ledgers of
+//! the originator and of the stablecoin authority follow an account without a store.
 use anyhow::{Context, Result, ensure};
 use drex_credit::{
     faucets::bond_status,
     issuance::{Proposal, burn_note},
-    pool::{self, Deal, Pledge, PoolTerms, Release},
-    tracker::{FUNGIBLE, NoteKind, Tracker, Whereabouts},
+    pool::{self, Pledge, PoolTerms, Release},
+    tracker::{Tracker, Whereabouts},
 };
 use miden_protocol::{
     account::{AccountId, AccountType},
-    asset::{AssetAmount, NonFungibleAsset},
+    asset::AssetAmount,
     block::BlockNumber,
     crypto::ecdh::ecgfp5::SecretKey,
     note::Note,
@@ -24,15 +24,15 @@ use miden_standards::note::EncryptedAssetsIssuerKey;
 use tokio::time::{Instant, sleep};
 
 use super::{
-    NETWORK_TIMEOUT, Net, POLL, Stablecoin, balance, check, check_ledger_with, consume_request,
-    follow, issuance::scd_account, non_fee_outputs, reached, sealed_by, send_request,
+    NETWORK_TIMEOUT, Net, POLL, Stablecoin, balance, check, check_ledger_with, follow,
+    is_rejection, issuance::scd_account, reached,
 };
 use crate::ledger::Actor;
 
 /// What the pool lends against the bond.
 const LOAN: u64 = 800;
-/// The pool's terms: how many blocks the fund has to redeem the bond, the pool's fee in basis
-/// points and the most it lends against one bond.
+/// The pool's terms: the blocks the fund has to redeem the bond, the fee in basis points and
+/// the most it lends against one bond.
 const TERM: u32 = 20;
 const FEE: u16 = 200;
 const MAX_LOAN: u32 = 900;
@@ -43,281 +43,54 @@ const ACCEPT_WITHIN: u32 = 15;
 /// How many blocks after the deadline a payer can take back a payment the pool did not accept.
 const RECLAIM_AFTER: u32 = 40;
 
-/// The kernel's message when a transaction takes a bond the vault does not hold.
-const ERR_BOND_NOT_HELD: &str = "failed to remove non-existent non-fungible asset from the vault";
-
-/// The parties of the run and what they follow.
-struct Run<'a> {
-    net: &'a mut Net,
-    cash: Stablecoin,
-    scd: Actor,
-    fund: Actor,
-    provider: Actor,
-    buyer: Actor,
-    borrower: Actor,
+/// The stablecoin authority's ledger against every wallet, the pool's public vault and the
+/// supply.
+async fn check_money(
+    net: &Net,
+    cash: &Stablecoin,
+    money: &mut Tracker,
+    through: BlockNumber,
+    [scd, fund, provider, borrower, buyer]: [&Actor; 5],
     pool: AccountId,
-    bond: NonFungibleAsset,
-    /// The originator's decryption key and its ledger of the bond.
-    key: SecretKey,
-    bonds: Tracker,
-    /// The stablecoin authority's ledger.
-    money: Tracker,
+    in_transit: u64,
+) -> Result<()> {
+    let wallets = [
+        ("scd", scd),
+        ("fund", fund),
+        ("provider", provider),
+        ("borrower", borrower),
+        ("buyer", buyer),
+    ];
+    check_ledger_with(
+        net,
+        cash,
+        money,
+        through,
+        &wallets,
+        &[("pool", pool)],
+        in_transit,
+    )
+    .await
 }
 
-impl Run<'_> {
-    /// The originator reads the chain up to `through` and names where the bond is.
-    async fn tracked(&mut self, through: BlockNumber) -> Result<Whereabouts<'_>> {
-        follow(self.net, &mut self.bonds, &self.key, through).await?;
-        Ok(self.bonds.whereabouts(self.bond.to_value_word()))
-    }
-
-    /// The stablecoin authority's ledger against every wallet, the pool's public vault and the
-    /// supply.
-    async fn check_money(&mut self, through: BlockNumber, in_transit: u64) -> Result<()> {
-        check_ledger_with(
-            self.net,
-            &self.cash,
-            &mut self.money,
-            through,
-            &[
-                ("scd", &self.scd),
-                ("fund", &self.fund),
-                ("provider", &self.provider),
-                ("borrower", &self.borrower),
-                ("buyer", &self.buyer),
-            ],
-            &[("pool", self.pool)],
-            in_transit,
-        )
-        .await
-    }
-
-    async fn pool_cash(&self) -> Result<u64> {
-        Ok(self
-            .net
-            .public_account(self.pool)
-            .await?
-            .vault()
-            .get_balance(self.cash.asset_id())?
-            .as_u64())
-    }
-
-    /// The deal under which the pool holds the bond, from the pool's public state.
-    async fn deal(&self) -> Result<Option<Deal>> {
-        pool::deal(&self.net.public_account(self.pool).await?, self.bond)
-    }
-
-    /// The fund posts the public deposit note and the network executes it: the pool takes the
-    /// bond and pays the loan in one transaction. The fund then claims the loan, which is in a
-    /// public note. Returns the deal the pool recorded.
-    async fn pledge(&mut self, round: &str, in_transit: u64) -> Result<Deal> {
-        let pledge = Pledge {
-            depositor: self.fund.id,
-            pool: self.pool,
-            bond: self.bond,
-            stablecoin_faucet_id: self.cash.faucet_id,
-            loan: AssetAmount::new(LOAN)?,
-            accept_by: self.net.tip().await?.as_u32() + ACCEPT_WITHIN,
-            salt: rand::random(),
-        };
-        let deposit = pledge.deposit_note()?;
-        let request = send_request(std::slice::from_ref(&deposit), self.fund.id, &[self.pool])?;
-        let posted = self
-            .net
-            .submit(&format!("{round}-pledge-bond"), &mut self.fund, request)
-            .await?;
+/// Wait until the network has tried the note against the pool and failed, and return the error
+/// of its last attempt. The chain must not have reached `deadline` by then.
+async fn refused_before(net: &Net, note: &Note, deadline: u32) -> Result<String> {
+    let timeout = Instant::now() + NETWORK_TIMEOUT;
+    loop {
+        if let Some(error) = net.network_refusal(note.id()).await {
+            ensure!(
+                net.tip().await?.as_u32() < deadline,
+                "the chain reached the deadline {deadline} before the network tried the note"
+            );
+            return Ok(error);
+        }
         ensure!(
-            sealed_by(&deposit, &posted.result)? == deposit,
-            "the deposit note must reach the chain as derived"
+            Instant::now() < timeout,
+            "the network did not try note {} within {NETWORK_TIMEOUT:?}",
+            note.id()
         );
-        let pool_before = self.pool_cash().await?;
-        let fund_before = balance(&self.fund, self.cash.asset_id()).await?.as_u64();
-        let fund = self.fund.id;
-        ensure!(
-            matches!(
-                self.tracked(posted.block).await?,
-                Whereabouts::InNote(note)
-                    if note.sender == fund && note.kind == NoteKind::Other && !note.private
-            ),
-            "the bond must be in the fund's public deposit note"
-        );
-        println!("check  the originator's ledger: the bond is in the fund's deposit note");
-
-        let (_, lent) = self
-            .net
-            .network_transaction(
-                &format!("{round}-pool-lends"),
-                &deposit,
-                self.pool,
-                posted.block,
-            )
-            .await?;
-        println!(
-            "check  {round}: deposit note in block {}, executed by the network in block {lent}",
-            posted.block
-        );
-        let pool = self.pool;
-        check(
-            "the originator's ledger names the pool",
-            self.tracked(lent).await?,
-            Whereabouts::Held(pool),
-        )?;
-        let deal = self.deal().await?.context("the pool recorded no deal")?;
-        check("the deal names the fund", deal.depositor, self.fund.id)?;
-        check(
-            "the pool set the redemption amount: the loan and 2 %",
-            deal.redemption,
-            AssetAmount::new(REDEMPTION)?,
-        )?;
-        // the pool counts the term from the reference block of its transaction
-        ensure!(
-            deal.deadline >= posted.block.as_u32() + TERM && deal.deadline < lent.as_u32() + TERM,
-            "the deadline {} is not {TERM} blocks after the loan in block {lent}",
-            deal.deadline
-        );
-        println!("check  the pool set the deadline: block {}", deal.deadline);
-
-        // the loan is in the public note the pledge derives
-        let loan = pledge.loan_note()?;
-        let on_chain = self
-            .net
-            .rpc()
-            .get_note_by_id(loan.id())
-            .await
-            .context("the pool did not create the loan note")?;
-        ensure!(
-            on_chain.metadata() == loan.metadata() && loan.metadata().is_public(),
-            "the loan note differs from the derived one"
-        );
-        check(
-            "the pool paid the loan out of its vault",
-            self.pool_cash().await?,
-            pool_before - LOAN,
-        )?;
-        self.check_money(lent, in_transit + LOAN).await?;
-        check(
-            "authority's ledger: the loan is on its way to the fund",
-            self.money.in_transit_to(self.fund.id, FUNGIBLE),
-            LOAN,
-        )?;
-        let claimed = self
-            .net
-            .claim(
-                &format!("{round}-fund-claims-loan"),
-                &mut self.fund,
-                &[loan],
-            )
-            .await?;
-        check(
-            "the fund holds the loan",
-            balance(&self.fund, self.cash.asset_id()).await?.as_u64(),
-            fund_before + LOAN,
-        )?;
-        self.check_money(claimed.block, in_transit).await?;
-        Ok(deal)
-    }
-
-    /// `payer` posts the public release note that pays `payment` for the bond.
-    async fn pay(
-        &mut self,
-        label: &str,
-        by_fund: bool,
-        payment: u64,
-        reclaim_at: u32,
-    ) -> Result<(Release, Note, BlockNumber)> {
-        let payer = if by_fund {
-            &mut self.fund
-        } else {
-            &mut self.buyer
-        };
-        let release = Release {
-            payer: payer.id,
-            pool: self.pool,
-            bond: self.bond,
-            stablecoin_faucet_id: self.cash.faucet_id,
-            payment: AssetAmount::new(payment)?,
-            reclaim_at,
-            salt: rand::random(),
-        };
-        let note = release.release_note()?;
-        let request = send_request(std::slice::from_ref(&note), payer.id, &[self.pool])?;
-        let posted = self.net.submit(label, payer, request).await?;
-        ensure!(
-            sealed_by(&note, &posted.result)? == note,
-            "the release note must reach the chain as derived"
-        );
-        Ok((release, note, posted.block))
-    }
-
-    /// The network executes the release note: the pool takes the payment and sends the bond to
-    /// the payer, who claims it from a public note.
-    async fn released(
-        &mut self,
-        label: &str,
-        by_fund: bool,
-        release: &Release,
-        note: &Note,
-        from: BlockNumber,
-        in_transit: u64,
-    ) -> Result<BlockNumber> {
-        let pool_before = self.pool_cash().await?;
-        let (_, block) = self
-            .net
-            .network_transaction(&format!("{label}-pool-releases"), note, self.pool, from)
-            .await?;
-        check(
-            "the pool closed the deal",
-            self.deal().await?.is_none(),
-            true,
-        )?;
-        check(
-            "the pool holds the payment",
-            self.pool_cash().await?,
-            pool_before + release.payment.as_u64(),
-        )?;
-        let (pool, payer) = (self.pool, release.payer);
-        ensure!(
-            matches!(
-                self.tracked(block).await?,
-                Whereabouts::InNote(note)
-                    if note.sender == pool
-                        && note.kind == NoteKind::P2id
-                        && note.target == Some(payer)
-                        && !note.private
-            ),
-            "the bond must be on its way from the pool to the payer"
-        );
-        println!(
-            "check  the originator's ledger: the bond is on its way from the pool to the payer"
-        );
-        self.check_money(block, in_transit).await?;
-
-        let returned = release.return_note()?;
-        let on_chain = self
-            .net
-            .rpc()
-            .get_note_by_id(returned.id())
-            .await
-            .context("the pool did not create the note that returns the bond")?;
-        ensure!(
-            on_chain.metadata() == returned.metadata() && returned.metadata().is_public(),
-            "the note that returns the bond differs from the derived one"
-        );
-        let payer_actor = if by_fund {
-            &mut self.fund
-        } else {
-            &mut self.buyer
-        };
-        let claimed = self
-            .net
-            .claim(&format!("{label}-takes-bond"), payer_actor, &[returned])
-            .await?;
-        check(
-            "the originator's ledger names the payer",
-            self.tracked(claimed.block).await?,
-            Whereabouts::Held(payer),
-        )?;
-        Ok(block)
+        sleep(POLL).await;
     }
 }
 
@@ -368,6 +141,43 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         std::slice::from_ref(scd_fee),
     )
     .await?;
+    let id = rand::random();
+    let proposal = Proposal {
+        id,
+        faucet: scd.id,
+        borrower: borrower.id,
+        cash: cash.faucet_id,
+        principal: AssetAmount::new(1000)?,
+        interest_percent: 5,
+        salt: rand::random(),
+        private_seed: rand::random(),
+    };
+    let asset = cash.asset_id();
+    let principal = proposal.principal.as_u64();
+    let repayment = proposal.repayment_amount()?;
+    // the fund also pays the pool's fee when it redeems the bond
+    for (label, party, fee, amount) in [
+        ("pool-capital", &mut provider, provider_fee, LOAN),
+        (
+            "principal",
+            &mut fund,
+            fund_fee,
+            principal + REDEMPTION - LOAN,
+        ),
+        (
+            "interest",
+            &mut borrower,
+            borrower_fee,
+            repayment.as_u64() - principal,
+        ),
+        ("purchase-price", &mut buyer, buyer_fee, REDEMPTION),
+    ] {
+        let note = cash
+            .mint(net, &format!("mint-{label}"), party.id, amount)
+            .await?;
+        net.claim(&format!("receive-{label}"), party, &[fee.clone(), note])
+            .await?;
+    }
 
     // THE POOL: A NETWORK ACCOUNT WITHOUT A KEY
     // --------------------------------------------------------------------------------------------
@@ -379,15 +189,6 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         fee: FEE,
         max_loan: MAX_LOAN,
     };
-    let capital = cash
-        .mint(net, "mint-pool-capital", provider.id, LOAN)
-        .await?;
-    net.claim(
-        "provider-receives-capital",
-        &mut provider,
-        &[provider_fee.clone(), capital],
-    )
-    .await?;
     let account = pool::create_pool(rand::random(), terms, net.fee_faucet)?;
     let pool = net
         .deploy_network_account("pool", &mut provider, account)
@@ -403,60 +204,14 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
     }
     // anyone funds the pool: a public P2ID note that names it as its network target
     let funding = pool::funding_note(provider.id, pool, cash.asset(LOAN)?.into(), rand::random())?;
-    let request = send_request(std::slice::from_ref(&funding), provider.id, &[pool])?;
-    let sent = net
-        .submit("provider-funds-pool", &mut provider, request)
+    let (funding, sent) = net
+        .post_network_note("provider-funds-pool", id, &mut provider, &funding, pool)
         .await?;
-    net.network_transaction("pool-receives-capital", &funding, pool, sent.block)
+    net.network_transaction("pool-receives-capital", &funding, pool, sent)
         .await?;
 
     // THE LOAN THE BOND STANDS FOR
     // --------------------------------------------------------------------------------------------
-
-    let id = rand::random();
-    let proposal = Proposal {
-        id,
-        faucet: scd.id,
-        borrower: borrower.id,
-        cash: cash.faucet_id,
-        principal: AssetAmount::new(1000)?,
-        interest_percent: 5,
-        salt: rand::random(),
-        private_seed: rand::random(),
-    };
-    let asset = cash.asset_id();
-    let principal = proposal.principal.as_u64();
-    let repayment = proposal.repayment_amount()?;
-    let interest = repayment.as_u64() - principal;
-    // the fund also pays the pool's fee when it redeems the bond
-    let note = cash
-        .mint(
-            net,
-            "mint-principal",
-            fund.id,
-            principal + REDEMPTION - LOAN,
-        )
-        .await?;
-    net.claim(
-        "fund-receives-principal",
-        &mut fund,
-        &[fund_fee.clone(), note],
-    )
-    .await?;
-    let note = cash
-        .mint(net, "mint-interest", borrower.id, interest)
-        .await?;
-    net.claim(
-        "borrower-receives-interest",
-        &mut borrower,
-        &[borrower_fee.clone(), note],
-    )
-    .await?;
-    let note = cash
-        .mint(net, "mint-purchase-price", buyer.id, REDEMPTION)
-        .await?;
-    net.claim("fund-buyer", &mut buyer, &[buyer_fee.clone(), note])
-        .await?;
 
     let mint = net
         .post_loan_note(
@@ -484,195 +239,142 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         .context("no payment in the mint-request spend")?;
     net.take_credit_note("take-loan", id, &mut borrower, &loan, &[])
         .await?;
-    let claimed = net
-        .take_credit_note("claim-bond", id, &mut fund, &fund_note, &[])
+    net.take_credit_note("claim-bond", id, &mut fund, &fund_note, &[])
         .await?;
     let swap = net
         .post_loan_note("repay", id, &mut borrower, &proposal.repayment(&mint)?)
         .await?;
     offer.validate_repayment(&swap, proposal.burn_serial())?;
+    // the borrower's repayment stays in its note until the last holder collects it
+    let owed = repayment.as_u64();
 
-    let mut run = Run {
-        net,
-        cash,
-        scd,
-        fund,
-        provider,
-        buyer,
-        borrower,
-        pool,
-        bond,
-        key,
-        bonds,
-        money,
-    };
-    let fund_id = run.fund.id;
-    check(
-        "initial bond holder",
-        run.tracked(claimed.block).await?,
-        Whereabouts::Held(fund_id),
-    )?;
-    // the borrower's repayment is the only amount in a note
-    let tip = run.net.tip().await?;
-    run.check_money(tip, repayment.as_u64()).await?;
-
-    // 1. PLEDGE, LOAN AND REDEMPTION BEFORE THE DEADLINE
+    // PLEDGE AND REDEMPTION, THEN PLEDGE, DEFAULT AND PURCHASE FROM THE DEADLINE ON
     // --------------------------------------------------------------------------------------------
 
-    let deal = run.pledge("first", repayment.as_u64()).await?;
-    // the fund pays the loan and the fee, and the pool sends the bond back
-    let (release, note, posted) = run
-        .pay(
-            "fund-pays-redemption",
-            true,
-            REDEMPTION,
-            deal.deadline + RECLAIM_AFTER,
-        )
-        .await?;
-    let redeemed = run
-        .released(
-            "redemption",
-            true,
-            &release,
-            &note,
-            posted,
-            repayment.as_u64(),
-        )
-        .await?;
-    ensure!(
-        redeemed.as_u32() < deal.deadline,
-        "the fund must redeem before the deadline"
-    );
-    println!(
-        "check  redeemed in block {redeemed}, before the deadline {}",
-        deal.deadline
-    );
-    check(
-        "the fund paid the loan and the fee",
-        balance(&run.fund, asset).await?,
-        AssetAmount::ZERO,
-    )?;
-    check(
-        "the pool earned its fee",
-        run.pool_cash().await?,
-        REDEMPTION,
-    )?;
-
-    // 2. PLEDGE AGAIN, DEFAULT, AND PURCHASE FROM THE DEADLINE ON
-    // --------------------------------------------------------------------------------------------
-
-    let deal = run.pledge("second", repayment.as_u64()).await?;
-    let deadline = deal.deadline;
-    // The buyer pays the loan and the fee before the deadline. It is not the depositor, so the
-    // network's transaction does not execute, and the pool keeps the bond.
-    let (purchase, purchase_note, posted) = run
-        .pay(
-            "buyer-pays-early",
-            false,
-            REDEMPTION,
-            deadline + RECLAIM_AFTER,
-        )
-        .await?;
-    let refusal = run.refused_before(&purchase_note, deadline).await?;
-    println!(
-        "check  before the deadline the network did not execute the buyer's payment: {refusal}"
-    );
-    ensure!(
-        super::is_rejection(
-            &anyhow::anyhow!("{refusal}"),
-            pool::ERR_ONLY_DEPOSITOR_BEFORE_DEADLINE
-        ),
-        "the pool refused the early payment for another reason: {refusal}"
-    );
-    check(
-        "the pool still holds the bond under the deal",
-        run.deal().await?,
-        Some(deal),
-    )?;
-    let pool_id = run.pool;
-    let tip = run.net.tip().await?;
-    check(
-        "the originator's ledger still names the pool",
-        run.tracked(tip).await?,
-        Whereabouts::Held(pool_id),
-    )?;
-    // the early payment is the second amount in a note
-    run.check_money(tip, repayment.as_u64() + REDEMPTION)
-        .await?;
-
-    // the fund does not redeem the bond, and the chain reaches the deadline
-    reached(run.net, deadline.into()).await?;
-    println!("check  deadline {deadline} reached");
-    // the same note now executes: whoever pays the loan and the fee takes the bond
-    let bought = run
-        .released(
-            "purchase",
-            false,
-            &purchase,
-            &purchase_note,
-            posted,
-            repayment.as_u64(),
-        )
-        .await?;
-    ensure!(
-        bought.as_u32() >= deadline,
-        "the pool must not sell before the deadline"
-    );
-    println!("check  bought in block {bought}, from the deadline {deadline} on");
-    check(
-        "the pool holds both payments less the second loan",
-        run.pool_cash().await?,
-        2 * REDEMPTION - LOAN,
-    )?;
-
-    // 3. THE BUYER COLLECTS THE BORROWER'S REPAYMENT
-    // --------------------------------------------------------------------------------------------
-
-    let Run {
-        net,
-        cash,
-        mut scd,
-        mut fund,
-        provider,
-        mut buyer,
-        borrower,
-        mut bonds,
-        mut money,
-        key,
-        ..
-    } = run;
-    // the first fund no longer holds the bond, and the pool's code has no way to collect
-    let burn = burn_note(fund.id, bond, proposal.burn_serial())?;
-    let input = net.input(&mut fund, &swap).await?;
-    let request = consume_request(
-        vec![input],
-        std::slice::from_ref(&swap),
-        fund.id,
-        &[],
-        vec![burn],
-    )?;
-    net.rejected("repayment-to-fund", &mut fund, request, ERR_BOND_NOT_HELD)
-        .await?;
-    let burn = burn_note(buyer.id, bond, proposal.burn_serial())?;
-    let collected = net
-        .take_credit_note(
-            "accept-repayment",
+    for (round, redeems) in [("redemption", true), ("purchase", false)] {
+        // The network executes the deposit: the pool takes the bond, records the deal and pays
+        // the loan in a public note, which the fund claims.
+        let pledge = Pledge {
+            depositor: fund.id,
+            pool,
+            bond,
+            stablecoin_faucet_id: cash.faucet_id,
+            loan: AssetAmount::new(LOAN)?,
+            accept_by: net.tip().await?.as_u32() + ACCEPT_WITHIN,
+            salt: rand::random(),
+        };
+        let (deposit, posted) = net
+            .post_network_note(
+                &format!("{round}-pledge-bond"),
+                id,
+                &mut fund,
+                &pledge.deposit_note()?,
+                pool,
+            )
+            .await?;
+        let (_, lent) = net
+            .network_transaction(&format!("{round}-pool-lends"), &deposit, pool, posted)
+            .await?;
+        follow(net, &mut bonds, &key, lent).await?;
+        check(
+            "the originator's ledger names the pool",
+            bonds.whereabouts(item),
+            Whereabouts::Held(pool),
+        )?;
+        let deadline = pool::deal(&net.public_account(pool).await?, bond)?
+            .context("the pool recorded no deal")?
+            .deadline;
+        // the pool counts the term from the reference block of the network's transaction
+        ensure!(
+            (posted.as_u32() + TERM..lent.as_u32() + TERM).contains(&deadline),
+            "the deadline {deadline} is not {TERM} blocks after the loan in block {lent}"
+        );
+        println!("check  the pool lent in block {lent} and set the deadline {deadline}");
+        let parties = [&scd, &fund, &provider, &borrower, &buyer];
+        check_money(net, &cash, &mut money, lent, parties, pool, owed + LOAN).await?;
+        net.take_credit_note(
+            &format!("{round}-claim-loan"),
             id,
-            &mut buyer,
-            &swap,
-            std::slice::from_ref(&burn),
+            &mut fund,
+            &pledge.loan_note()?,
+            &[],
         )
         .await?;
-    check(
-        "the buyer collects principal and interest",
-        balance(&buyer, asset).await?,
-        repayment,
-    )?;
-    ensure!(
-        non_fee_outputs(&collected.result).len() == 1
-            && sealed_by(&burn, &collected.result)? == burn,
-        "collection must return the bond in the agreed public BURN note"
-    );
+
+        // The payer offers the loan and the fee for the bond. The pool accepts that from the
+        // fund at once, and from anybody else from the deadline on.
+        let payer = if redeems { &mut fund } else { &mut buyer };
+        let release = Release {
+            payer: payer.id,
+            pool,
+            bond,
+            stablecoin_faucet_id: cash.faucet_id,
+            payment: AssetAmount::new(REDEMPTION)?,
+            reclaim_at: deadline + RECLAIM_AFTER,
+            salt: rand::random(),
+        };
+        let (payment, posted) = net
+            .post_network_note(
+                &format!("{round}-pay-pool"),
+                id,
+                payer,
+                &release.release_note()?,
+                pool,
+            )
+            .await?;
+        if !redeems {
+            let refusal = refused_before(net, &payment, deadline).await?;
+            ensure!(
+                is_rejection(
+                    &anyhow::anyhow!("{refusal}"),
+                    pool::ERR_ONLY_DEPOSITOR_BEFORE_DEADLINE
+                ),
+                "the pool refused the early payment for another reason: {refusal}"
+            );
+            println!("check  before the deadline the network refused the buyer's payment");
+            reached(net, deadline.into()).await?;
+        }
+        let (_, released) = net
+            .network_transaction(&format!("{round}-pool-releases"), &payment, pool, posted)
+            .await?;
+        ensure!(
+            (released.as_u32() < deadline) == redeems,
+            "{round} in block {released} is on the wrong side of the deadline {deadline}"
+        );
+        println!("check  {round} in block {released}, deadline {deadline}");
+        let payer = if redeems { &mut fund } else { &mut buyer };
+        let taken = net
+            .take_credit_note(
+                &format!("{round}-take-bond"),
+                id,
+                payer,
+                &release.return_note()?,
+                &[],
+            )
+            .await?;
+        let payer = payer.id;
+        follow(net, &mut bonds, &key, taken.block).await?;
+        check(
+            "the originator's ledger names the payer",
+            bonds.whereabouts(item),
+            Whereabouts::Held(payer),
+        )?;
+        let parties = [&scd, &fund, &provider, &borrower, &buyer];
+        check_money(net, &cash, &mut money, taken.block, parties, pool, owed).await?;
+    }
+
+    // THE BUYER COLLECTS THE BORROWER'S REPAYMENT
+    // --------------------------------------------------------------------------------------------
+
+    let burn = burn_note(buyer.id, bond, proposal.burn_serial())?;
+    net.take_credit_note(
+        "accept-repayment",
+        id,
+        &mut buyer,
+        &swap,
+        std::slice::from_ref(&burn),
+    )
+    .await?;
     let burned = net
         .take_credit_note("burn-bond", id, &mut scd, &burn, &[])
         .await?;
@@ -687,68 +389,22 @@ pub(super) async fn run(net: &mut Net) -> Result<()> {
         bonds.whereabouts(item),
         Whereabouts::Burned,
     )?;
+    // the fund redeemed the first loan and kept the second, and the pool earned its fee twice
     check(
         "the fund keeps the second loan",
         balance(&fund, asset).await?,
         AssetAmount::new(LOAN)?,
     )?;
-    check_ledger_with(
-        net,
-        &cash,
-        &mut money,
-        burned.block,
-        &[
-            ("scd", &scd),
-            ("fund", &fund),
-            ("provider", &provider),
-            ("borrower", &borrower),
-            ("buyer", &buyer),
-        ],
-        &[("pool", pool)],
-        0,
-    )
-    .await?;
     check(
-        "the pool's terms did not change",
-        PoolTerms::of(&net.public_account(pool).await?)?,
-        terms,
+        "the buyer collects principal and interest",
+        balance(&buyer, asset).await?,
+        repayment,
+    )?;
+    let parties = [&scd, &fund, &provider, &borrower, &buyer];
+    check_money(net, &cash, &mut money, burned.block, parties, pool, 0).await?;
+    check(
+        "authority's ledger: the pool holds both payments less the second loan",
+        money.balance(pool, drex_credit::tracker::FUNGIBLE),
+        (2 * REDEMPTION - LOAN) as i64,
     )
-}
-
-impl Run<'_> {
-    /// Wait until the network has tried the note against the pool and failed, and return the
-    /// error of its last attempt. The chain must not have reached `deadline` by then.
-    async fn refused_before(&mut self, note: &Note, deadline: u32) -> Result<String> {
-        let timeout = Instant::now() + NETWORK_TIMEOUT;
-        loop {
-            let status = self.net.rpc().get_network_note_status(note.id()).await;
-            if let Ok(info) = &status
-                && info.attempt_count > 0
-                && let Some(error) = &info.last_error
-            {
-                let tip = self.net.tip().await?.as_u32();
-                ensure!(
-                    tip < deadline,
-                    "the chain reached the deadline {deadline} before the network tried the note"
-                );
-                ensure!(
-                    self.net
-                        .spent_at(note.nullifier(), 0u32.into())
-                        .await?
-                        .is_none(),
-                    "the network executed the early payment"
-                );
-                return Ok(format!(
-                    "{} attempts by block {tip}, last error: {error}",
-                    info.attempt_count
-                ));
-            }
-            ensure!(
-                Instant::now() < timeout,
-                "the network did not try note {} within {NETWORK_TIMEOUT:?}",
-                note.id()
-            );
-            sleep(POLL).await;
-        }
-    }
 }

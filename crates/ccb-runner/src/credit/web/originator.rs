@@ -427,7 +427,6 @@ impl Originator {
                 BondView {
                     to_account: to.map(|account| account.to_hex()),
                     to_role: to.and_then(|account| self.role_of(account)),
-                    to_pool,
                     ..of(state, note.sender, Some(note.created))
                 }
             }

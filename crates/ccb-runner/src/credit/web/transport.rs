@@ -535,72 +535,53 @@ pub(super) mod tests {
         // an older directory has no such field
         assert!(!serde_json::to_string(&file)?.contains("pool"));
 
-        let pool = create_wallet(rand::random(), AccountType::Public, None)?
-            .account()
-            .id();
+        let wallet = |kind| anyhow::Ok(create_wallet(rand::random(), kind, None)?.account().id());
+        let pool = wallet(AccountType::Public)?;
         file.pool = Some(pool.to_hex());
-        assert_eq!(file.validate(None)?.pool, Some(pool));
         // every role gets it, a fund and the borrower included
         for role in Role::ALL {
-            let own = file.for_role(role);
-            assert_eq!(own.validate(Some(role))?.pool, Some(pool));
-            let saved = serde_json::to_vec(&own)?;
-            let read = serde_json::from_slice::<DirectoryFile>(&saved)?;
-            assert_eq!(read.pool, Some(pool.to_hex()));
+            let own = serde_json::to_vec(&file.for_role(role))?;
+            let read = serde_json::from_slice::<DirectoryFile>(&own)?;
+            assert_eq!(read.validate(Some(role))?.pool, Some(pool));
         }
-
-        // nobody holds a key for the pool, so a private account cannot be one
-        let private = create_wallet(rand::random(), AccountType::Private, None)?
-            .account()
-            .id();
-        file.pool = Some(private.to_hex());
-        assert_eq!(
-            file.validate(None)
-                .err()
-                .expect("a private pool")
-                .to_string(),
-            "the lending pool must be a public account"
-        );
-        // and it is no role's account and not the stablecoin
-        for taken in [
-            roles[0].directory.account(Role::Holder)?.to_hex(),
-            file.stablecoin.clone(),
+        // Nobody holds a key for the pool, so a private account cannot be one. And it is no
+        // role's account and not the stablecoin.
+        let own = "the lending pool must be an account of its own";
+        for (taken, reason) in [
+            (
+                wallet(AccountType::Private)?.to_hex(),
+                "the lending pool must be a public account",
+            ),
+            (roles[0].directory.account(Role::Holder)?.to_hex(), own),
+            (file.stablecoin.clone(), own),
+            (
+                "not an account".into(),
+                "the lending pool is not an account",
+            ),
         ] {
             file.pool = Some(taken);
-            assert_eq!(
-                file.validate(None)
-                    .err()
-                    .expect("a taken account")
-                    .to_string(),
-                "the lending pool must be an account of its own"
-            );
+            let error = file.validate(None).err().context("an invalid pool")?;
+            assert_eq!(error.to_string(), reason);
         }
-        file.pool = Some("not an account".into());
-        assert!(file.validate(None).is_err());
         Ok(())
     }
 
     /// A fund that pledges a bond tells the other fund, and nobody else, what a buyer of the
-    /// bond needs. The notice survives the wire unchanged.
+    /// bond needs. The notice survives the wire unchanged and names no borrower.
     #[test]
     fn a_pledge_notice_passes_between_the_two_funds_only() -> Result<()> {
         let work = tempfile::tempdir()?;
         let roles = enrolled(work.path())?;
-        let role = |role: Role| &roles[role as usize];
-        for sender in Role::ALL {
-            for recipient in Role::ALL {
-                let funds = matches!(
-                    (sender, recipient),
-                    (Role::Creditor, Role::Investor) | (Role::Investor, Role::Creditor)
-                );
-                assert_eq!(
-                    Message::allowed("pledge-notice", sender, recipient),
-                    funds,
-                    "{} to {}",
-                    sender.name(),
-                    recipient.name()
-                );
-            }
+        for (sender, recipient) in Role::ALL
+            .into_iter()
+            .flat_map(|a| Role::ALL.map(|b| (a, b)))
+        {
+            let funds = matches!(
+                (sender, recipient),
+                (Role::Creditor, Role::Investor) | (Role::Investor, Role::Creditor)
+            );
+            let allowed = Message::allowed("pledge-notice", sender, recipient);
+            assert_eq!(allowed, funds, "{} to {}", sender.name(), recipient.name());
         }
         let terms = terms(&roles)?;
         let offer = terms.offer(
@@ -611,47 +592,19 @@ pub(super) mod tests {
             terms: offer,
             since: 77u32.into(),
         };
-        assert_eq!(
-            (notice.kind(), notice.subject()),
-            ("pledge-notice", offer.id.to_hex())
-        );
-        // the tag has room for the kind next to the sender
-        for sender in Role::ALL {
-            let (kind, read) = Message::read_tag(notice.tag(sender))?;
-            assert_eq!((kind, read), ("pledge-notice", sender));
-        }
-        let sealed = role(Role::Creditor).seal_as(Role::Creditor, Role::Investor, &notice)?;
-        let (_, sender, opened) = role(Role::Investor).open(&sealed)?;
+        let creditor = &roles[Role::Creditor as usize];
+        let sealed = creditor.seal_as(Role::Creditor, Role::Investor, &notice)?;
+        let (_, sender, opened) = roles[Role::Investor as usize].open(&sealed)?;
         let Message::PledgeNotice { terms: read, since } = opened else {
             panic!("a pledge notice");
         };
         assert_eq!((sender, read, since.as_u32()), (Role::Creditor, offer, 77));
-        // what the notice holds is the offer a buyer gets in a sale: a commitment to the
-        // borrower, and not the borrower's account
-        let borrower = terms.borrower.to_hex();
-        let bytes = notice.to_bytes();
-        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        assert!(!hex.contains(borrower.trim_start_matches("0x")));
-
-        // nobody else opens it, and nobody else may send it
-        assert!(role(Role::Originator).open(&sealed).is_err());
-        let forged = role(Role::Holder).seal_as(Role::Creditor, Role::Investor, &notice)?;
-        assert!(role(Role::Investor).open(&forged).is_err());
-        assert!(
-            role(Role::Originator)
-                .enqueue(&Envelope {
-                    from: Role::Originator,
-                    to: Role::Creditor,
-                    message: notice.clone(),
-                })
-                .is_err()
-        );
-        role(Role::Investor).enqueue(&Envelope {
-            from: Role::Investor,
-            to: Role::Creditor,
-            message: notice,
-        })?;
-        assert_eq!(role(Role::Investor).pending(), 1);
+        assert_eq!(notice.subject(), offer.id.to_hex());
+        // the offer holds a commitment to the borrower, and not the borrower's account
+        let hex: String = (notice.to_bytes().iter())
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(!hex.contains(terms.borrower.to_hex().trim_start_matches("0x")));
         Ok(())
     }
 

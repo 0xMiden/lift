@@ -8,7 +8,7 @@
 //! funds it, and `serve-pool` serves its public state to its read-only desk.
 use std::{net::SocketAddr, path::PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use drex_ccb_runner::credit::web::{self, Starting};
 
@@ -49,10 +49,9 @@ enum Command {
         /// Stablecoins the issuer mints to the public holder at the start.
         #[arg(long, default_value_t = 500)]
         holder_balance: u64,
-        /// Stablecoins the issuer gives the lending pool to lend at the start. Without the
-        /// option, CREDIT_POOL_BALANCE, or 1000.
-        #[arg(long)]
-        pool_balance: Option<u64>,
+        /// Stablecoins the issuer gives the lending pool to lend at the start.
+        #[arg(long, env = "CREDIT_POOL_BALANCE", default_value_t = 1000)]
+        pool_balance: u64,
     },
     /// Fund the enrolled wallets from the distributor and write the directory of contacts.
     Provision {
@@ -66,17 +65,16 @@ enum Command {
         /// The USDCx distributor's account file.
         #[arg(long)]
         funding_account: PathBuf,
-        /// The most the lending pool lends against one bond. It is fixed when the pool is
-        /// created. Without the option, CREDIT_POOL_MAX_LOAN, or 900: nine tenths of the
-        /// demo's default loan of 1000.
-        #[arg(long)]
-        pool_max_loan: Option<u32>,
+        /// The most the lending pool lends against one bond, fixed when the pool is created.
+        /// By default nine tenths of the demo's default loan of 1000.
+        #[arg(long, env = "CREDIT_POOL_MAX_LOAN", default_value_t = 900)]
+        pool_max_loan: u32,
     },
     /// Serve the lending pool's public state to its desk. It holds no wallet and no key.
     ServePool {
         #[arg(long)]
         rpc: String,
-        /// The backend's own directory: its API token and the deals it has seen.
+        /// The backend's own directory, which holds its API token.
         #[arg(long)]
         state: PathBuf,
         /// The file the provisioner wrote for this backend.
@@ -117,24 +115,6 @@ enum Command {
     },
 }
 
-/// An option, or else its environment variable, or else its default. An empty variable counts
-/// as unset, as Compose passes one.
-fn setting<T: std::str::FromStr>(option: Option<T>, variable: &str, default: T) -> Result<T>
-where
-    T::Err: std::error::Error + Send + Sync + 'static,
-{
-    if let Some(value) = option {
-        return Ok(value);
-    }
-    match std::env::var(variable) {
-        Ok(text) if !text.trim().is_empty() => text
-            .trim()
-            .parse()
-            .with_context(|| format!("{variable} is not a valid amount")),
-        _ => Ok(default),
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     match Options::parse().command {
@@ -155,7 +135,7 @@ async fn main() -> Result<()> {
                 investor: investor_balance,
                 borrower: borrower_balance,
                 holder: holder_balance,
-                pool: setting(pool_balance, "CREDIT_POOL_BALANCE", 1000)?,
+                pool: pool_balance,
             };
             web::bootstrap(&role, &rpc, &state, &enrollment, &url, starting).await
         }
@@ -165,10 +145,7 @@ async fn main() -> Result<()> {
             enrollments,
             funding_account,
             pool_max_loan,
-        } => {
-            let max_loan = setting(pool_max_loan, "CREDIT_POOL_MAX_LOAN", 900)?;
-            web::provision(&rpc, &state, &enrollments, &funding_account, max_loan).await
-        }
+        } => web::provision(&rpc, &state, &enrollments, &funding_account, pool_max_loan).await,
         Command::ServePool {
             rpc,
             state,

@@ -22,12 +22,12 @@ import { MissingReceiptError, ParticipantConfigurationError, participantApi } fr
 import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
 import BusinessDesk, { BusinessStatus, BusinessSyncNotice } from "./business";
-import { AutoRefresh, Leave, SignIn, Step, Tabs } from "./controls";
+import { AutoRefresh, Leave, PledgeAmount, SignIn, Step, Tabs } from "./controls";
 import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
 import { durable, leave, locked, signIn, standing } from "./seat";
 import { ViewSwitch } from "./switch";
-import { advanced, business, percent, refusal } from "./terms";
+import { advanced, business, loanSteps, percent, refusal } from "./terms";
 import { Transactions } from "./transactions";
 import { currentView, withView } from "./view";
 import "./views.css";
@@ -138,12 +138,10 @@ const loanActions = {
   "redeem-bond": "Redeem the bond",
   "buy-from-pool": "Buy the bond from the pool",
   "collect-from-pool": "Consume the pool's note",
-};
-const poolNext = {
-  loan: "Claim the loan note",
-  bond: "Claim the bond note",
-  pledge: "Reclaim the deposit note",
-  payment: "Reclaim the release note",
+  "collect-from-pool:loan": "Claim the loan note",
+  "collect-from-pool:bond": "Claim the bond note",
+  "collect-from-pool:pledge": "Reclaim the deposit note",
+  "collect-from-pool:payment": "Reclaim the release note",
 };
 // The lists a desk sorts its loans into, by the stage its backend reports. The first is the
 // one a desk opens on: what is still in progress.
@@ -272,9 +270,7 @@ function PoolDeal({ deal }) {
 function Loan({ loan, role, submit, automatic, pool }) {
   const sale = loan.sale;
   // an account that claims by itself takes the loan note without a click
-  const actions = loan.actions.filter(
-    (name) => !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)) && !(name === "pledge-bond" && !pool),
-  );
+  const actions = loanSteps(loan, automatic, pool);
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -345,26 +341,10 @@ function Loan({ loan, role, submit, automatic, pool }) {
         <p className="hint">This account takes the loan by itself, as it claims every note addressed to it.</p>
       )}
       {actions.map((name) => (
-        <Step
-          key={name}
-          submit={submit}
-          name={name}
-          label={name === "collect-from-pool" ? (poolNext[loan.pool?.next] ?? loanActions[name]) : loanActions[name]}
-          fields={{ loan: loan.id, actor: role }}
-        >
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? loanActions[name]} fields={{ loan: loan.id, actor: role }}>
           {name === "pledge-bond" && (
             <>
-              <label>
-                Loan
-                <input
-                  type="number"
-                  name="amount"
-                  min="1"
-                  max={pool.maxLoan}
-                  defaultValue={Math.max(1, Math.min(Math.floor((loan.principal * 80) / 100), pool.maxLoan))}
-                  required
-                />
-              </label>
+              <PledgeAmount label="Loan" pool={pool} loan={loan} />
               <p className="hint">
                 The pool lends at most {units(pool.maxLoan)} per bond and holds {units(pool.balance)}. It sets the deadline{" "}
                 {quantity.format(pool.term)} blocks after its reference block and the redemption amount at the loan plus{" "}
@@ -633,12 +613,12 @@ function Party({ view, role, submit, targets, Icon }) {
           <Fact label="Account ID">
             <AccountLink value={view.account} />
           </Fact>
-{view.pool && (
+          {view.pool && (
             <Fact label="Lending pool">
               <AccountLink value={view.pool.account} label={`holds ${units(view.pool.balance)}, read at block ${quantity.format(view.pool.block)}`} />
             </Fact>
           )}
-                    <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
+          <Fact label="Loans known">{quantity.format(view.loans.length)}</Fact>
           {role !== "borrower" && (
             <Fact label="Bonds held">{quantity.format(view.loans.filter((loan) => loan.holdsBond).length)}</Fact>
           )}
@@ -1427,31 +1407,6 @@ function SyncNotices({ syncs }) {
 
 // The lending pool's public state, in the advanced view.
 function Pool({ view }) {
-  const role = (deal) => (deal.depositorRole ? names[deal.depositorRole] : null);
-  const deals = (list, closed) =>
-    list.map((deal) => (
-      <div className="activity-row" key={deal.bond + deal.deadline}>
-        <span className="tile">
-          <FileText size={18} />
-        </span>
-        <div>
-          <h3>
-            Bond <code>{short(deal.bond)}</code>, deposited by{" "}
-            <AccountLink value={deal.depositor} label={role(deal) ?? `account ${short(deal.depositor)}`} />
-          </h3>
-          <span className="caption">
-            {deal.loan != null && <>Loan {units(deal.loan)} · </>}
-            redemption {units(deal.redemption)} · deadline block {quantity.format(deal.deadline)}
-            {closed
-              ? ` · no longer held, seen at block ${quantity.format(deal.closed)}`
-              : deal.deadlinePassed
-                ? " · reached: anyone who pays takes the bond"
-                : " · before it only the depositor redeems"}
-          </span>
-        </div>
-        <span className="block">Seen at block {quantity.format(deal.seen)}</span>
-      </div>
-    ));
   return (
     <>
       <section className="overview" aria-label="Overview">
@@ -1477,15 +1432,27 @@ function Pool({ view }) {
       <section aria-label="Open deals">
         <Heading>Open deals</Heading>
         <div className="activity">
-          {view.deals.length ? deals(view.deals, false) : <Empty Icon={FileText}>The pool holds no bond</Empty>}
+          {view.deals.length === 0 && <Empty Icon={FileText}>The pool holds no bond</Empty>}
+          {view.deals.map((deal) => (
+            <div className="activity-row" key={deal.bond}>
+              <span className="tile">
+                <FileText size={18} />
+              </span>
+              <div>
+                <h3>
+                  Bond <code>{short(deal.bond)}</code>, deposited by{" "}
+                  <AccountLink value={deal.depositor} label={names[deal.depositorRole] ?? `account ${short(deal.depositor)}`} />
+                </h3>
+                <span className="caption">
+                  {deal.loan != null && <>Loan {units(deal.loan)} · </>}
+                  redemption {units(deal.redemption)} · deadline block {quantity.format(deal.deadline)}
+                  {deal.deadlinePassed ? " · reached: anyone who pays takes the bond" : " · before it only the depositor redeems"}
+                </span>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
-      {view.closedDeals.length > 0 && (
-        <section aria-label="Closed deals">
-          <Heading>Closed deals seen by this desk</Heading>
-          <div className="activity">{deals(view.closedDeals, true)}</div>
-        </section>
-      )}
     </>
   );
 }
