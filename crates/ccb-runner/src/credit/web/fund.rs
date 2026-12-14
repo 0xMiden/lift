@@ -88,6 +88,10 @@ struct PoolPayment {
     refusal: Option<String>,
     /// The fund took the bond, or took its payment back.
     closed: bool,
+    /// The payment redeems this fund's own pledge. Otherwise it buys a bond the other fund
+    /// pledged.
+    #[serde(default)]
+    redeems: bool,
 }
 
 /// What a fund does next on a loan that is with the lending pool, without a decision of its own.
@@ -705,6 +709,7 @@ impl Fund {
             )
             .await?;
         let l = self.loan(id)?;
+        let redeems = l.open_pledge().is_some();
         l.payments = round;
         l.payment = Some(PoolPayment {
             round,
@@ -716,6 +721,7 @@ impl Fund {
             released: false,
             refusal: None,
             closed: false,
+            redeems,
         });
         Ok(done())
     }
@@ -932,7 +938,7 @@ impl Fund {
             ..PoolDealView::default()
         };
         if let Some(q) = l.open_payment() {
-            let mine = l.open_pledge().is_some();
+            let mine = q.redeems;
             let base = match l.deal {
                 Some(held) => deal(held, mine, l.open_pledge().map(|p| p.loan)),
                 None => PoolDealView {
@@ -1290,6 +1296,7 @@ mod tests {
             released: false,
             refusal: None,
             closed: false,
+            redeems: false,
         }
     }
 
