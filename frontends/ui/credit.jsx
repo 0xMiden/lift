@@ -747,6 +747,7 @@ function movementText(movement, named) {
 function Authority({ view, sync, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the faucet";
+  who[view.account] = "the issuer's wallet";
   const named = (account) =>
     account ? <AccountLink value={account} label={who[account] ?? `account ${short(account)}`} /> : null;
   const mint = action(view, "mint");

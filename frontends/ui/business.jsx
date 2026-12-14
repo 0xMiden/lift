@@ -559,6 +559,8 @@ function PublicAccount({ view, role, submit, label = "Stablecoin balance", title
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the issuer";
+  // the issuer's own account, from which it funds the lending pool
+  who[view.account] = "the issuer";
   const named = (account) => (account ? (who[account] ?? null) : null);
   const mint = action(view, "mint");
   const remint = action(view, "remint");
