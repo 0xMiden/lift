@@ -874,6 +874,9 @@ pub struct Params {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Request {
     action: Action,
+    /// Retain the origin of the step when its journal is reopened in another process.
+    #[serde(default)]
+    automatic: bool,
     actor: Role,
     target: Option<Role>,
     #[serde(with = "codec::wire_opt")]
@@ -911,6 +914,11 @@ impl Request {
         if self.action == Action::SeizeBond {
             self.seizure_seed = Some(rand::random());
         }
+        self
+    }
+
+    fn automatic(mut self) -> Self {
+        self.automatic = true;
         self
     }
 
@@ -955,6 +963,7 @@ impl Request {
             actor,
             target: None,
             loan: None,
+            automatic: false,
             amount: 0,
             percent: 0,
             round: 0,
@@ -1501,11 +1510,9 @@ impl Desk {
             self.last = snapshot.clone();
             return snapshot;
         }
-        if let Some(request) = self.pending.clone()
-            && let Err(error) = self.run(&request).await
-        {
-            snapshot.network_sync.error =
-                Some(format!("Reconciling interrupted loan action: {error:#}"));
+        // Reconciliation is a step of the service, not a background read. Keep
+        // the saved position intact until the journal has been reconciled.
+        if self.pending.is_some() {
             self.last = snapshot.clone();
             return snapshot;
         }
@@ -1596,6 +1603,30 @@ struct Running {
     /// The values the step's message will name, from its request.
     #[serde(skip)]
     facts: Value,
+}
+
+impl Running {
+    fn for_request(request: &Request, id: u64) -> Self {
+        let action = request.action;
+        let (label, facts) = if request.automatic {
+            (auto_label(action), advanced::automatic(request))
+        } else {
+            (action.label(), advanced::facts(request))
+        };
+        Self {
+            action: action.name(),
+            role: if action == Action::Reset {
+                "system"
+            } else {
+                request.actor.name()
+            },
+            label,
+            started_at: now(),
+            id,
+            automatic: request.automatic,
+            facts,
+        }
+    }
 }
 
 /// How an action ended.
@@ -1749,6 +1780,9 @@ impl Service {
                          starting balances."
                     };
                     self.finish("confirmed", message.into(), Some((snapshot, &desk)));
+                    if let Some(request) = &desk.pending {
+                        self.begin_step(request);
+                    }
                     if let Some((_, opened)) = restore.take() {
                         let _ = opened.send(Ok(()));
                     }
@@ -1779,20 +1813,27 @@ impl Service {
                         // nothing to do: keep every role current with the chain, and let an
                         // account that claims by itself take what is addressed to it
                         if let Some(desk) = &mut desk {
-                            let snapshot = desk.refresh().await;
-                            {
-                                let mut inner = self.lock();
-                                inner.snapshot = snapshot;
-                                let shown = inner.delivered.len();
-                                inner.delivered.extend_from_slice(&desk.delivered[shown..]);
-                            }
-                            if let Some(request) = desk.auto_step(&mut issuance)
-                                && self.begin_auto(&request)
-                            {
+                            let request = if let Some(pending) = &desk.pending {
+                                Some(pending.clone())
+                            } else {
+                                let snapshot = desk.refresh().await;
+                                {
+                                    let mut inner = self.lock();
+                                    inner.snapshot = snapshot;
+                                    let shown = inner.delivered.len();
+                                    inner.delivered.extend_from_slice(&desk.delivered[shown..]);
+                                }
+                                desk.auto_step(&mut issuance)
+                                    .map(Request::automatic)
+                                    .filter(|request| self.begin_step(request))
+                            };
+                            if let Some(request) = request {
                                 let confirmed = self.perform(desk, &request).await;
-                                issuance.finished(&request, confirmed);
-                                if let Ok((_, wallet)) = desk.wallet(request.actor) {
-                                    wallet.claimed_by_itself(confirmed);
+                                if request.automatic && desk.pending.is_none() {
+                                    issuance.finished(&request, confirmed);
+                                    if let Ok((_, wallet)) = desk.wallet(request.actor) {
+                                        wallet.claimed_by_itself(confirmed);
+                                    }
                                 }
                             }
                         }
@@ -1807,23 +1848,14 @@ impl Service {
         }
     }
 
-    /// Mark a step an account takes by itself as running, unless a step somebody asked for
-    /// is running or waiting: one transaction at a time, and the person goes first.
-    fn begin_auto(&self, request: &Request) -> bool {
+    /// Reserve a step for an automatic action or a restored request.
+    fn begin_step(&self, request: &Request) -> bool {
         let mut inner = self.lock();
         if inner.running.is_some() {
             return false;
         }
-        inner.running = Some(Running {
-            action: request.action.name(),
-            role: request.actor.name(),
-            label: auto_label(request.action),
-            started_at: now(),
-            id: inner.steps + 1,
-            automatic: true,
-            facts: advanced::automatic(request),
-        });
         inner.steps += 1;
+        inner.running = Some(Running::for_request(request, inner.steps));
         true
     }
 
@@ -1832,10 +1864,17 @@ impl Service {
         desk.net.scope = request.action.name().to_owned();
         record_step(&mut desk.net.records, self.lock().running.as_ref());
         let done = desk.run(request).await;
-        // A failed action can still have confirmed transactions, so read the state again
-        // whatever happened.
         record_step(&mut desk.net.records, None);
         desk.net.scope = "sync".into();
+        // An RPC error after journalling is not a final outcome. Keep this step
+        // open so its next attempt records the confirmation under the same ID.
+        if let Err(error) = &done
+            && desk.pending.is_some()
+        {
+            self.lock().snapshot.network_sync.error =
+                Some(format!("Reconciling interrupted loan action: {error:#}"));
+            return false;
+        }
         let snapshot = desk.refresh().await;
         let (outcome, message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
@@ -1982,25 +2021,13 @@ async fn act(
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });
-    let role = match action {
-        Action::Reset => "system",
-        _ => request.actor.name(),
-    };
-    let facts = advanced::facts(&request);
+    let running = Running::for_request(&request, inner.steps + 1);
     service
         .commands
         .send(request)
         .context("the worker stopped")?;
     inner.steps += 1;
-    inner.running = Some(Running {
-        action: action.name(),
-        role,
-        label: action.label(),
-        started_at: now(),
-        id: inner.steps,
-        automatic: false,
-        facts,
-    });
+    inner.running = Some(running);
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
 
@@ -2965,7 +2992,7 @@ mod tests {
 
         record_step(&mut records, None);
         service.finish("confirmed", "Payment confirmed.".into(), None);
-        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Borrower)));
+        assert!(service.begin_step(&Request::new(Action::Claim, Role::Borrower).automatic()));
         record_step(&mut records, service.lock().running.as_ref());
         assert_eq!(records.step, 121);
         let log = records.log();
@@ -3003,7 +3030,7 @@ mod tests {
         assert_eq!(completed["lastResult"]["shape"]["transactions"], 1);
         assert_eq!(completed["lastResult"]["facts"]["blocks"], json!([12]));
 
-        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Investor)));
+        assert!(service.begin_step(&Request::new(Action::Claim, Role::Investor).automatic()));
         record_step(&mut records, service.lock().running.as_ref());
         log.push(sample(records.step, "network", "0xfaucet"));
         assert_eq!(

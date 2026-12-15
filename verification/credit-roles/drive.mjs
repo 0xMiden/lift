@@ -27,6 +27,8 @@ const urls = JSON.parse(process.env.CREDIT_URLS ?? "{}");
 const stages = process.argv.slice(2);
 const parties = ["originator", "creditor", "investor", "borrower", "authority", "holder", "recovery"];
 const startingBalances = { creditor: 1000, investor: 1000, borrower: 50, holder: 500 };
+// An automatic issue or claim may need to wait out a 20-block proof and prove again.
+const proofWaitSeconds = 600;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function call(role, path, method = "GET") {
@@ -162,7 +164,7 @@ async function reconcile(what, inTransit = 0) {
 /// Wait until the originator's ledger shows the bond of a loan in this state, with this desk.
 async function bondIs(loan, state, role) {
   const originator = await until("originator", `the bond ${state}${role ? ` (${role})` : ""}, read from the chain with its key`,
-    (v) => loanOf(v, loan)?.bond.state === state && (loanOf(v, loan).bond.role ?? null) === (role ?? null));
+    (v) => loanOf(v, loan)?.bond.state === state && (loanOf(v, loan).bond.role ?? null) === (role ?? null), proofWaitSeconds);
   return loanOf(originator, loan).bond;
 }
 /// Wait for a payment to reach the role's account, which then holds `expected`. An account
@@ -249,9 +251,10 @@ async function originate(principal, percent) {
 
 async function waitForIssuance(loan) {
   const id = {loan: loan.id};
-  await until("originator", "automatic issuance", (v) => loanOf(v, loan.id)?.bondStatus === "issued");
+  await until("originator", "automatic issuance", (v) => loanOf(v, loan.id)?.bondStatus === "issued", proofWaitSeconds);
   const issued = await state("originator");
-  const issues = issued.results.filter((step) => step.code === "issue-bond.confirmed" && step.facts.loan === loan.id);
+  const issues = issued.results.filter((step) => step.action === "issue-bond" && step.facts.loan === loan.id);
+  check("one final issuance receipt", issues.map((step) => step.outcome), ["confirmed"]);
   check("SCD issued this loan once, automatically", issues.map((step) => step.facts.automatic), [true]);
   issued.lastResult = issues[0];
   const [tx] = recorded("atomic SCD issuance", issued, ["own"]);

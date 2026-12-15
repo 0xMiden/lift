@@ -347,6 +347,16 @@ impl Ledger {
                     return Ok((result, None));
                 }
                 Some(TransactionStatus::Pending) => {
+                    // The pinned node reserves the last two blocks before expiry
+                    // (SERVER_MEMPOOL_EXPIRATION_SLACK). The original submission
+                    // might still commit, but another proof cannot be admitted.
+                    const EXPIRATION_SLACK: u32 = 2;
+                    let tip = actor.client.get_sync_height().await?.as_u32();
+                    let expiry = result.executed_transaction().expiration_block_num();
+                    if expiry.as_u32() <= tip.saturating_add(EXPIRATION_SLACK) {
+                        actor.wait_for_commit(stage, result.id(), status).await?;
+                        return Ok((result, None));
+                    }
                     pending = true;
                     retry = Some(result);
                 }

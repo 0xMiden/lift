@@ -170,7 +170,8 @@ async function originate(current, principal, percent) {
 async function issueAndClaim(loan) {
   const id = { loan: loan.id };
   let current = await waitLoan("originator", loan.id, (l) => l?.bondStatus === "issued");
-  const issues = current.results.filter((step) => step.code === "issue-bond.confirmed" && step.facts.loan === loan.id);
+  const issues = current.results.filter((step) => step.action === "issue-bond" && step.facts.loan === loan.id);
+  check("one final issuance receipt", issues.map((step) => step.outcome), ["confirmed"]);
   check("SCD issued this loan once, automatically", issues.map((step) => step.facts.automatic), [true]);
   const [step] = issues;
   const own = current.roles.originator.transactions.filter((tx) => tx.step === step.id);

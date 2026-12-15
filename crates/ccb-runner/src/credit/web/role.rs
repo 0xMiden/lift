@@ -717,11 +717,11 @@ impl Backend {
         snapshot.phase = Phase::Ready;
         let read: Result<SyncView> = async {
             self.flush_outgoing().context("delivering saved handoffs")?;
-            if let Some(request) = self.pending.clone() {
-                self.execute(&request)
-                    .await
-                    .context("reconciling interrupted loan action")?;
-            }
+            // The service resumes the saved step with its own transaction receipt.
+            ensure!(
+                self.pending.is_none(),
+                "reconciling interrupted loan action"
+            );
             let tip = self.net.tip().await?.as_u32();
             let net = &self.net;
             let wallet = async |wallet: &mut Wallet| -> Result<()> {
@@ -853,29 +853,43 @@ impl Service {
 
     async fn work(self: Arc<Self>, mut backend: Backend, mut commands: UnboundedReceiver<Command>) {
         let mut issuance = AutoIssuance::default();
+        // Incoming messages must not keep restarting the timer for a pending
+        // loan. In particular a fund may still be acknowledging the old CCB.
+        let mut sync = tokio::time::interval(SYNC_INTERVAL);
+        sync.reset();
         loop {
-            let command = match timeout(SYNC_INTERVAL, commands.recv()).await {
-                Ok(Some(command)) => command,
-                Ok(None) => return,
-                Err(_) => {
-                    // nothing to do: keep the role current with the chain
-                    let snapshot = backend.refresh().await;
-                    if let Err(error) = backend.save() {
-                        eprintln!("saving the role's state: {error:#}");
-                    }
-                    self.lock().snapshot = snapshot;
-                    // Issuance and claims use the same worker as requested actions.
-                    if let Some(request) = backend.auto_step(&mut issuance)
-                        && self.begin_auto(&request)
-                    {
+            let command = tokio::select! {
+                biased;
+                _ = sync.tick() => {
+                    let request = if let Some(pending) = &backend.pending {
+                        Some(pending.clone())
+                    } else {
+                        let snapshot = backend.refresh().await;
+                        if let Err(error) = backend.save() {
+                            eprintln!("saving the role's state: {error:#}");
+                        }
+                        self.lock().snapshot = snapshot;
+                        backend
+                            .auto_step(&mut issuance)
+                            .map(Request::automatic)
+                            .filter(|request| self.begin_step(request))
+                    };
+                    if let Some(request) = request {
                         let confirmed = self.perform(&mut backend, &request).await;
-                        issuance.finished(&request, confirmed);
-                        if let Some(wallet) = backend.wallet() {
-                            wallet.claimed_by_itself(confirmed);
+                        if request.automatic && backend.pending.is_none() {
+                            issuance.finished(&request, confirmed);
+                            if let Some(wallet) = backend.wallet() {
+                                wallet.claimed_by_itself(confirmed);
+                            }
                         }
                     }
+                    sync.reset();
                     continue;
                 }
+                command = commands.recv() => match command {
+                    Some(command) => command,
+                    None => return,
+                },
             };
             match command {
                 Command::Message {
@@ -894,27 +908,20 @@ impl Service {
                 }
                 Command::Act(request) => {
                     self.perform(&mut backend, &request).await;
+                    sync.reset();
                 }
             }
         }
     }
 
-    /// Mark a step the account takes by itself as running, unless another step is.
-    fn begin_auto(&self, request: &Request) -> bool {
+    /// Reserve a step for an automatic action or a restored request.
+    fn begin_step(&self, request: &Request) -> bool {
         let mut inner = self.lock();
         if inner.running.is_some() {
             return false;
         }
-        inner.running = Some(Running {
-            action: request.action.name(),
-            role: self.role.name(),
-            label: super::auto_label(request.action),
-            started_at: now(),
-            id: inner.steps + 1,
-            automatic: true,
-            facts: advanced::automatic(request),
-        });
         inner.steps += 1;
+        inner.running = Some(Running::for_request(request, inner.steps));
         true
     }
 
@@ -927,10 +934,19 @@ impl Service {
             Err(error) => (0, Err(error)),
         };
         let saved = backend.save();
-        // A failed step can still have a confirmed transaction, so read the state again
-        // whatever happened.
         backend.net.records.step = 0;
         backend.net.scope = "sync".into();
+        if let Err(error) = &done
+            && backend.pending.is_some()
+        {
+            self.lock().snapshot.refresh_role(
+                self.role,
+                Err(anyhow::anyhow!(
+                    "Reconciling interrupted loan action: {error:#}"
+                )),
+            );
+            return false;
+        }
         let snapshot = backend.refresh().await;
         let (outcome, mut message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
@@ -997,6 +1013,9 @@ pub async fn serve(role: &str, rpc: &str, state: &Path, listen: SocketAddr) -> R
             commands,
             messenger: backend.messenger.clone(),
         });
+        if let Some(request) = &backend.pending {
+            service.begin_step(request);
+        }
         if opened.send(Ok(service.clone())).is_ok() {
             service.work(backend, received).await;
         }
@@ -1146,22 +1165,14 @@ async fn act(
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });
-    let facts = advanced::facts(&request);
+    let running = Running::for_request(&request, inner.steps + 1);
     service
         .commands
         .send(Command::Act(request))
         .ok()
         .context("the worker stopped")?;
     inner.steps += 1;
-    inner.running = Some(Running {
-        action: action.name(),
-        role: role.name(),
-        label: action.label(),
-        started_at: now(),
-        id: inner.steps,
-        automatic: false,
-        facts,
-    });
+    inner.running = Some(running);
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
 
@@ -1593,6 +1604,49 @@ mod tests {
             loan.to_hex()
         ));
         Ok(fs::write(path, [])?)
+    }
+
+    #[test]
+    fn restored_controls_keep_their_decision_and_private_delivery_out_of_the_receipt() -> Result<()>
+    {
+        let work = tempfile::tempdir()?;
+        let dir = work.path();
+        let terms = super::super::messages::test_proposal();
+        let order = Request {
+            loan: Some(terms.id),
+            round: 4,
+            target: Some(Role::Investor),
+            ..Request::new(Action::SeizeBond, Role::Originator)
+        }
+        .for_submission();
+        write_journal(dir, terms.faucet, terms.id, "seize-bond-2")?;
+        let restored = restart_with_pending(dir, &order)?;
+        assert_eq!(restored, order);
+        assert!(restored.seizure_seed.is_some());
+        assert!(!restored.journal_exists(dir, terms.faucet));
+        write_journal(dir, terms.faucet, terms.id, "seize-bond-4")?;
+        assert!(restored.journal_exists(dir, terms.faucet));
+        let step = Running::for_request(&restored, 7);
+        assert_eq!(step.action, "seize-bond");
+        assert_eq!(step.role, "originator");
+        assert!(!step.automatic);
+        assert_eq!(
+            step.facts,
+            json!({
+                "actor": "originator", "target": "investor", "loan": terms.id.to_hex()
+            })
+        );
+
+        let issue = Request {
+            loan: Some(terms.id),
+            ..Request::new(Action::IssueBond, Role::Originator).automatic()
+        };
+        let restored = restart_with_pending(dir, &issue)?;
+        let step = Running::for_request(&restored, 8);
+        assert_eq!(step.label, "Issue (automatic)");
+        assert_eq!(step.facts["automatic"], true);
+        assert_eq!(step.facts["loan"], terms.id.to_hex());
+        Ok(())
     }
 
     #[test]
