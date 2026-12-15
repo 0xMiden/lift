@@ -16,6 +16,7 @@
 //! - the issuer's controls on a private account, of which the chain holds only a commitment.
 
 use anyhow::{Context, Result};
+use drex_credit::bond::{self, BondState, Control};
 use drex_credit::faucets::{
     bond_status, create_nft_faucet, create_scd_faucet, create_stablecoin_faucet, is_burned,
     restricted_amounts, token_supply,
@@ -43,13 +44,18 @@ use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::Approver;
+use miden_standards::account::policies::{
+    TokenRestriction, TokenRestrictionManager, TokenRestrictionStorage,
+};
 use miden_standards::account::wallets::BasicWallet;
 use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+    ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
 };
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 use miden_standards::note::{
-    EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, P2idNoteStorage, TxFeeNote,
+    EncryptedAssetsAttachment, EncryptedAssetsIssuerKey, NetworkNoteExt, P2idNote, P2idNoteStorage,
+    TxFeeNote,
 };
 use miden_standards::tx_script::SendNotesTransactionScript;
 use miden_testing::{
@@ -84,6 +90,36 @@ fn fee_asset() -> Asset {
     FungibleAsset::new(fee_faucet(), INITIAL_FEE_BALANCE)
         .unwrap()
         .into()
+}
+
+fn add_scd(builder: &mut MockChainBuilder) -> Result<(AccountId, AuthSecretKey, SecretKey)> {
+    let signing = AuthSecretKey::new_falcon512_eidos();
+    let tracking = SecretKey::with_rng(&mut rand::rng());
+    let mut faucet = create_scd_faucet(
+        rand::random(),
+        Approver::from(&signing.public_key()),
+        EncryptedAssetsIssuerKey::new(tracking.public_key()),
+    )?;
+    faucet.set_nonce(1u32.into())?;
+    faucet.vault_mut().add_asset(fee_asset())?;
+    let scd = faucet.id();
+    builder.add_account(faucet)?;
+    Ok((scd, signing, tracking))
+}
+
+fn add_wallet_with_cash(
+    builder: &mut MockChainBuilder,
+    cash: &Stablecoin,
+    amount: u64,
+) -> Result<AccountId> {
+    Ok(builder
+        .add_existing_wallet_with_assets(
+            Auth::BasicAuth {
+                auth_scheme: AuthScheme::Falcon512Eidos,
+            },
+            [fee_asset(), cash.asset(amount)?.into()],
+        )?
+        .id())
 }
 
 fn add_wallet(builder: &mut MockChainBuilder) -> Result<Account> {
@@ -1000,28 +1036,13 @@ async fn credit_issuance_and_repayment_with_the_policy_stablecoin() -> Result<()
 /// borrower's precomputed principal note changes its ID when the stablecoin policy attaches it.
 #[tokio::test]
 async fn signed_scd_issues_the_fund_bond_and_the_exact_private_principal() -> Result<()> {
-    use drex_credit::{faucets::create_scd_faucet, issuance::Proposal};
-    use miden_protocol::account::auth::AuthSecretKey;
-    use miden_standards::{account::auth::Approver, note::EncryptedAssetsAttachment};
-    use miden_tx::auth::BasicAuthenticator;
-
     let mut builder = MockChain::builder().verification_base_fee(500);
     let (stablecoin, mut cash, _) = add_stablecoin(&mut builder)?;
     cash.set_nonce(1u32.into())?;
     builder.add_account(cash)?;
     let borrower = add_wallet(&mut builder)?;
     let creditor = add_wallet(&mut builder)?;
-    let signing = AuthSecretKey::new_falcon512_eidos();
-    let tracking = SecretKey::with_rng(&mut rand::rng());
-    let mut faucet = create_scd_faucet(
-        rand::random(),
-        Approver::from(&signing.public_key()),
-        EncryptedAssetsIssuerKey::new(tracking.public_key()),
-    )?;
-    faucet.set_nonce(1u32.into())?;
-    faucet.vault_mut().add_asset(fee_asset())?;
-    let scd = faucet.id();
-    builder.add_account(faucet)?;
+    let (scd, signing, _) = add_scd(&mut builder)?;
     let terms = Proposal {
         id: rand::random(),
         faucet: scd,
@@ -1216,6 +1237,38 @@ fn assert_already_spent(refused: Result<()>, note: &Note) {
     );
 }
 
+async fn restrict(
+    chain: &mut MockChain,
+    signing: &AuthSecretKey,
+    bond: miden_protocol::asset::NonFungibleAsset,
+    control: Control<'_>,
+) -> Result<TokenRestriction> {
+    let scd = bond.faucet_id();
+    let id = bond.id().asset_class();
+    let script = control.script(bond)?;
+    let action = chain
+        .build_transaction(scd)
+        .authenticator(Some(BasicAuthenticator::new(std::slice::from_ref(signing))))
+        .native_fee_auth_args()
+        .tx_script(script)
+        .build()?
+        .execute()
+        .await?;
+    if let Control::Seize {
+        delivery: expected, ..
+    } = control
+    {
+        let out = non_fee_outputs(&action);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id(), expected.id());
+    }
+    commit(chain, &action)?;
+    Ok(TokenRestrictionStorage::get_restriction(
+        chain.committed_account(scd)?.storage(),
+        id,
+    )?)
+}
+
 /// The sale and the repayment of an issued bond are all or nothing.
 ///
 /// Both are SWAP notes. The script first moves the requested asset out of the consumer's vault
@@ -1236,27 +1289,15 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     cash_faucet.set_nonce(1u32.into())?;
     builder.add_account(cash_faucet)?;
     let cash = stablecoin.faucet_id;
-    let auth = || Auth::BasicAuth {
-        auth_scheme: AuthScheme::Falcon512Eidos,
-    };
-    let mut wallet = |amount: u64| -> Result<AccountId> {
-        let mut assets = vec![fee_asset()];
-        if amount > 0 {
-            assets.push(stablecoin.asset(amount)?.into());
-        }
-        Ok(builder
-            .add_existing_wallet_with_assets(auth(), assets)?
-            .id())
-    };
-    let borrower = wallet(INTEREST)?;
+    let borrower = add_wallet_with_cash(&mut builder, &stablecoin, INTEREST)?;
     // FIDC 1 funds the loan and sells the bond
-    let creditor = wallet(0)?;
+    let creditor = add_wallet(&mut builder)?.id();
     // FIDC 2 is one unit short of the price until it claims `top_up`
-    let buyer = wallet(PRICE - 1)?;
+    let buyer = add_wallet_with_cash(&mut builder, &stablecoin, PRICE - 1)?;
     // holds enough stablecoins for either note and has no part in this loan
-    let stranger = wallet(STRANGER_CASH)?;
+    let stranger = add_wallet_with_cash(&mut builder, &stablecoin, STRANGER_CASH)?;
     // funds another loan of the same faucet, so it holds a bond, but not this one
-    let other = wallet(0)?;
+    let other = add_wallet(&mut builder)?.id();
     let top_up = builder.add_p2id_note(
         stranger,
         buyer,
@@ -1264,17 +1305,7 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
         NoteType::Public,
     )?;
 
-    let signing = AuthSecretKey::new_falcon512_eidos();
-    let tracking = SecretKey::with_rng(&mut rand::rng());
-    let mut faucet = create_scd_faucet(
-        rand::random(),
-        Approver::from(&signing.public_key()),
-        EncryptedAssetsIssuerKey::new(tracking.public_key()),
-    )?;
-    faucet.set_nonce(1u32.into())?;
-    faucet.vault_mut().add_asset(fee_asset())?;
-    let scd = faucet.id();
-    builder.add_account(faucet)?;
+    let (scd, signing, tracking) = add_scd(&mut builder)?;
     let both = [cash, scd];
 
     let terms = Proposal {
@@ -1420,7 +1451,7 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     assert_transaction_executor_error!(result, ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND);
     assert_eq!(ledger(&chain, &[&repayment])?, before);
 
-    // 4. A SALE TO A BUYER ONE UNIT SHORT OF THE PRICE
+    // 3. FREEZING THE HELD BOND AND THEN A LISTING
     // --------------------------------------------------------------------------------------------
 
     let sale = BondSale {
@@ -1432,6 +1463,62 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
         salt: rand::random(),
     };
     let expected_listing = sale.sale_note()?;
+    // The borrower has posted the cash, but the holder has not collected it.
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
+    let frozen = ledger(&chain, &[&repayment])?;
+    let blocked = send(
+        &chain,
+        creditor,
+        std::slice::from_ref(&expected_listing),
+        &both,
+    )
+    .await?;
+    assert_transaction_executor_error!(
+        blocked,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+    let blocked = try_consume(
+        &chain,
+        creditor,
+        &repayment,
+        vec![burn_by(creditor)?],
+        &both,
+    )
+    .await?;
+    assert_transaction_executor_error!(
+        blocked,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+    assert_eq!(ledger(&chain, &[&repayment])?, frozen);
+    // An unrelated CCB of the same faucet can still be sent by its owner.
+    let unrelated = BondSale {
+        seller_id: other,
+        bond: other_bond,
+        salt: rand::random(),
+        ..sale
+    }
+    .sale_note()?;
+    let allowed = send(&chain, other, std::slice::from_ref(&unrelated), &both).await??;
+    assert_eq!(
+        allowed.expiration_block_num().as_u32(),
+        allowed.block_header().block_num().as_u32() + bond::TRANSFER_EXPIRATION
+    );
+    let sealed_other = sealed_by(&unrelated, &allowed)?;
+    assert!(
+        EncryptedAssetsAttachment::decrypt_and_verify_note(
+            sealed_other.header(),
+            sealed_other.attachments(),
+            &tracking
+        )
+        .is_some()
+    );
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Unfreeze).await?,
+        TokenRestriction::Unrestricted
+    );
     let tx = send(
         &chain,
         creditor,
@@ -1441,6 +1528,19 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     .await??;
     commit(&mut chain, &tx)?;
     let listing = sealed_by(&expected_listing, &tx)?;
+    assert!(
+        EncryptedAssetsAttachment::decrypt_and_verify_note(
+            listing.header(),
+            listing.attachments(),
+            &tracking
+        )
+        .is_some()
+    );
+    // A pre-existing listing pays the seller in cash. No new bond output is sealed on fill.
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
     let notes = [&repayment, &listing];
     let before = ledger(&chain, &notes)?;
     // the bond is in the sale note
@@ -1456,9 +1556,24 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     );
     assert_eq!(ledger(&chain, &notes)?, before);
 
-    // with the full price the same note fills
+    // Even a fully funded buyer cannot take a CCB listed before the freeze.
     consume(&mut chain, buyer, &top_up, vec![], &both).await?;
+    let before_purchase = ledger(&chain, &notes)?;
+    let frozen_fill = try_consume(&chain, buyer, &listing, vec![price_note.clone()], &both).await?;
+    assert_transaction_executor_error!(
+        frozen_fill,
+        miden_protocol::errors::MasmError::from_static_str("cannot receive a restricted CCB")
+    );
+    assert_eq!(ledger(&chain, &notes)?, before_purchase);
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Unfreeze).await?,
+        TokenRestriction::Unrestricted
+    );
     let tx = consume(&mut chain, buyer, &listing, vec![price_note.clone()], &both).await?;
+    assert_eq!(
+        tx.expiration_block_num().as_u32(),
+        tx.block_header().block_num().as_u32() + bond::TRANSFER_EXPIRATION
+    );
     let proceeds = sealed_by(&price_note, &tx)?;
     consume(&mut chain, creditor, &proceeds, vec![], &both).await?;
     let before = ledger(&chain, &notes)?;
@@ -1467,7 +1582,22 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     assert_eq!(balance(&chain, buyer)?, 0);
     assert_eq!(balance(&chain, creditor)?, PRICE);
 
-    // 3. REPAYMENT TO THE SELLER AFTER THE SALE
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
+    let blocked = try_consume(&chain, buyer, &repayment, vec![burn_by(buyer)?], &both).await?;
+    assert_transaction_executor_error!(
+        blocked,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Unfreeze).await?,
+        TokenRestriction::Unrestricted
+    );
+    let before = ledger(&chain, &notes)?;
+
+    // 4. REPAYMENT TO THE SELLER AFTER THE SALE
     // --------------------------------------------------------------------------------------------
 
     let result = try_consume(
@@ -1524,6 +1654,11 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     // THE BURN NOTE RETURNS THE BOND
     // --------------------------------------------------------------------------------------------
 
+    // The money has already changed hands. A later freeze must leave that settlement intact.
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
     assert_eq!(
         bond_status(chain.committed_account(scd)?, bond.to_value_word())?,
         "issued"
@@ -1537,5 +1672,210 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     assert_eq!(holders(&after.bond), []);
     assert_eq!(holders(&after.other_bond), [other]);
     assert_eq!(after.cash, before.cash);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder()
+-> Result<()> {
+    const PRINCIPAL: u64 = 1000;
+    const INTEREST: u64 = 50;
+    const REPAYMENT: u64 = PRINCIPAL + INTEREST;
+
+    let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
+    let (stablecoin, mut cash_faucet, _) = add_stablecoin(&mut builder)?;
+    cash_faucet.set_nonce(1u32.into())?;
+    builder.add_account(cash_faucet)?;
+    let cash = stablecoin.faucet_id;
+    let borrower = add_wallet_with_cash(&mut builder, &stablecoin, INTEREST)?;
+    let creditor = add_wallet(&mut builder)?.id();
+    let buyer = add_wallet(&mut builder)?.id();
+    let (scd, signing, tracking) = add_scd(&mut builder)?;
+    let both = [cash, scd];
+
+    let terms = Proposal {
+        id: rand::random(),
+        faucet: scd,
+        borrower,
+        cash,
+        principal: AssetAmount::new(PRINCIPAL)?,
+        interest_percent: 5,
+        salt: rand::random(),
+        private_seed: rand::random(),
+    };
+    assert_eq!(terms.repayment_amount()?, AssetAmount::new(REPAYMENT)?);
+    let request = terms.mint_request(rand::random())?;
+    let offer = terms.offer(creditor, &request)?;
+    offer.validate(scd, cash)?;
+    let escrow = offer.escrow(rand::random())?;
+    let bond_note = offer.bond_note(escrow.recipient().serial_num());
+    let bond = offer.bond();
+
+    for note in [&request, &escrow] {
+        builder.add_output_note(RawOutputNote::Full(note.clone()));
+    }
+    let mut chain = builder.build()?;
+    let balance = |chain: &MockChain, account: AccountId| -> Result<u64> {
+        Ok(chain
+            .committed_account(account)?
+            .vault()
+            .get_balance(stablecoin.asset_id())?
+            .as_u64())
+    };
+
+    // ISSUANCE
+    // --------------------------------------------------------------------------------------------
+
+    let issue = scd_consume(
+        &mut chain,
+        scd,
+        &signing,
+        &[request.clone(), escrow.clone()],
+        &[cash],
+    )
+    .await?;
+    let loan = sealed_by(&terms.loan_note(&request)?, &issue)?;
+    consume(&mut chain, creditor, &bond_note, vec![], &both).await?;
+    consume(&mut chain, borrower, &loan, vec![], &both).await?;
+    assert_eq!(balance(&chain, borrower)?, REPAYMENT);
+    let sale = BondSale {
+        seller_id: creditor,
+        buyer_id: buyer,
+        bond,
+        stablecoin_faucet_id: cash,
+        price: AssetAmount::new(900)?,
+        salt: rand::random(),
+    };
+    let height = BlockNumber::from(chain.latest_block_header().block_num().as_u32() + 6);
+    let pending = terms.repayment_for(bond, height)?;
+    let post = send(&chain, borrower, std::slice::from_ref(&pending), &[cash]).await??;
+    commit(&mut chain, &post)?;
+    let pending = sealed_by(&pending, &post)?;
+    assert_eq!(balance(&chain, borrower)?, 0);
+
+    // The confiscated bond stays in the old wallet. Only its replacement is usable.
+    assert_eq!(
+        restrict(&mut chain, &signing, bond, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
+    let salt = rand::random();
+    let replacement =
+        TokenRestrictionManager::replacement_token(scd, bond.id().asset_class(), salt);
+    let delivery = bond::delivery(replacement, buyer, rand::random())?;
+    assert_eq!(
+        restrict(
+            &mut chain,
+            &signing,
+            bond,
+            Control::Seize {
+                salt,
+                delivery: &delivery
+            }
+        )
+        .await?,
+        TokenRestriction::Confiscated {
+            replacement_value: replacement.to_value_word()
+        }
+    );
+    consume(&mut chain, buyer, &delivery, vec![], &both).await?;
+    assert!(
+        chain
+            .committed_account(creditor)?
+            .vault()
+            .get(bond.id())
+            .is_some()
+    );
+    assert!(
+        chain
+            .committed_account(buyer)?
+            .vault()
+            .get(replacement.id())
+            .is_some()
+    );
+    let blocked = send(&chain, creditor, &[sale.sale_note()?], &both).await?;
+    assert_transaction_executor_error!(
+        blocked,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+    let resale = BondSale {
+        seller_id: buyer,
+        buyer_id: creditor,
+        bond: replacement,
+        salt: rand::random(),
+        ..sale
+    }
+    .sale_note()?;
+    let transfer = send(&chain, buyer, std::slice::from_ref(&resale), &both).await??;
+    let sealed_resale = sealed_by(&resale, &transfer)?;
+    assert!(
+        EncryptedAssetsAttachment::decrypt_and_verify_note(
+            sealed_resale.header(),
+            sealed_resale.attachments(),
+            &tracking
+        )
+        .is_some()
+    );
+    // The resale above was simulated only. Neither the old fund nor an early reclaimer gets cash.
+    let old_burn = burn_note(creditor, bond, terms.burn_serial())?;
+    let rejected = try_consume(&chain, creditor, &pending, vec![old_burn], &both).await?;
+    assert_transaction_executor_error!(
+        rejected,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED
+    );
+    let early = try_consume(&chain, borrower, &pending, vec![], &both).await?;
+    assert_transaction_executor_error!(
+        early,
+        miden_standards::errors::standards::ERR_RECLAIM_HEIGHT_NOT_REACHED
+    );
+    assert!(!chain.is_note_consumed(&pending.nullifier()));
+    assert_eq!(balance(&chain, creditor)?, 0);
+    chain.prove_until_block(height)?;
+    consume(&mut chain, borrower, &pending, vec![], &both).await?;
+    assert!(chain.is_note_consumed(&pending.nullifier()));
+    assert_eq!(balance(&chain, borrower)?, REPAYMENT);
+    let state = BondState::read(chain.committed_account(scd)?, bond)?;
+    assert_eq!(state.previous, [bond.to_value_word()]);
+    assert!(!state.frozen);
+    let current = state.current;
+    assert_eq!(current, replacement);
+    let second = terms.repayment_for(current, BlockNumber::from(height.as_u32() + 6))?;
+    assert!(
+        offer
+            .validate_repayment_for(&pending, terms.burn_serial(), current)
+            .is_err()
+    );
+    assert!(
+        offer
+            .validate_repayment_for(&second, terms.burn_serial(), bond)
+            .is_err()
+    );
+    offer.validate_repayment_for(&second, terms.burn_serial(), current)?;
+    let post = send(&chain, borrower, std::slice::from_ref(&second), &[cash]).await??;
+    commit(&mut chain, &post)?;
+    let second = sealed_by(&second, &post)?;
+    let burn = burn_note(buyer, current, terms.burn_serial())?;
+    let prior = balance(&chain, buyer)?;
+    // A collection executed against the pre-freeze state can still settle during
+    // the grace period. SCD must be able to burn that return even while frozen.
+    let paid = try_consume(&chain, buyer, &second, vec![burn.clone()], &both).await??;
+    assert_eq!(
+        restrict(&mut chain, &signing, current, Control::Freeze).await?,
+        TokenRestriction::Frozen
+    );
+    commit(&mut chain, &paid)?;
+    assert_eq!(non_fee_outputs(&paid)[0].id(), burn.id());
+    assert_eq!(balance(&chain, borrower)?, 0);
+    assert_eq!(balance(&chain, buyer)?, prior + REPAYMENT);
+    assert_eq!(balance(&chain, creditor)?, 0);
+    scd_consume(&mut chain, scd, &signing, &[burn], &[]).await?;
+    assert!(is_burned(
+        chain.committed_account(scd)?,
+        current.to_value_word()
+    )?);
+    assert_eq!(
+        BondState::read(chain.committed_account(scd)?, bond)?.status,
+        "burned"
+    );
     Ok(())
 }

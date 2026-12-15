@@ -16,7 +16,7 @@ use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
 use miden_standards::account::policies::{
     BasicBlocklist, BlocklistManager, BlocklistStorage, BurnPolicy, MintPolicy, ReceivePolicy,
     SendPolicy, SupplyRestrictionManager, SupplyRestrictionPolicy, SupplyRestrictionStorage,
-    TokenPolicyManager,
+    TokenPolicyManager, TokenRestrictionManager, TokenRestrictionPolicy,
 };
 use miden_standards::code_builder::CodeBuilder;
 use miden_standards::note::config::{BlocklistConfigNote, SupplyRestrictionConfigNote};
@@ -78,7 +78,8 @@ pub fn create_scd_faucet(
             MintOnPaymentNote::script_root(),
         ))
         .active_burn_policy(BurnPolicy::allow_all())
-        .active_send_policy(SendPolicy::with_encrypted_assets(tracking_key))
+        .active_send_policy(scd_send_policy(tracking_key)?)
+        .active_receive_policy(scd_receive_policy()?)
         .build();
     Ok(create_singlesig_user_non_fungible_faucet(
         seed,
@@ -87,6 +88,39 @@ pub fn create_scd_faucet(
         policies,
         AccountType::Public,
     )?)
+}
+
+/// The single-signature factory installs AuthControlled. Add the restriction manager, its
+/// policy storage and the tracking key as companion components of our custom send policy.
+fn scd_send_policy(key: EncryptedAssetsIssuerKey) -> Result<SendPolicy> {
+    const NAME: &str = "drex::credit::scd_send_policy";
+    let code = CodeBuilder::default()
+        .compile_component_code(NAME, include_str!("../asm/scd_send_policy.masm"))?;
+    let component = AccountComponent::new(code, vec![], AccountComponentMetadata::new(NAME))?;
+    let root = component
+        .get_procedure_root_by_path(format!("{NAME}::check_send_policy").as_str())
+        .context("missing SCD send procedure")?;
+    Ok(SendPolicy::custom(
+        root,
+        [
+            component,
+            TokenRestrictionPolicy.into(),
+            TokenRestrictionManager.into(),
+            key.into(),
+        ],
+    )?)
+}
+
+/// Read the same restriction maps when a previously issued sale settles.
+fn scd_receive_policy() -> Result<ReceivePolicy> {
+    const NAME: &str = "drex::credit::scd_receive_policy";
+    let code = CodeBuilder::default()
+        .compile_component_code(NAME, include_str!("../asm/scd_receive_policy.masm"))?;
+    let component = AccountComponent::new(code, vec![], AccountComponentMetadata::new(NAME))?;
+    let root = component
+        .get_procedure_root_by_path(format!("{NAME}::check_receive_policy").as_str())
+        .context("missing SCD receive procedure")?;
+    Ok(ReceivePolicy::custom(root, [component])?)
 }
 
 /// A new public non-fungible network faucet controlled by `owner`, which is the only account

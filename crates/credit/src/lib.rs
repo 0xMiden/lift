@@ -17,6 +17,7 @@
 //! [`tracker`] is how an authority follows its token account by account: the issuer the
 //! stablecoin, and the originator its bonds (protocol PR 4284).
 
+pub mod bond;
 pub mod faucets;
 pub mod issuance;
 pub mod issuer;

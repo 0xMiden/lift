@@ -1,0 +1,26 @@
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::asset
+use miden::protocol::native_account
+use miden::standards::expiration
+use miden::standards::faucets::policies::transfer::token_restriction
+
+const ERR_RESTRICTED_RECEIPT = "cannot receive a restricted CCB"
+
+#! A buyer may fill a sale with no new bond output. Check the bond when it enters the vault.
+#! The issuing faucet must still be able to process an already paid holder's BURN note.
+#! Inputs: [ASSET_ID, ASSET_VALUE, pad(8)]
+#! Outputs: [pad(16)]
+@account_procedure
+pub proc check_receive_policy
+    exec.expiration::apply_default
+    exec.native_account::get_id exec.active_account::get_id exec.account_id::eq
+    if.true
+        dropw
+    else
+        exec.asset::id_into_asset_class
+        exec.token_restriction::is_restricted
+        assertz.err=ERR_RESTRICTED_RECEIPT
+    end
+    dropw
+end

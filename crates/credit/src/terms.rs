@@ -356,6 +356,7 @@ impl BondTerms {
             self.loan.digest(),
             self.loan_tag,
             NoteAttachments::default(),
+            None,
         )?;
         let metadata = PartialNoteMetadata::new(self.nft_faucet_id, NoteType::Private)
             .with_tag(SwapNote::create_tag(NoteType::Private, &bond, &principal));
