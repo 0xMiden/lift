@@ -11,7 +11,7 @@ Open the SCD desk to propose terms, or use the shared demo to walk between roles
 
 ## Evidence for the LIFT review (D8 to D10)
 
-This section maps the three test deliverables of the LIFT Learning review to the tests in this repository. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network), at protocol revision `41de52b8`. The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
+This section maps the three test deliverables of the LIFT Learning review to the tests in this repository. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network), at protocol revision `b542d8ea`. The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 
 There are three kinds of tests.
 
@@ -263,7 +263,7 @@ An FIDC with an unspent reserve can reclaim it from the agreed block onward by a
 
 ## Credit issuance on the network
 
-The demo follows Marti’s borrower-originated credit flow at protocol revision `41de52b841630ae86b092057ea3bb2c231316b99`. SCD owns a public NFT faucet, its signing key and its bond-tracking key. The faucet accepts minting through the standard `MINT_ON_PAYMENT` script. The demo trusts the history of that policy. [Executable protocol test](https://github.com/0xMiden/protocol/blob/41de52b841630ae86b092057ea3bb2c231316b99/crates/miden-testing/tests/scripts/credit_issuance.rs#L675)
+The demo follows Marti’s borrower-originated credit flow at protocol revision `b542d8ea63b31556f76873982b84eea7bb09b881`. SCD owns a public NFT faucet, its signing key and its bond-tracking key. The faucet accepts minting through the standard `MINT_ON_PAYMENT` script. The demo trusts the history of that policy. [Executable protocol test](https://github.com/0xMiden/protocol/blob/b542d8ea63b31556f76873982b84eea7bb09b881/crates/miden-testing/tests/scripts/credit_issuance.rs#L675)
 
 | Step | Who acts | Result |
 | --- | --- | --- |
