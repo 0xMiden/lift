@@ -826,30 +826,30 @@ pub(crate) struct Stablecoin {
 }
 
 impl Stablecoin {
+    const FAUCET_LABEL: &str = "stablecoin-faucet";
+
+    fn new_faucet(
+        issuer: AccountId,
+        secret_key: &SecretKey,
+        fee_faucet: AccountId,
+    ) -> Result<Account> {
+        create_stablecoin_faucet(
+            rand::random(),
+            issuer,
+            EncryptedAssetsIssuerKey::new(secret_key.public_key()),
+            fee_faucet,
+        )
+    }
+
     /// Create the issuer's private wallet and deploy the stablecoin faucet it controls.
     /// `issuer_fees` is the issuer's funding note from the distributor.
     pub async fn deploy(net: &mut Net, mut issuer: Actor, issuer_fees: Note) -> Result<Self> {
         net.claim("issuer-claims-fees", &mut issuer, &[issuer_fees])
             .await?;
         let secret_key = SecretKey::with_rng(&mut rand::rng());
-        Self::deploy_faucet(net, issuer, secret_key).await
-    }
-
-    /// Deploy the stablecoin faucet that the funded `issuer` wallet controls and that encrypts
-    /// to `secret_key`'s public half.
-    pub async fn deploy_faucet(
-        net: &mut Net,
-        mut issuer: Actor,
-        secret_key: SecretKey,
-    ) -> Result<Self> {
-        let faucet = create_stablecoin_faucet(
-            rand::random(),
-            issuer.id,
-            EncryptedAssetsIssuerKey::new(secret_key.public_key()),
-            net.fee_faucet,
-        )?;
+        let faucet = Self::new_faucet(issuer.id, &secret_key, net.fee_faucet)?;
         let faucet_id = net
-            .deploy_network_account("stablecoin-faucet", &mut issuer, faucet)
+            .deploy_network_account(Self::FAUCET_LABEL, &mut issuer, faucet)
             .await?;
         Ok(Self {
             issuer,

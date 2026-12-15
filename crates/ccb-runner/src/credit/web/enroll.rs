@@ -22,7 +22,10 @@ use std::{fs, path::Path};
 
 use crate::credit::issuance::scd_account;
 use anyhow::{Context, Result, ensure};
-use drex_atomic_ccb::{cash::new_issuer_key, offer::decode_message};
+use drex_atomic_ccb::{
+    cash::{issuer_key_from_bytes, issuer_public_key, new_issuer_key},
+    offer::decode_message,
+};
 use drex_credit::pool::{self, PoolTerms};
 use drex_participant::{
     API_TOKEN_FILE,
@@ -31,11 +34,15 @@ use drex_participant::{
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
-    account::{AccountId, AccountType},
+    account::{Account, AccountId, AccountType},
+    asset::AssetId,
     note::Note,
     utils::serde::Serializable,
 };
-use miden_standards::note::EncryptedAssetsIssuerKey;
+use miden_standards::{
+    account::{access::Ownable2Step, fees::FeePolicyManager},
+    note::EncryptedAssetsIssuerKey,
+};
 
 use super::{
     super::{Net, Stablecoin},
@@ -75,6 +82,60 @@ pub(super) struct PoolDirectory {
     /// The faucet whose bonds the pool takes: the originator's.
     pub collateral: String,
     pub funds: Vec<(Role, String)>,
+}
+
+/// Both journal entries depend on the faucet ID. Reuse the account file the deployer
+/// writes before sending the fee note, including on retries of earlier bootstraps.
+fn load_or_create_faucet(
+    state: &Path,
+    issuer: AccountId,
+    fee_faucet: AccountId,
+) -> Result<Account> {
+    let key_path = state.join(ISSUER_KEY);
+    let read_key =
+        || issuer_key_from_bytes(&fs::read(&key_path).context("reading the issuer's key")?);
+    let file = load_or_create_account(state, Stablecoin::FAUCET_LABEL, || {
+        // A previous attempt may have saved the key before creating the account.
+        if !key_path.try_exists()? {
+            save(&key_path, &new_issuer_key().to_bytes()[..])?;
+        }
+        let faucet = Stablecoin::new_faucet(issuer, &read_key()?, fee_faucet)?;
+        Ok(AccountFile::new(faucet, vec![]))
+    })?;
+    let (faucet, _) = file.into_parts();
+    drex_credit::faucets::token_supply(&faucet).context("reading the saved stablecoin faucet")?;
+    ensure!(
+        faucet.is_new()
+            && faucet.is_public()
+            && Ownable2Step::try_from_storage(faucet.storage())?.owner() == Some(issuer)
+            && issuer_public_key(&faucet)? == read_key()?.public_key()
+            && FeePolicyManager::fee_asset_id_from_storage(&faucet.storage().to_header())
+                == Some(AssetId::new_fungible(fee_faucet)),
+        "the saved stablecoin faucet does not match this issuer, key or fee asset"
+    );
+    Ok(faucet)
+}
+
+/// The claim can commit before the ID is saved. In that case only the file is missing.
+async fn finish_faucet_deployment(
+    path: &Path,
+    faucet: Account,
+    deployed: Option<Account>,
+    deploy: impl AsyncFnOnce(Account) -> Result<AccountId>,
+) -> Result<()> {
+    let id = faucet.id();
+    let confirmed = match deployed {
+        Some(account) => {
+            ensure!(!account.is_new(), "the stablecoin faucet is not deployed");
+            account.id()
+        }
+        None => deploy(faucet).await?,
+    };
+    ensure!(
+        confirmed == id,
+        "the deployed stablecoin faucet has another ID"
+    );
+    save(path, id.to_hex().as_bytes())
 }
 
 /// Prepare one role in its own volume: wallet, message keys and API token, its funding, the
@@ -138,23 +199,18 @@ pub async fn bootstrap(
         net.claim("claims-fees", &mut actor, &[funding]).await?;
     }
 
-    // The wallet's store allows one instance. Unless the faucet's deployment takes this one,
-    // it is dropped below, before the issuer's backend opens the store again.
-    let mut actor = Some(actor);
     match role {
         Role::Originator => save(&state.join(NFT_FAUCET), account.to_hex().as_bytes())?,
         Role::Authority => {
-            // Save the key first. A faucet whose key was lost could never be read.
-            let key_path = state.join(ISSUER_KEY);
-            if !key_path.try_exists()? {
-                save(&key_path, &new_issuer_key().to_bytes()[..])?;
-            }
             let path = state.join(STABLECOIN_FAUCET);
             if !path.try_exists()? {
-                let key = drex_atomic_ccb::cash::issuer_key_from_bytes(&fs::read(&key_path)?)?;
-                let actor = actor.take().context("the issuer's wallet is open")?;
-                let stablecoin = Stablecoin::deploy_faucet(&mut net, actor, key).await?;
-                save(&path, stablecoin.faucet_id.to_hex().as_bytes())?;
+                let faucet = load_or_create_faucet(state, account, net.fee_faucet)?;
+                let deployed = net.deployed(faucet.id()).await?;
+                finish_faucet_deployment(&path, faucet, deployed, async |faucet| {
+                    net.deploy_network_account(Stablecoin::FAUCET_LABEL, &mut actor, faucet)
+                        .await
+                })
+                .await?;
             }
             save_enrollment(&enrollment.join(STABLECOIN), &fs::read(&path)?)?;
         }
@@ -180,6 +236,7 @@ pub async fn bootstrap(
         );
     }
     save(&state.join(PEER_FILE), &bytes)?;
+    // Release the wallet's store before the issuer's backend opens it again.
     drop(actor);
     drop(net);
 
@@ -381,4 +438,96 @@ pub async fn provision(
     );
     println!("the lending pool is {}", pool.to_hex());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::credit::deployment_funding;
+    use miden_protocol::{
+        Felt,
+        testing::account_id::{
+            ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_PRIVATE_SENDER, ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET,
+            ACCOUNT_ID_SENDER,
+        },
+    };
+
+    #[tokio::test]
+    async fn authority_retries_the_same_funded_faucet() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path();
+        let marker = state.join(STABLECOIN_FAUCET);
+        let issuer = AccountId::try_from(ACCOUNT_ID_SENDER)?;
+        let fee = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let faucet = load_or_create_faucet(state, issuer, fee)?;
+        let id = faucet.id();
+        let (operation, note) = deployment_funding(issuer, id, fee)?;
+
+        // Stop after the send. The account must already be durable, but the ID cannot
+        // be announced until the claim commits.
+        let interrupted = finish_faucet_deployment(&marker, faucet, None, async |account| {
+            let saved = AccountFile::read(state.join("stablecoin-faucet.mac"))?;
+            assert_eq!(saved.account(), &account);
+            anyhow::bail!("interrupted after funding")
+        })
+        .await;
+        assert_eq!(
+            interrupted.unwrap_err().to_string(),
+            "interrupted after funding"
+        );
+        assert!(!marker.try_exists()?);
+
+        let retry = load_or_create_faucet(state, issuer, fee)?;
+        assert_eq!(retry.id(), id);
+        finish_faucet_deployment(&marker, retry, None, async |account| {
+            let (stage, funding) = deployment_funding(issuer, account.id(), fee)?;
+            assert_eq!(stage, operation);
+            assert_eq!(funding.id(), note.id());
+            Ok(account.id())
+        })
+        .await?;
+        assert_eq!(fs::read_to_string(marker)?, id.to_hex());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn authority_recovers_the_id_after_the_claim_without_another_deployment() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path();
+        let issuer = AccountId::try_from(ACCOUNT_ID_SENDER)?;
+        let fee = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let mut deployed = load_or_create_faucet(state, issuer, fee)?;
+        let id = deployed.id();
+        deployed.increment_nonce(Felt::ONE)?;
+
+        let marker = state.join(STABLECOIN_FAUCET);
+        let retry = load_or_create_faucet(state, issuer, fee)?;
+        finish_faucet_deployment(&marker, retry, Some(deployed), async |_| {
+            panic!("the faucet was already deployed")
+        })
+        .await?;
+        assert_eq!(fs::read_to_string(marker)?, id.to_hex());
+        Ok(())
+    }
+
+    #[test]
+    fn authority_rejects_mismatched_faucet_state_without_replacing_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path();
+        let issuer = AccountId::try_from(ACCOUNT_ID_SENDER)?;
+        let fee = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+        let key = new_issuer_key();
+        save(&state.join(ISSUER_KEY), &key.to_bytes()[..])?;
+        let faucet = load_or_create_faucet(state, issuer, fee)?;
+        assert_eq!(issuer_public_key(&faucet)?, key.public_key());
+        let other_issuer = AccountId::try_from(ACCOUNT_ID_PRIVATE_SENDER)?;
+        let other_fee = AccountId::try_from(ACCOUNT_ID_PUBLIC_FUNGIBLE_FAUCET)?;
+        assert!(load_or_create_faucet(state, other_issuer, fee).is_err());
+        assert!(load_or_create_faucet(state, issuer, other_fee).is_err());
+        save(&state.join(ISSUER_KEY), &new_issuer_key().to_bytes()[..])?;
+        assert!(load_or_create_faucet(state, issuer, fee).is_err());
+        let saved = AccountFile::read(state.join("stablecoin-faucet.mac"))?;
+        assert_eq!(saved.account(), &faucet);
+        Ok(())
+    }
 }
