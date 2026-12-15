@@ -1,6 +1,7 @@
 //! The fund verifies a blinded offer, reserves principal, claims its bond and collects or sells it.
 use super::{
     super::{Net, block_seconds, is_rejection},
+    Action,
     codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::bond_terms_view,
@@ -49,10 +50,50 @@ pub(super) const POOL_PATIENCE: u32 = 15;
 
 /// The two notes a fund posts for the lending pool: the pledge of its bond for a loan, and the
 /// payment for a bond, which redeems its own pledge or buys what the other fund pledged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(super) enum Side {
     Pledge,
     Payment,
+}
+
+impl Side {
+    pub fn for_send(action: Action) -> Self {
+        match action {
+            Action::PledgeBond => Self::Pledge,
+            Action::RedeemBond | Action::BuyFromPool => Self::Payment,
+            _ => unreachable!("only a pledge or payment goes to the lending pool"),
+        }
+    }
+}
+
+/// Keep the journal and the replay on the same round, even when another step becomes due.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub(super) enum PoolOperation {
+    Send { round: u32 },
+    Collect(PoolStep),
+}
+
+impl PoolOperation {
+    pub fn label(self, action: Action) -> String {
+        match self {
+            Self::Send { round } => format!("{}-{round}", action.name()),
+            Self::Collect(step) => step.label(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub(super) struct PoolStep {
+    side: Side,
+    receive: bool,
+    round: u32,
+}
+
+impl PoolStep {
+    fn label(self) -> String {
+        let [_, label, _] = step_words(self.side, self.receive);
+        format!("{label}-{}", self.round)
+    }
 }
 
 /// A note this fund posted for the pool. The note derives from the loan's serial, `round`,
@@ -281,16 +322,33 @@ impl Loan {
         .filter(|sent| !sent.closed)
     }
 
-    /// What the fund receives from the pool or takes back now, at chain height `tip`: the
-    /// side, and whether it receives. A payment comes before the pledge it redeems.
-    fn pool_step(&self, tip: u32) -> Option<(Side, bool)> {
-        [Side::Payment, Side::Pledge].into_iter().find_map(|side| {
-            let sent = self.open(side)?;
-            match sent.executed {
-                true => (!sent.received).then_some((side, true)),
-                false => (tip >= sent.until).then_some((side, false)),
-            }
-        })
+    /// What the fund receives from the pool or takes back, with payment before pledge.
+    /// Without a tip, include reclaims whose journal can establish that they were ready.
+    fn pool_steps(&self, tip: Option<u32>) -> impl Iterator<Item = PoolStep> + '_ {
+        [Side::Payment, Side::Pledge]
+            .into_iter()
+            .filter_map(move |side| {
+                let sent = self.open(side)?;
+                let available = match sent.executed {
+                    true => !sent.received,
+                    false => tip.is_none_or(|tip| tip >= sent.until),
+                };
+                available.then_some(PoolStep {
+                    side,
+                    receive: sent.executed,
+                    round: sent.round,
+                })
+            })
+    }
+
+    fn pool_step(&self, tip: u32) -> Option<PoolStep> {
+        self.pool_steps(Some(tip)).next()
+    }
+
+    fn pool_send_round(&self, side: Side, (amount, until): (u64, u32)) -> u32 {
+        self.open(side)
+            .filter(|sent| sent.amount == amount && sent.until == until)
+            .map_or(self.rounds + 1, |sent| sent.round)
     }
 
     /// The note of `round` that the fund `me` posts for `pool`, and the one the pool answers
@@ -332,6 +390,23 @@ impl Loan {
                 };
                 (release.release_note()?, release.return_note()?)
             }
+        })
+    }
+
+    fn pool_collection_note(
+        &self,
+        accounts: (AccountId, AccountId),
+        step: PoolStep,
+    ) -> Result<Note> {
+        let sent = self
+            .open(step.side)
+            .filter(|sent| sent.round == step.round)
+            .context("missing note")?;
+        Ok(if step.receive {
+            self.pool_notes(accounts, step.side, (sent.round, sent.amount, sent.until))?
+                .1
+        } else {
+            sent.note.clone()
         })
     }
 }
@@ -597,16 +672,21 @@ impl Fund {
         l.sale.as_mut().context("missing sale")?.filled = true;
         Ok(Done::Confirmed("Bond purchased.".into()))
     }
+
+    pub fn pool_send_round(&mut self, id: Word, side: Side, terms: (u64, u32)) -> Result<u32> {
+        Ok(self.loan(id)?.pool_send_round(side, terms))
+    }
+
     /// Post a note for the lending pool, which the network executes until `until`: the pledge
     /// of the bond for a loan of `amount`, or the payment of `amount` for the bond. `label` is
-    /// the action, which keys the journal. A pledge is told to the other fund, which needs the
-    /// loan's terms to buy the bond from the pool should this fund not redeem it.
+    /// the action and round, which key the journal. A pledge is told to the other fund, which
+    /// needs the loan's terms to buy the bond from the pool should this fund not redeem it.
     pub async fn send_to_pool(
         &mut self,
         net: &mut Net,
         id: Word,
         side: Side,
-        (amount, until): (u64, u32),
+        (round, amount, until): (u32, u64, u32),
         label: &str,
     ) -> Result<(Done, Vec<Envelope>)> {
         let (me, role) = (self.wallet.id(), self.wallet.role);
@@ -616,7 +696,7 @@ impl Fund {
         // the same request again, after a restart that lost only its acknowledgement
         let known = l
             .open(side)
-            .filter(|sent| sent.amount == amount && sent.until == until)
+            .filter(|sent| sent.round == round && sent.amount == amount && sent.until == until)
             .map(|sent| sent.posted);
         let posted = match known {
             Some(posted) => posted,
@@ -633,11 +713,13 @@ impl Fund {
                         "The bond is reserved for repayment collection."
                     );
                 }
-                let round = l.rounds + 1;
+                ensure!(
+                    round == l.rounds + 1,
+                    "the saved lending pool round has changed"
+                );
                 let (note, _) = l.pool_notes((me, pool), side, (round, amount, until))?;
-                let label = format!("{label}-{round}");
                 let (note, block) = net
-                    .post_network_note(&label, id, &mut self.wallet.actor, &note, pool)
+                    .post_network_note(label, id, &mut self.wallet.actor, &note, pool)
                     .await?;
                 let l = self.loan(id)?;
                 l.rounds = round;
@@ -688,28 +770,29 @@ impl Fund {
             .map(|l| l.terms.id)
     }
 
+    pub fn pool_steps(
+        &mut self,
+        id: Word,
+        tip: Option<u32>,
+    ) -> Result<impl Iterator<Item = PoolStep> + '_> {
+        Ok(self.loan(id)?.pool_steps(tip))
+    }
+
     /// Receive what the pool sent for this loan, or take back what it did not accept: the loan
     /// it paid out, the bond it released, a pledge or a payment after its `until`. Each is a
     /// public note that names this fund and nobody else.
-    pub async fn collect_from_pool(&mut self, net: &mut Net, id: Word) -> Result<Done> {
-        let tip = net.tip().await?.as_u32();
+    pub async fn collect_from_pool(
+        &mut self,
+        net: &mut Net,
+        id: Word,
+        step: PoolStep,
+    ) -> Result<Done> {
+        let PoolStep { side, receive, .. } = step;
         let me = self.wallet.id();
         let pool = self.pool.context("this demo has no lending pool")?;
-        let l = self.loan(id)?;
-        let (side, receive) = l
-            .pool_step(tip)
-            .context("Nothing from the lending pool is waiting for this fund.")?;
-        let sent = l.open(side).context("missing note")?;
-        let [_, label, message] = step_words(side, receive);
-        let label = format!("{label}-{}", sent.round);
-        let note = match receive {
-            true => {
-                l.pool_notes((me, pool), side, (sent.round, sent.amount, sent.until))?
-                    .1
-            }
-            false => sent.note.clone(),
-        };
-        net.take_credit_note(&label, id, &mut self.wallet.actor, &note, &[])
+        let [_, _, message] = step_words(side, receive);
+        let note = self.loan(id)?.pool_collection_note((me, pool), step)?;
+        net.take_credit_note(&step.label(), id, &mut self.wallet.actor, &note, &[])
             .await?;
         let sent = self.loan(id)?.slot(side).as_mut().context("missing note")?;
         sent.received = receive;
@@ -834,7 +917,7 @@ impl Fund {
             loan_to_claim: payment.is_none() && pledge.is_some_and(|p| p.executed && !p.received),
             next: l
                 .pool_step(tip)
-                .map(|(side, receive)| step_words(side, receive)[0]),
+                .map(|step| step_words(step.side, step.receive)[0]),
             ..PoolDealView::default()
         };
         // the note the pool has yet to execute: a payment before the pledge it redeems
@@ -1045,12 +1128,15 @@ impl Fund {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use miden_protocol::testing::account_id::{
         ACCOUNT_ID_REGULAR_PUBLIC_ACCOUNT_IMMUTABLE_CODE, ACCOUNT_ID_SENDER,
     };
 
-    use super::{super::messages::test_proposal, *};
+    use super::{
+        super::{Request, messages::test_proposal},
+        *,
+    };
 
     const FUND_AND_POOL: (u128, u128) = (
         ACCOUNT_ID_SENDER,
@@ -1086,6 +1172,14 @@ mod tests {
             closed: false,
             redeems: false,
         })
+    }
+
+    pub(in crate::credit::web) fn pool_collection_steps(tip: Option<u32>) -> Vec<PoolStep> {
+        let mut l = loan();
+        l.pledge = sent(&l, Side::Pledge, 1, 115);
+        l.pledge.as_mut().unwrap().executed = true;
+        l.payment = sent(&l, Side::Payment, 2, 125);
+        l.pool_steps(tip).collect()
     }
 
     #[test]
@@ -1135,7 +1229,7 @@ mod tests {
         let requested = |loan| loan == id;
         l.holds = true;
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_some());
-        assert_eq!(l.pool_step(120), Some((Side::Pledge, true)));
+        assert_eq!(l.pool_step(120).unwrap().label(), "claim-pool-loan-1");
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
         Ok(())
     }
@@ -1159,7 +1253,7 @@ mod tests {
         let processed: BTreeSet<String> = serde_json::from_slice(&saved_ids)?;
         let requested = |loan| processed.contains(&Messenger::collection_request_id(loan));
         l.pledge.as_mut().unwrap().refusal = Some("pool refused the pledge".into());
-        assert_eq!(l.pool_step(115), Some((Side::Pledge, false)));
+        assert_eq!(l.pool_step(115).unwrap().label(), "reclaim-pledge-1");
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
         l.pledge.as_mut().unwrap().closed = true;
         // Claiming (automatically or manually) precedes the next confirmed observation.
@@ -1183,28 +1277,49 @@ mod tests {
     }
 
     #[test]
-    fn a_fund_takes_from_the_pool_what_is_due_and_nothing_before() {
+    fn a_fund_takes_from_the_pool_what_is_due_and_nothing_before() -> Result<()> {
         let mut l = loan();
         assert_eq!(l.pool_step(1000), None);
-        for side in [Side::Pledge, Side::Payment] {
+        for (side, round, reclaim, claim) in [
+            (Side::Pledge, 1, "reclaim-pledge-1", "claim-pool-loan-1"),
+            (
+                Side::Payment,
+                2,
+                "reclaim-pool-payment-2",
+                "take-pool-bond-2",
+            ),
+        ] {
+            let (posted, answer) = notes(&l, side, round, 115);
+            let accounts = (l.terms.creditor_id, AccountId::try_from(FUND_AND_POOL.1)?);
             // a note the pool has not executed returns only from `until` on
-            *l.slot(side) = sent(&l, side, 1, 115);
+            *l.slot(side) = sent(&l, side, round, 115);
             assert_eq!(l.pool_step(114), None);
-            assert_eq!(l.pool_step(115), Some((side, false)));
-            // once the pool executed it, the fund receives its answer, whatever the height
-            l.slot(side).as_mut().unwrap().executed = true;
-            assert_eq!(l.pool_step(101), Some((side, true)));
+            // once the pool executes it, the answer is available at any height
+            for (executed, tip, label, note) in
+                [(false, 115, reclaim, posted), (true, 101, claim, answer)]
+            {
+                l.slot(side).as_mut().unwrap().executed = executed;
+                let step = l.pool_step(tip).context("a collection step is due")?;
+                assert_eq!(step.label(), label);
+                let saved = serde_json::to_vec(&(&l, step))?;
+                let (restored, step): (Loan, PoolStep) = serde_json::from_slice(&saved)?;
+                assert_eq!(
+                    restored.pool_collection_note(accounts, step)?.id(),
+                    note.id()
+                );
+            }
             l.slot(side).as_mut().unwrap().received = true;
             // a pledge stays open, and a payment for the bond comes before it
             assert_eq!(l.pool_step(500), None);
         }
         l.payment.as_mut().unwrap().received = false;
         l.pledge.as_mut().unwrap().received = false;
-        assert_eq!(l.pool_step(500), Some((Side::Payment, true)));
+        assert_eq!(l.pool_step(500).unwrap().label(), "take-pool-bond-2");
         for side in [Side::Pledge, Side::Payment] {
             l.slot(side).as_mut().unwrap().closed = true;
         }
         assert_eq!(l.pool_step(1000), None);
+        Ok(())
     }
 
     /// A backend that restarts derives the notes it posted from what it saved, and each round
@@ -1214,6 +1329,7 @@ mod tests {
         let mut l = loan();
         l.pledge = sent(&l, Side::Pledge, 1, 115);
         l.payment = sent(&l, Side::Payment, 2, 125);
+        l.payment.as_mut().unwrap().redeems = true;
         (l.rounds, l.noticed, l.forfeited) = (2, true, true);
         l.deal = Some(Deal {
             depositor: l.terms.creditor_id,
@@ -1225,7 +1341,7 @@ mod tests {
             let mut loans: Vec<Loan> = serde_json::from_value(saved)?;
             loans.pop().context("one loan")
         };
-        let restored = restore(saved.clone())?;
+        let mut restored = restore(saved.clone())?;
         assert_eq!(serde_json::to_value(vec![&restored])?, saved);
         // the deal is read from the chain again, never from the file
         assert!(restored.deal.is_none());
@@ -1239,6 +1355,47 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), 6);
+
+        for (action, side, round, deadline, label) in [
+            (Action::PledgeBond, Side::Pledge, 1, 115, "pledge-bond-1"),
+            (Action::RedeemBond, Side::Payment, 2, 125, "redeem-bond-2"),
+            (
+                Action::BuyFromPool,
+                Side::Payment,
+                3,
+                135,
+                "buy-from-pool-3",
+            ),
+        ] {
+            if action == Action::BuyFromPool {
+                restored.pledge.as_mut().unwrap().closed = true;
+                restored.payment.as_mut().unwrap().closed = true;
+            }
+            // Older requests saved the amount and deadline, but no operation identity.
+            let request = Request {
+                loan: Some(l.terms.id),
+                amount: 800,
+                deadline,
+                ..Request::new(action, Role::Creditor)
+            };
+            let request: Request = serde_json::from_value(serde_json::to_value(&request)?)?;
+            assert_eq!(request.pool_operation, None);
+            assert_eq!(Side::for_send(action), side);
+            let recovered = restored.pool_send_round(side, (request.amount, request.deadline));
+            assert_eq!(recovered, round);
+            assert_eq!(
+                PoolOperation::Send { round: recovered }.label(action),
+                label
+            );
+            let accounts = (l.terms.creditor_id, AccountId::try_from(FUND_AND_POOL.1)?);
+            let replayed = restored.pool_notes(
+                accounts,
+                side,
+                (recovered, request.amount, request.deadline),
+            )?;
+            assert_eq!(replayed.0.id(), notes(&l, side, round, deadline).0.id());
+        }
+        assert_eq!(restored.pool_send_round(Side::Pledge, (800, 115)), 3);
 
         // a loan saved before there was a pool has none of this
         let mut old = saved;

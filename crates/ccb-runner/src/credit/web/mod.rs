@@ -35,7 +35,7 @@ mod wallet;
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -796,6 +796,9 @@ struct Request {
     /// part of the note, and fixed here so that a restart posts the same note.
     #[serde(default)]
     deadline: u32,
+    /// The exact pool submission or collection step this request is reconciling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pool_operation: Option<fund::PoolOperation>,
     /// The issuer's action addresses the lending pool, which is no role.
     #[serde(default)]
     pool: bool,
@@ -804,29 +807,28 @@ struct Request {
 impl Request {
     // The SDK journal is persisted before submission. An error before that point can be retried
     // as a fresh action. After submission only this exact request can resume the operation.
-    fn journal_exists(&self, net: &Net, actor: AccountId) -> bool {
-        let Some(id) = self.loan else { return false };
+    fn journal_exists(&self, dir: &Path, actor: AccountId) -> bool {
+        if let Some(operation) = self.pool_operation {
+            return self.journal_exists_for(dir, actor, &operation.label(self.action));
+        }
         let label = match self.action {
             Action::AcceptTerms => "authorize-loan",
             Action::IssueBond => "issue-credit",
-            _ => self.action.name(),
+            Action::PledgeBond
+            | Action::RedeemBond
+            | Action::BuyFromPool
+            | Action::CollectFromPool => {
+                return false;
+            }
+            action => action.name(),
         };
-        let stage = format!("{}-{}-{label}", actor.to_hex(), id.to_hex());
-        // A step with the lending pool can repeat on one loan, so its journal entries are
-        // numbered: `pledge-bond-1`, `pledge-bond-2`.
-        if matches!(
-            self.action,
-            Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool
-        ) {
-            return std::fs::read_dir(&net.dir).is_ok_and(|entries| {
-                entries.flatten().any(|entry| {
-                    entry.file_name().to_str().is_some_and(|name| {
-                        name.starts_with(&format!("{stage}-")) && name.ends_with(".transaction")
-                    })
-                })
-            });
-        }
-        net.dir.join(format!("{stage}.transaction")).exists()
+        self.journal_exists_for(dir, actor, label)
+    }
+
+    fn journal_exists_for(&self, dir: &Path, actor: AccountId, label: &str) -> bool {
+        let Some(id) = self.loan else { return false };
+        let stage = Net::loan_stage(actor, id, label);
+        dir.join(format!("{stage}.transaction")).exists()
     }
 
     fn new(action: Action, actor: Role) -> Self {
@@ -838,6 +840,7 @@ impl Request {
             amount: 0,
             percent: 0,
             deadline: 0,
+            pool_operation: None,
             pool: false,
         }
     }
@@ -1176,7 +1179,7 @@ impl Desk {
                         _
                     ))
                 );
-                if definitive || !request.journal_exists(&self.net, account) {
+                if definitive || !request.journal_exists(&self.net.dir, account) {
                     self.pending = None;
                     self.checkpoint()?;
                 }

@@ -54,7 +54,7 @@ use super::{
     StateQuery, StateSnapshot,
     authority::Authority,
     borrower::Borrower,
-    fund::{Fund, Side},
+    fund::{Fund, PoolOperation, PoolStep, Side},
     messages::{Envelope, Message, Role},
     now,
     originator::Originator,
@@ -322,19 +322,88 @@ impl Backend {
         self.save()?;
         Ok(count)
     }
+
+    fn journaled_collection(
+        request: &Request,
+        dir: &Path,
+        account: AccountId,
+        steps: impl Iterator<Item = PoolStep>,
+    ) -> Option<PoolOperation> {
+        steps.map(PoolOperation::Collect).find(|operation| {
+            request.journal_exists_for(dir, account, &operation.label(request.action))
+        })
+    }
+
+    async fn resolve_pool_operation(&mut self, request: &Request) -> Result<Option<PoolOperation>> {
+        let Party::Fund(fund) = &mut self.party else {
+            return Ok(None);
+        };
+        let loan = || request.loan.context("the action needs a loan");
+        Ok(match request.action {
+            Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool => {
+                let side = Side::for_send(request.action);
+                let round =
+                    fund.pool_send_round(loan()?, side, (request.amount, request.deadline))?;
+                Some(PoolOperation::Send { round })
+            }
+            Action::CollectFromPool => {
+                let loan = loan()?;
+                // In an older checkpoint a journal can identify the submitted step even
+                // when another step would come first at today's tip.
+                if self.pending.is_some()
+                    && let Some(operation) = Self::journaled_collection(
+                        request,
+                        &self.net.dir,
+                        fund.wallet.id(),
+                        fund.pool_steps(loan, None)?,
+                    )
+                {
+                    return Ok(Some(operation));
+                }
+                let tip = self.net.tip().await?.as_u32();
+                fund.pool_steps(loan, Some(tip))?
+                    .next()
+                    .map(PoolOperation::Collect)
+            }
+            _ => None,
+        })
+    }
+
+    fn clear_failed_action(
+        pending: &mut Option<Request>,
+        dir: &Path,
+        account: AccountId,
+        definitive: bool,
+    ) -> bool {
+        if definitive
+            || !pending
+                .as_ref()
+                .is_some_and(|request| request.journal_exists(dir, account))
+        {
+            *pending = None;
+            return true;
+        }
+        false
+    }
+
     async fn execute(&mut self, request: &Request) -> Result<(Done, usize)> {
         self.flush_outgoing()?;
-        ensure!(
-            self.pending
-                .as_ref()
-                .is_none_or(|pending| pending == request),
-            "An interrupted action must reconcile first."
-        );
+        let mut request = request.clone();
+        if let Some(pending) = &self.pending {
+            request.pool_operation = request.pool_operation.or(pending.pool_operation);
+            ensure!(
+                pending == &request,
+                "An interrupted action must reconcile first."
+            );
+        }
+        if request.pool_operation.is_none() {
+            request.pool_operation = self.resolve_pool_operation(&request).await?;
+        }
         if request.action.on_loan() {
             self.pending = Some(request.clone());
             self.save()?;
         }
-        let (done, envelopes) = match self.run(request).await {
+        let (done, envelopes) = match self.run(&request).await {
             Ok(result) => result,
             Err(error) => {
                 let account = self.messenger.directory.account(request.actor)?;
@@ -344,8 +413,8 @@ impl Backend {
                         _
                     ))
                 );
-                if definitive || !request.journal_exists(&self.net, account) {
-                    self.pending = None;
+                if Self::clear_failed_action(&mut self.pending, &self.net.dir, account, definitive)
+                {
                     self.save()?;
                 }
                 if definitive {
@@ -428,16 +497,19 @@ impl Backend {
             }
             (Party::Fund(fund), Action::BuyBond) => (fund.buy(net, loan()?).await?, vec![]),
             (Party::Fund(fund), Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool) => {
-                let side = match action {
-                    Action::PledgeBond => Side::Pledge,
-                    _ => Side::Payment,
+                let Some(operation @ PoolOperation::Send { round }) = request.pool_operation else {
+                    bail!("missing lending pool submission");
                 };
-                let terms = (amount, request.deadline);
-                fund.send_to_pool(net, loan()?, side, terms, action.name())
+                let side = Side::for_send(action);
+                let terms = (round, amount, request.deadline);
+                fund.send_to_pool(net, loan()?, side, terms, &operation.label(action))
                     .await?
             }
             (Party::Fund(fund), Action::CollectFromPool) => {
-                (fund.collect_from_pool(net, loan()?).await?, vec![])
+                let Some(PoolOperation::Collect(step)) = request.pool_operation else {
+                    bail!("Nothing from the lending pool is waiting for this fund.");
+                };
+                (fund.collect_from_pool(net, loan()?, step).await?, vec![])
             }
             (Party::Authority(authority), Action::Mint) => {
                 authority.mint(net, target()?, amount).await?
@@ -1462,6 +1534,116 @@ mod tests {
             bail!("the legacy wallet was opened");
         };
         assert!(format!("{error:#}").contains("reset"), "{error:#}");
+        Ok(())
+    }
+
+    fn restart_with_pending(dir: &Path, request: &Request) -> Result<Request> {
+        let saved = json!({"party": null, "notes": null, "processed": [], "pending": request});
+        fs::write(dir.join(STATE_FILE), serde_json::to_vec(&saved)?)?;
+        SavedRole::load(dir)?
+            .and_then(|saved| saved.pending)
+            .context("missing pending request after restart")
+    }
+
+    fn write_journal(dir: &Path, account: AccountId, loan: Word, label: &str) -> Result<()> {
+        let path = dir.join(format!(
+            "{}-{}-{label}.transaction",
+            account.to_hex(),
+            loan.to_hex()
+        ));
+        Ok(fs::write(path, [])?)
+    }
+
+    #[test]
+    fn an_interrupted_pledge_uses_only_its_own_rounds_journal() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let dir = work.path();
+        let account = super::super::messages::test_proposal().borrower;
+        let loan = Word::from([1u32, 2, 3, 4]);
+        let request = Request {
+            loan: Some(loan),
+            amount: 800,
+            deadline: 130,
+            pool_operation: Some(PoolOperation::Send { round: 2 }),
+            ..Request::new(Action::PledgeBond, Role::Creditor)
+        };
+        write_journal(dir, account, loan, "pledge-bond-1")?;
+        let mut pending = Some(restart_with_pending(dir, &request)?);
+        assert!(Backend::clear_failed_action(
+            &mut pending,
+            dir,
+            account,
+            false
+        ));
+        assert!(pending.is_none());
+
+        write_journal(dir, account, loan, "pledge-bond-2")?;
+        pending = Some(request.clone());
+        assert!(!Backend::clear_failed_action(
+            &mut pending,
+            dir,
+            account,
+            false
+        ));
+        let restored = restart_with_pending(dir, &pending.context("submitted pledge")?)?;
+        assert_eq!(restored, request);
+        assert!(restored.journal_exists(dir, account));
+        let mut pending = Some(restored);
+        assert!(Backend::clear_failed_action(
+            &mut pending,
+            dir,
+            account,
+            true
+        ));
+        assert!(pending.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_legacy_collection_recovers_its_numbered_journal_after_the_tip_advances() -> Result<()> {
+        use super::super::fund::tests::pool_collection_steps;
+
+        let work = tempfile::tempdir()?;
+        let dir = work.path();
+        let account = super::super::messages::test_proposal().borrower;
+        let loan = Word::from([1u32, 2, 3, 4]);
+        let request = Request {
+            loan: Some(loan),
+            ..Request::new(Action::CollectFromPool, Role::Creditor)
+        };
+        let mut legacy = restart_with_pending(dir, &request)?;
+        assert_eq!(legacy.pool_operation, None);
+        let before = PoolOperation::Collect(pool_collection_steps(Some(124))[0]);
+        let after = PoolOperation::Collect(pool_collection_steps(Some(125))[0]);
+        assert_eq!(before.label(request.action), "claim-pool-loan-1");
+        assert_eq!(after.label(request.action), "reclaim-pool-payment-2");
+
+        let journaled = |request| {
+            Backend::journaled_collection(
+                request,
+                dir,
+                account,
+                pool_collection_steps(None).into_iter(),
+            )
+        };
+        write_journal(dir, account, loan, "claim-pool-loan-2")?;
+        assert_eq!(journaled(&legacy), None);
+        write_journal(dir, account, loan, "claim-pool-loan-1")?;
+        legacy.pool_operation = journaled(&legacy);
+        assert_eq!(legacy.pool_operation, Some(before));
+
+        let restored = restart_with_pending(dir, &legacy)?;
+        let mut pending = Some(restored);
+        assert!(!Backend::clear_failed_action(
+            &mut pending,
+            dir,
+            account,
+            false
+        ));
+        assert_eq!(
+            pending.context("submitted collection")?.pool_operation,
+            Some(before)
+        );
         Ok(())
     }
 

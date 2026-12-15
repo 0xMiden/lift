@@ -10,7 +10,7 @@ use miden_client::transaction::{TransactionRequest, TransactionStatus};
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
-    account::auth::AuthSecretKey,
+    account::{AccountId, auth::AuthSecretKey},
     block::BlockNumber,
     note::{Note, NoteDetails, NoteId},
     transaction::OutputNote,
@@ -31,6 +31,10 @@ pub(super) fn scd_account(key: EncryptedAssetsIssuerKey) -> Result<AccountFile> 
 }
 
 impl Net {
+    pub(super) fn loan_stage(actor: AccountId, id: Word, label: &str) -> String {
+        format!("{}-{}-{label}", actor.to_hex(), id.to_hex())
+    }
+
     /// The journal key identifies a business action across restarts. Before creating another
     /// transaction the ledger resolves the original transaction in the SDK store and on chain.
     pub(super) async fn loan_transaction(
@@ -41,7 +45,7 @@ impl Net {
         request: TransactionRequest,
         expected: &[Note],
     ) -> Result<Receipt> {
-        let stage = format!("{}-{}-{label}", actor.id.to_hex(), id.to_hex());
+        let stage = Self::loan_stage(actor.id, id, label);
         let pending = record::Pending::of(&request);
         let (result, proving) = self
             .ledger
