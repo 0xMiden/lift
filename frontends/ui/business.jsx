@@ -1,5 +1,6 @@
 import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
 import { PledgeAmount, Step, Tabs } from "./controls";
+import { BondDecision, BondNotice } from "./bond";
 import { AccountsTable } from "./ledger";
 import { names } from "./parties";
 import { bondPlace, business, lasting, loanSteps, loanStatus, movement, percent, pledgeDefault, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
@@ -246,7 +247,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
             <span className="caption">Loan and bond (CCB)</span>
           </div>
         </div>
-        <span className={"pill " + (actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
+        <span className={"pill " + (loan.bondFrozen || loan.reclaimAt ? "warn" : actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
       </div>
       <div className="record-main">
         <div>
@@ -274,6 +275,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
           </div>
         )}
       </div>
+      <BondNotice loan={loan} role={role} />
       {loan.pool && <PoolDeal deal={loan.pool} role={role} />}
       {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
       {(loan.accepted != null || loan.bondStatus) && (
@@ -289,7 +291,8 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
         <p className="hint">This account accepts incoming loan payments and bonds automatically.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} secondary={name === "freeze-bond"} fields={{ loan: loan.id, actor: role }}>
+          <BondDecision name={name} loan={loan} />
           {name === "offer-loan" && (
             <label>
               Fund

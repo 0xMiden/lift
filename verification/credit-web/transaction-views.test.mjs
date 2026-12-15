@@ -786,6 +786,45 @@ const shows = (text, expected, what) => {
   for (const words of expected) assert.ok(text.includes(words), `${what} lacks "${words}"`);
 };
 
+test("only the SCD sees the seizure destination, decision history and confirmation", async (t) => {
+  const token = "0x" + "f".repeat(64);
+  const loan = pooledLoan(3, {
+    stage: "issued", statusCode: "bond-frozen", bondStatus: "issued", bondFrozen: true,
+    bond: { state: "held", role: "creditor", account: fundAccount },
+    bondOrders: [{ action: "freeze-bond", block: 91, token }], seizeAfter: 111,
+    actions: ["unfreeze-bond", "seize-bond"],
+  });
+  const scd = await bothViews(t, "originator", "originator", {
+    account: "0x" + "1".repeat(30), loans: [loan], actions: [{ name: "propose-loan", available: true }],
+  });
+  for (const { markup, text } of [scd.business, scd.advanced]) {
+    shows(text, ["Unfreeze CCB", "Seize and replace CCB", "FIDC 2 (second fund)", "I confirm permanent seizure"], "SCD");
+    const box = markup.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0];
+    assert.ok(box?.includes('name="target"') && box.includes('value="investor"') && box.includes("required"));
+    assert.doesNotMatch(box, /checked/);
+    assert.match(markup, /name="decision" value="2"/);
+  }
+  shows(scd.advanced.text, ["Freeze CCB · block 91", token], "decision history");
+  assert.ok(!scd.business.text.includes(token));
+});
+
+test("a borrower distinguishes a pending payment from recovery after seizure", async (t) => {
+  const borrower = await bothViews(t, "borrower", "borrower", {
+    account: "0x" + "4".repeat(30), balance: 0, unclaimed: [], autoClaim: true,
+    actions: ["manual-claim", "claim", "pay"].map((name) => ({ name, available: true })),
+    loans: [
+      pooledLoan(1, { statusCode: "repayment-pending", repaymentPending: true }),
+      pooledLoan(2, { statusCode: "reclaim-repayment", repaymentPending: true, bondGeneration: 1,
+        reclaimAt: 103, actions: ["reclaim-repayment"] }),
+    ],
+  });
+  shows(borrower.business.text, ["Payment sent · awaiting collection", "Recover repayment", "previous CCB"], "borrower");
+  shows(borrower.advanced.text, ["Recovery starts at block 103", "Recover repayment"], "borrower");
+  for (const { markup } of [borrower.business, borrower.advanced]) {
+    assert.doesNotMatch(markup, /value="(repay|seize-bond|freeze-bond)"/);
+  }
+});
+
 test("the pool's desk shows its public state and has nothing to press", async (t) => {
   const deal = { bond: "0x" + "c".repeat(64), depositor: fundAccount, depositorRole: "creditor", loan: 800, redemption: 816,
     deadline: 140, deadlinePassed: false, secondsLeft: 240 };

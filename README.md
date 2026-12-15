@@ -1,6 +1,6 @@
 # LIFT · Credit issuance
 
-The borrower authorizes the loan on-chain, the fund reserves the principal, and SCD signs one transaction to deliver the bond and pay the borrower. Start the seven isolated role desks, the lending pool's desk and the shared demo in the `lift-credit-v2` Compose project.
+The borrower authorizes the loan on-chain, the fund reserves the principal, and SCD signs one transaction to deliver the bond and pay the borrower. Start the seven isolated role desks, the lending pool's desk and the shared demo in the `lift-credit-v2-ccb` Compose project.
 
 ```sh
 ./scripts/credit-v2 build-node    # once for this protocol revision
@@ -11,7 +11,7 @@ Open the SCD desk to propose terms, or use the shared demo to walk between roles
 
 ## Evidence for the LIFT review (D8 to D10)
 
-This section maps the three test deliverables of the LIFT Learning review to the tests in this repository. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network), at protocol revision `deb4cd1b`. The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
+This section maps the three test deliverables of the LIFT Learning review to the tests in this repository. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network), at protocol revision `41de52b8`. The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 
 There are three kinds of tests.
 
@@ -35,7 +35,7 @@ cargo +1.99.1 test --locked -p drex-credit    # in-process tests
 | --- | --- | --- | --- |
 | D8, atomic delivery versus payment | `flow.rs`: `signed_scd_issues_the_fund_bond_and_the_exact_private_principal`, `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing` | `bond`: missing and mismatched inputs, exact payout, duplicate issuance. `escrow-reclaim`. `bond-tracking`: an underfunded purchase and a second purchase are refused | `credit-roles-verify`: automatic issuance, duplicate issuance refused after a restart, cancellation and escrow reclaim |
 | D8, composability | `composability.rs`: `a_bond_is_pledged_redeemed_and_liquidated`, `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`, `the_pool_releases_a_bond_only_by_its_rules`, `only_listed_accounts_take_the_bond` | `collateral`: a bond pledged to a lending pool and sold after the deadline. `pool`: the pool as a network account without a key, with a pledge redeemed, an early purchase refused and a purchase from the deadline on | `credit-roles-verify`: stage `pool`, a pledge redeemed, two pledges the pool refuses, and a purchase by the second fund after the deadline, with the originator's and the issuer's ledgers checked at each step |
-| D9, supervision and controls | `flow.rs`: `issuer_blocks_confiscates_and_remints_through_notes`, `issuer_controls_bind_a_private_holder`, `rejection_messages_are_the_protocol_ones`, `a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers`. `tracking.rs`: `originator_tracks_private_bond_transfers`, `ledgers_match_the_wallets_and_the_supply` | `confiscation`, `tracking`, `bond-tracking` | `credit-roles-check`: keys, storage, API and desk isolation. `credit-roles-verify`: stages `confiscation` and `private-controls` |
+| D9, supervision and controls | `flow.rs`: `seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder`, `issuer_blocks_confiscates_and_remints_through_notes`, `issuer_controls_bind_a_private_holder`, `rejection_messages_are_the_protocol_ones`, `a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers`. `tracking.rs`: `originator_tracks_private_bond_transfers`, `ledgers_match_the_wallets_and_the_supply` | `confiscation`, `tracking`, `bond-tracking` | `credit-roles-check`: keys, storage, API and desk isolation. `credit-roles-verify`: stages `confiscation`, `private-controls`, `ccb-freeze`, `ccb-seize` and `ccb-recover` |
 | D10, payment reconciliation | `flow.rs`: `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing`. `tracking.rs`: `originator_tracks_private_bond_transfers` | `bond`: a repayment is refused to an account without the bond. `bond-tracking`: repayment to the new holder after a sale, refused to the seller | `credit-roles-verify`: repayment to a second fund after a sale |
 
 The local network runs a node, three validators, a prover, the explorer, seven role backends, each of which proves its own transactions, and the lending pool's read-only backend. We run Docker with 16 GB for all of them together.
@@ -263,7 +263,7 @@ An FIDC with an unspent reserve can reclaim it from the agreed block onward by a
 
 ## Credit issuance on the network
 
-The demo follows Marti’s borrower-originated credit flow at protocol revision `deb4cd1b224016bec751ca7d8a0630ed4e23c2a1`. SCD owns a public NFT faucet, its signing key and its bond-tracking key. The faucet accepts minting through the standard `MINT_ON_PAYMENT` script. The demo trusts the history of that policy. [Executable protocol test](https://github.com/0xMiden/protocol/blob/deb4cd1b224016bec751ca7d8a0630ed4e23c2a1/crates/miden-testing/tests/scripts/credit_issuance.rs#L495)
+The demo follows Marti’s borrower-originated credit flow at protocol revision `41de52b841630ae86b092057ea3bb2c231316b99`. SCD owns a public NFT faucet, its signing key and its bond-tracking key. The faucet accepts minting through the standard `MINT_ON_PAYMENT` script. The demo trusts the history of that policy. [Executable protocol test](https://github.com/0xMiden/protocol/blob/41de52b841630ae86b092057ea3bb2c231316b99/crates/miden-testing/tests/scripts/credit_issuance.rs#L675)
 
 | Step | Who acts | Result |
 | --- | --- | --- |
@@ -275,9 +275,20 @@ The demo follows Marti’s borrower-originated credit flow at protocol revision 
 | Claim | Fund and borrower | The fund derives the bond note from its escrow serial. The borrower follows its request nullifier to the issuing transaction and checks the payout and attachment against the committed note ID. Both wallets can claim automatically or manually. |
 | Sell and repay | Borrower, SCD and current holder | The borrower submits a private repayment swap. SCD waits for any sale to settle, then relays the sealed swap to the holder. Its metadata identifies the borrower to that holder. The holder collects principal and interest and returns the bond in a public burn note. SCD signs the burn. |
 
+### Freeze or seize a CCB
+
+**SCD controls individual CCBs.** The stablecoin issuer controls cash. Its desk gets no loan, decision history or borrower instructions. To try the controls, open **Issued** at SCD after the fund claims its CCB.
+
+1. Choose **Freeze CCB**. The CCB stays where it is. The [send policy](crates/credit/asm/scd_send_policy.masm) prevents a new sale, pledge or collection and keeps the encrypted tracking attachment on allowed transfers. The [receive policy](crates/credit/asm/scd_receive_policy.masm) also prevents a buyer from filling an earlier listing. SCD can finish burning a bond already returned for payment.
+2. Choose **Unfreeze CCB** to resume the same loan. Alternatively, leave it frozen for 20 blocks so earlier transfer proofs can expire. SCD checks the holder and settlement again. A bond in delivery or in the lending pool cannot be seized. A freeze does not extend the pool deadline.
+3. For a held or listed bond, confirm the other fund by name and choose **Seize and replace CCB**. One signed transaction permanently restricts the old NFT and issues a private replacement to that fund. The old NFT may remain in a wallet or listing. Each desk follows the [faucet’s replacement links](crates/credit/src/bond.rs) from the original terms. SCD’s Advanced view lists each decision, token and confirmation block.
+4. The new fund claims the replacement. Principal and interest stay the same. If the borrower already set aside a payment, the borrower desk offers **Recover repayment** once the old payment is eligible. Wait for the cash to return, then repay. SCD forwards only the payment for the current CCB to its confirmed holder. Collection settles the debt, and SCD burns the returned replacement.
+
+The desk creates [reclaimable payment swaps](crates/credit/src/issuance.rs) with a 20-block delay. The protocol allows the borrower to reclaim an unspent swap from its specified height. The demo offers recovery only for a superseded CCB. A freeze also pauses new payments in the desk. A cash-only note does not invoke the CCB policy. These controls cover a whole CCB and one successor at a time. They do not split proceeds across liens or implement court deposits.
+
 ### Run alongside the previous demo
 
-The launcher uses Compose project `lift-credit-v2`, a fresh network, project-scoped wallets and faucets, a separate operator credential and separate host ports. Build and verify a loan before changing the entry point shared with participants. Keep the prior project running for its open loans and rollback.
+The launcher provisions a new network and wallets in Compose project `lift-credit-v2-ccb`. The protocol pin includes [SWAP reclaim support](https://github.com/0xMiden/protocol/pull/4321) and the [replacement repayment test](https://github.com/0xMiden/protocol/pull/4355). Run `build-node` before starting the desks. Existing faucets lack these policies and existing payment notes cannot acquire a reclaim condition. Keep the previous project and its volumes for open loans. The launcher retains the same host ports as `lift-credit-v2`, so use a separate Docker host or free those ports before starting it.
 
 If the demo runs on its own Docker daemon, its client configuration can live under `.drex/credit-v2/docker-client`. Select the demo context with `docker --config .drex/credit-v2/docker-client context use <context>`. The launcher uses this checkout’s configuration when `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` are unset. Run the verification commands in sequence when they share a local prover host.
 
@@ -369,8 +380,9 @@ Business shows the proposal, authorization, funds reserved, issuance and collect
 | `escrow` | Fund → SCD | Sealed escrow with the stablecoin issuer’s attachment |
 | `cancelled` | SCD → fund | Cancellation observed for the proposal |
 | `sale-offer` | Seller → buyer | Bond, sale price and sale-note details |
-| `reserve-collection` | SCD → current holder | Loan ID for the bond to reserve |
-| `collection-reserved` | Current holder → SCD | Confirmation that the fund has reserved the bond for collection |
+| `replacement` | SCD → receiving fund | Fund offer and private delivery of the replacement CCB |
+| `reserve-collection` | SCD → current holder | Loan ID and current token to reserve |
+| `collection-reserved` | Current holder → SCD | Confirmation for that loan ID and token |
 | `repayment` | Borrower → SCD → reserving holder | Sealed repayment and the information to return the bond |
 | `payment` | Issuer or payer → payee | Transfer details for the receiving wallet |
 | `pledge-notice` | Fund that pledges a bond → the other fund | What a buyer of the bond gets in a `sale-offer`, without a sale: the fund's offer, which holds a commitment to the borrower and not its account, and the block of the pledge |
@@ -385,8 +397,10 @@ The fund’s offer, saved terms and issuance-stage cards omit the borrower’s a
 | --- | --- | --- |
 | `propose-loan` | originator | `principal`, `interestPercent`, `borrower` (the demo has one) |
 | `offer-loan` | originator | `loan`, `creditor` (`creditor` or `investor`) |
-| `accept-terms`, `cancel-request`, `take-loan`, `repay` | borrower | `loan` |
+| `accept-terms`, `cancel-request`, `take-loan`, `repay`, `reclaim-repayment` | borrower | `loan` |
 | `issue-bond` | originator | `loan` |
+| `freeze-bond`, `unfreeze-bond` | originator | `loan`, optional `decision` (next order number, starting at 1) |
+| `seize-bond` | originator | `loan`, `target` (the other fund), optional `decision` |
 | `fund-loan`, `reclaim-escrow`, `claim-bond`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |
 | `offer-sale` | a fund | `actor`, `loan`, `price` |
 | `pledge-bond` | a fund, with a backend per role | `actor`, `loan`, `amount` (default: 80% of the principal, at most the pool's cap) |
@@ -404,7 +418,7 @@ The fund’s offer, saved terms and issuance-stage cards omit the borrower’s a
 
 For a **secondary sale**, the seller offers the bond in a private SWAP with a private P2ID for the price. The buyer fills the sale. The borrower’s repayment commits to the BURN recipient, which lets the current bondholder collect and return the bond to SCD. [Sale notes](crates/credit/src/sale.rs)
 
-[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's scenarios and a secondary sale and checks balances, supply, restricted amounts and the burned bond. After each step it compares the authority's ledger with every wallet's own balance and the supply, and the bond holder the originator reads from the chain with what the funds hold. It checks that no fund knows of a proposal the borrower has not accepted, that the terms went to the borrower alone, and that fund offers withhold the borrower’s account. The collecting holder can read the repayment sender. It switches every account to claiming by hand first, so that it sees each note in transit, and at the end lets one account claim a mint by itself. The API has no host port, so run it inside the web app's container.
+[`verification/credit-web/drive.mjs`](verification/credit-web/drive.mjs) drives the API through the test's scenarios, a secondary sale and seizure of a listed CCB. It checks balances, supply, restricted amounts and the burned bond. After each step it compares the authority's ledger with every wallet's own balance and the supply, and the bond holder the originator reads from the chain with what the funds hold. It checks that no fund knows of a proposal the borrower has not accepted, that the terms went to the borrower alone, and that fund offers withhold the borrower’s account. The collecting holder can read the repayment sender. It switches every account to claiming by hand first, so that it sees each note in transit, and at the end lets one account claim a mint by itself. The API has no host port, so run it inside the web app's container.
 
 ```sh
 docker exec -i <project>-credit-web-1 node - < verification/credit-web/drive.mjs
@@ -532,11 +546,12 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 `./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. For the lending pool's backend it checks that it holds no wallet, key or message identity, that it answers only its own token and has no action, and that nothing it serves or keeps holds the borrower's account. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. Its last three stages compare the authority's ledger with the wallets and token supply. Two exercise the account controls and the third takes a bond through the lending pool.
+`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. It also checks CCB controls and compares the authority's ledger with the wallets and token supply.
 
+- `ccb-freeze`, `ccb-seize` and `ccb-recover` exercise a freeze, unfreeze and a second freeze with a payment outstanding. Four desks restart after seizure. The borrower recovers the first payment and pays the new holder once.
 - `confiscation` blocks Company B's public account, confiscates part of its balance, re-mints the seized amount to the recovery account, and unblocks Company B. The driver reconciles the ledger after confiscation, after the recovery account claims the re-mint, and after Company B's final payment.
 - `private-controls` applies the same controls to the borrower's private account and adds freeze and unfreeze. The driver reconciles at the initial mint and claim, after the freeze, unfreeze and block, after the authority re-decrypts the chain, after confiscation and the recovery claim, and when the borrower claims after unblock. It also reconciles after both of the borrower's successful payments.
-- `pool` takes one bond through the lending pool four times. The first fund pledges and redeems. The issuer freezes the pool's balance and then blocks the pool: each time the pool refuses the pledge on the ledger and the fund's backend takes the bond back. The fund pledges again, the borrower repays and the repayment waits, the deadline passes, the second fund buys the bond from the pool and collects the repayment, and SCD burns the bond. The driver checks the holder SCD names at each step and reconciles the issuer's ledger, the pool included, after each ending. It waits for one deadline (20 blocks) and two refused pledges (15 blocks each).
+- `pool` takes one bond through the lending pool four times. SCD freezes the pledged CCB. Redemption and seizure are refused, the deadline stays fixed, and the fund redeems after SCD unfreezes it. The issuer freezes the pool's balance and then blocks the pool: each time the pool refuses the pledge on the ledger and the fund's backend takes the bond back. The fund pledges again, the borrower repays and the repayment waits, the deadline passes, the second fund buys the bond from the pool and collects the repayment, and SCD burns the bond. The driver checks the holder SCD names at each step and reconciles the issuer's ledger, the pool included, after each ending. It waits for one deadline (20 blocks) and two refused pledges (15 blocks each).
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after automatic issuance and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 
@@ -547,7 +562,7 @@ npm --prefix frontends run build -w @lift/credit
 node --test verification/credit-web/transaction-views.test.mjs   # includes the lending pool at the desks
 ```
 
-With both web modes running, the browser walks exercise real loans through the Business and Advanced views. Advanced inspects the SCD issuance card, both inputs and both outputs. Business follows authorization through collection. Screenshots are saved in the project’s private `CREDIT_WALK_DIR`, which defaults to `.drex/credit-v2/roles/browser-walks` under the fresh launcher.
+With both web modes running, the browser walks exercise real loans through the Business and Advanced views. Advanced inspects the SCD issuance card, both inputs and both outputs. Business follows authorization through collection. Screenshots are saved in the project’s private `CREDIT_WALK_DIR`, which defaults to `.drex/credit-v2/roles-ccb/browser-walks` under the fresh launcher.
 
 ```sh
 ./scripts/credit-v2 credit-browser-walks

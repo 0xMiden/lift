@@ -64,11 +64,11 @@ export const loanSteps = (loan, automatic, pool) =>
 // What each desk is for. `split` is the layout with a backend per role.
 const deskAbout = {
   originator: () =>
-    `Agrees terms with ${names.borrower}, selects a fund after authorization, and delivers the bond and principal together once the fund reserves the money.`,
+    `Agrees terms with ${names.borrower}, selects a fund and delivers the bond and principal together. SCD can freeze or replace an individual CCB.`,
   fund: () =>
-    `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It learns who borrowed only when it collects a repayment.`,
+    `Finances loans, holds their bonds and can sell a bond to ${names.investor}. It sees the borrower’s account when SCD sends a payment for collection.`,
   investor: () =>
-    `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before the loan is repaid. It learns who borrowed only when it collects a repayment.`,
+    `Can finance loans or buy a bond from ${names.creditor}. It sees the borrower’s account when SCD sends a payment for collection.`,
   borrower: () => "Accepts loan terms, receives the principal and repays it with interest.",
   authority: () =>
     "Issues the stablecoin, can block accounts, freeze or confiscate funds and re-issue them, and follows every account's balance once it opens the supervisory view.",
@@ -139,6 +139,10 @@ const actionLabels = {
   provision: "Set up the demo",
   "propose-loan": "Propose a loan",
   "issue-bond": "Issue",
+  "freeze-bond": "Freeze CCB",
+  "unfreeze-bond": "Unfreeze CCB",
+  "seize-bond": "Seize and replace CCB",
+  "reclaim-repayment": "Recover repayment",
   "offer-loan": "Offer loan",
   "cancel-request": "Cancel request",
   "reclaim-escrow": "Reclaim escrow",
@@ -231,6 +235,7 @@ export function refusal(message) {
 // of a pill: short, with no final period, and " · " before what comes next.
 const statuses = {
   originator: {
+    "bond-frozen": "CCB frozen",
     proposed: "Awaiting borrower authorization",
     authorized: "Authorized · choose a fund",
     offered: "Offered to the fund",
@@ -249,6 +254,10 @@ const statuses = {
     burned: "Repaid · bond cancelled",
   },
   borrower: {
+    "bond-frozen": "CCB frozen · repayment paused",
+    "bond-replaced": "CCB replaced · repayment due",
+    "repayment-pending": "Payment sent · awaiting collection",
+    "reclaim-repayment": "CCB replaced · recover payment",
     proposed: "Terms to accept",
     authorized: "Authorized · awaiting funding",
     issued: "Principal ready to receive",
@@ -259,6 +268,8 @@ const statuses = {
     repaid: "Repaid with interest",
   },
   fund: {
+    "bond-frozen": "CCB frozen · transfers and collection paused",
+    "bond-replaced": "Previous CCB cancelled",
     offered: "Offered for funding",
     reserved: "Funds reserved for issuance",
     cancelled: "Authorization cancelled",
@@ -330,6 +341,10 @@ const done = {
   "offer-loan.confirmed": (facts) => `Loan offered to ${party(facts.target)}.`,
   "fund-loan.confirmed": () => "Principal reserved by the fund.",
   "issue-bond.confirmed": () => "SCD delivered the bond and principal together.",
+  "freeze-bond.confirmed": () => "Transfers and collection are paused for this CCB.",
+  "unfreeze-bond.confirmed": () => "SCD lifted the freeze. Transfers and collection can resume.",
+  "seize-bond.confirmed": (facts) => `SCD permanently disabled the previous CCB and issued its replacement to ${party(facts.target)}.`,
+  "reclaim-repayment.confirmed": () => "Your payment is back in your account. The loan is still due on the same terms.",
   "claim-bond.confirmed": () => "The fund received the bond.",
   "cancel-request.confirmed": () => "The borrower cancelled the authorization.",
   "reclaim-escrow.confirmed": () => "Reserved principal returned to the fund.",

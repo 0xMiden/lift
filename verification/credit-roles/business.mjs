@@ -230,8 +230,22 @@ try {
   for (let i = 0; i < proofWaitSeconds && (await amount()) < held + interest; i++) await sleep(1000);
   expect("the borrower's account accepted the interest by itself", (await amount()) >= held + interest);
   await press("Repay", {}, principal);
-  await until("the borrower repaid", /Repay: done\./);
-  await clean("after repaying");
+  await untilCard("the payment is awaiting collection", principal, /Payment sent · awaiting collection/);
+  await clean("after posting repayment");
+
+  if (single) {
+    await open("originator");
+    await press("Freeze CCB", {}, principal);
+    await untilCard("SCD froze just this CCB", principal, /CCB frozen[\s\S]*Unfreeze CCB/);
+    await clean("on the frozen bond");
+    await shot("originator-frozen");
+    await open("fund");
+    await untilCard("collection is paused", principal, /CCB frozen · transfers and collection paused/);
+    expect("the fund cannot collect a frozen CCB", !(await loanCard(principal)).includes("Accept the repayment"));
+    await open("originator");
+    await press("Unfreeze CCB", {}, principal);
+    await untilCard("SCD lifted the freeze", principal, /Freeze CCB/);
+  }
 
   await open("fund");
   await untilCard("the fund can collect the repayment", principal, /Holds the bond · repayment ready to collect/);
