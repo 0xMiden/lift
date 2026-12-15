@@ -131,7 +131,10 @@ done
 # account IDs, which it cannot change.
 test "$(stat -c '%a' "$state/api.token")" = 600
 test -z "$(find "$state" -type f ! -name api.token ! -name '.tmp*' -print -quit)"
-awk -v dir="$enrollment" '$5 == dir { found = 1; if ($6 !~ /(^|,)ro(,|$)/) exit 1 } END { exit !found }' /proc/self/mountinfo
+awk -v dir="$enrollment" '
+    $5 == dir { found = 1; if ($6 !~ /(^|,)ro(,|$)/) writable = 1 }
+    END { exit (!found || writable) }
+' /proc/self/mountinfo
 test "$(ls "$enrollment")" = pool.json
 test ! -x /var/lib/lift/credit-provision
 awk '$5 ~ /^\/var\/lib\/lift\/(roles|bootstrap|enrollment|issuers|credit-web|credit-provision)(\/|$)/ { exit 1 }' /proc/self/mountinfo
