@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{messages::Role, wallet::Unclaimed};
 
+/// The lending pool's name in the API, where a role's name stands otherwise: as the target of
+/// the issuer's controls and as the holder of a bond.
+pub(super) const POOL: &str = "pool";
+/// The pool as a person reads it. The desks show the same name (`frontends/ui/parties.js`).
+pub(super) const POOL_LABEL: &str = "Lending pool";
+
 /// A sale of a bond as one of its two parties sees it.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,18 +28,77 @@ pub(super) struct SaleView {
     pub filled: bool,
 }
 
+/// The lending pool as anyone reads it from the chain: a public account without a key, whose
+/// terms are in its storage.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PoolView {
+    pub account: String,
+    /// The stablecoins the pool holds and can lend.
+    pub balance: u64,
+    /// The pool's terms, as [`drex_credit::pool::PoolTerms`] has them.
+    pub term: u32,
+    pub fee: u16,
+    pub max_loan: u32,
+    /// The block at which this was read.
+    pub block: u32,
+    /// How many seconds a block takes, measured from the last blocks.
+    pub block_seconds: Option<u32>,
+}
+
+/// A bond's passage through the lending pool, as a fund sees it on one of its loans.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PoolDealView {
+    /// `pledging`: this fund sent the bond and the pool has not lent yet. `pledge-refused`:
+    /// the pool has not accepted it, and the bond returns to the fund. `pledged`: the pool
+    /// holds the bond under a deal. `paying`: this fund sent its payment and the pool has not
+    /// released the bond yet. `payment-refused`: the pool has not accepted the payment, which
+    /// returns to the fund. `released`: the pool sent the bond to this fund.
+    pub state: &'static str,
+    /// Whether this fund pledged the bond. Otherwise the other fund did.
+    pub mine: bool,
+    /// What the pool lent. Only the fund that pledged knows it.
+    pub loan: Option<u64>,
+    /// What takes the bond out of the pool.
+    pub redemption: Option<u64>,
+    /// The first block from which anyone who pays the redemption amount takes the bond.
+    pub deadline: Option<u32>,
+    pub deadline_passed: bool,
+    /// Roughly how long until the deadline, from the block interval.
+    pub seconds_left: Option<u64>,
+    /// Whether the fund still has to receive the loan the pool paid out.
+    pub loan_to_claim: bool,
+    /// Why the pool has not accepted: a code, the reason in words, and what the network
+    /// reported.
+    pub reason_code: Option<&'static str>,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+    /// The block from which what the pool has not accepted returns to the fund, and roughly
+    /// how long until then.
+    pub returns_at: Option<u32>,
+    pub returns_in_seconds: Option<u64>,
+    /// What the fund receives next from the pool or takes back, if it can now: `loan`,
+    /// `bond`, `pledge` or `payment`.
+    pub next: Option<&'static str>,
+}
+
 /// Where a bond is, as the originator reads it from the chain.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BondView {
     /// `not-issued`; `issue-note`: minted into the note the first fund fills; `held`: in an
-    /// account's vault; `in-transit`: in a private payment note; `offered`: in a private swap
-    /// note that whoever holds its details can take; `returning`: in the public BURN note;
-    /// `burned`.
+    /// account's vault, which is the lending pool's if `pool` is set; `in-transit`: in a payment
+    /// note, private between wallets and public from the pool; `offered`: in a private swap
+    /// note that whoever holds its details can take; `to-pool`: in the public note that
+    /// pledges it to the lending pool; `returning`: in the public BURN note; `burned`.
     pub state: &'static str,
     /// The holder, or the account that created the note the bond is in, or that returned it.
     pub account: Option<String>,
     pub role: Option<Role>,
+    /// Whether `account` is the lending pool, which is no role.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pool: bool,
     /// The account a payment note names, if the originator knows such an account.
     pub to_account: Option<String>,
     pub to_role: Option<Role>,
@@ -93,6 +158,9 @@ pub(super) struct LoanView {
     pub redeemed: bool,
     pub burned: bool,
     pub sale: Option<SaleView>,
+    /// The bond's passage through the lending pool, if it is on one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolDealView>,
 
     // the borrower's
     pub loan_note_seen: bool,
@@ -123,6 +191,9 @@ pub(super) struct PartyView {
     #[serde(skip)]
     pub restrictions: Option<(AssetAmount, AssetAmount)>,
     pub loans: Vec<LoanView>,
+    /// The lending pool, for a role that deals with it: a fund.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolView>,
     pub unclaimed: Vec<Unclaimed>,
     /// Whether the account's wallet claims the notes addressed to it by itself. `None` for a
     /// role without such a wallet.
@@ -152,7 +223,8 @@ impl PartyView {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CustomerView {
-    pub role: Role,
+    /// `None` for the lending pool, an account holder that is no role.
+    pub role: Option<Role>,
     pub account: String,
     pub public_balance: Option<u64>,
     pub blocked: bool,
@@ -256,7 +328,7 @@ pub(super) struct AuthorityView {
 }
 
 impl AuthorityView {
-    pub fn customer(&self, role: Role) -> Option<&CustomerView> {
+    pub fn customer(&self, role: Option<Role>) -> Option<&CustomerView> {
         self.customers.iter().find(|customer| customer.role == role)
     }
 }

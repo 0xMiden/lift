@@ -214,12 +214,13 @@ for (const desk of [undefined, "fund"]) {
       const payments = section(markup, "Payments outside a loan");
       assert.equal(amountField(payments), exact);
       assert.match(visible(payments), layout === "business"
-        ? /1 payment\(s\), 9,007,199,254,740,993 stablecoins in all/
+        ? /1 payment, 9,007,199,254,740,993 stablecoins in all/
         : /not yet claimed: 9,007,199,254,740,993 \( 0xprivate-note \)/);
       const loans = section(markup, "Loans");
       assert.match(visible(loans), /Principal 9,007,199,254,740,993 Interest \( *5 *%\) 9,007,199,254,740,995 Repayment 18,014,398,509,481,988 Offered for 9,007,199,254,740,997/);
       assert.match(loans, /name="price"[^>]*value="9007199254740993"/);
-      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk."));
+      // the status is a pill's label, without its final period
+      if (layout === "advanced") assert.ok(loans.includes("Quoted &quot;amount&quot;:9007199254740993 in C:\\desk<"));
 
       if (!desk) {
         const holderPage = await page(`/holder?view=${layout}`);
@@ -239,7 +240,7 @@ for (const desk of [undefined, "fund"]) {
 
     creditor.unclaimed = [{ note: "0xfirst", amount: 9007199254740991 }, { note: "0xsecond", amount: 2 }];
     const sum = await page(`${desk ? "/" : "/fund"}?view=business`);
-    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payment\(s\), 9,007,199,254,740,993 stablecoins in all/);
+    assert.match(visible(section(sum.markup, "Payments outside a loan")), /2 payments, 9,007,199,254,740,993 stablecoins in all/);
 
     delete creditor.balance;
     for (const [balance, available, displayed, value] of [
@@ -562,7 +563,7 @@ for (const desk of [undefined, "authority"]) {
         const accounts = visible(section(markup, "Accounts"));
         assert.match(accounts, /9,007,199,254,740,993 \(public account\) 9,007,199,254,740,995 2 1 9,007,199,254,740,990/);
         assert.match(accounts, /-9,007,199,254,740,993 0 9,007,199,254,740,995 9,007,199,254,740,997 0/);
-        assert.match(accounts, /In (?:payments to recipients the issuer cannot name|notes that name no account the authority knows) 9,007,199,254,740,997/);
+        assert.match(accounts, /In (?:payments to recipients|notes to accounts) the issuer cannot name 9,007,199,254,740,997/);
         assert.match(accounts, /Balances -9,007,199,254,740,993 \+ in transit 18,014,398,509,481,987 − confiscated 1 = 9,007,199,254,740,993/);
         const issuance = visible(section(markup, "Issuance"));
         assert.match(issuance, /Re-(issue|mint) 9,007,199,254,740,993 to the recovery account/);
@@ -758,3 +759,128 @@ for (const [desk, role] of [["fund", "creditor"], ["holder", "holder"]]) {
     }
   });
 }
+
+// THE LENDING POOL AT THE DESKS
+// ================================================================================================
+
+const poolAccount = "0x" + "9".repeat(30);
+const fundAccount = "0x" + "2".repeat(30);
+const roleState = (role, view) => ({
+  service: "credit-role", role, phase: "ready", error: null, block: 120, running: null, lastResult: null, results: [],
+  roles: { [role]: { role, sync: { block: 120, observed: true, error: null }, ...view } },
+  roleSync: { [role]: { block: 120, observed: true, error: null } }, undelivered: 0, log: [],
+});
+const pooledLoan = (index, extra) => ({
+  id: `0x${String(index).repeat(64)}`, principal: 1000, interestPercent: 5, interest: 50, repayment: 1050, creditor: fundAccount,
+  status: "backend prose with a note in block 7", statusCode: "funded", stage: "open", holdsBond: false, actions: [], sale: null, ...extra,
+});
+// Both views of a desk, with the business view read against the banned words.
+async function bothViews(t, desk, role, view) {
+  const page = await serve(t, roleState(role, view), desk);
+  const [business, advanced] = [await page("/?view=business"), await page("/?view=advanced")];
+  assert.deepEqual(offences(business.text), [], `the ${desk} desk's business view uses the ledger's words`);
+  assert.ok(!business.text.includes("backend prose"));
+  return { business, advanced };
+}
+const shows = (text, expected, what) => {
+  for (const words of expected) assert.ok(text.includes(words), `${what} lacks "${words}"`);
+};
+
+test("the pool's desk shows its public state and has nothing to press", async (t) => {
+  const deal = { bond: "0x" + "c".repeat(64), depositor: fundAccount, depositorRole: "creditor", loan: 800, redemption: 816,
+    deadline: 140, deadlinePassed: false, secondsLeft: 240 };
+  const { business, advanced } = await bothViews(t, "pool", "pool", {
+    name: "Lending pool", account: poolAccount, stablecoin: "0x" + "7".repeat(30), collateral: "0x" + "1".repeat(30),
+    balance: 200, term: 20, fee: 200, maxLoan: 900, block: 120, blockSeconds: 12, termSeconds: 240, actions: [], loans: null,
+    deals: [deal, { ...deal, bond: "0x" + "d".repeat(64), depositorRole: "investor", deadline: 110, deadlinePassed: true, secondsLeft: 0 }],
+  });
+  shows(business.text, ["Available to lend", "200", "900 per CCB", "2% of the loan", "about 4 minutes", "no operator",
+    "fixed rules that nobody can change", "816", "in about 4 minutes", "Only FIDC 1 (first fund) can redeem", "passed",
+    "Anyone who pays gets it", "public"], "the business view");
+  shows(advanced.text, ["20 blocks", "200 basis points", "deadline block 140", "Collateral faucet", "Open deals"], "the advanced view");
+  for (const { markup } of [business, advanced]) {
+    assert.doesNotMatch(markup, /class="operation|name="\$action"|<input\b(?![^>]*type="hidden")/);
+  }
+});
+
+test("a fund's desk words a CCB's way through the pool, with the deadline as time", async (t) => {
+  const pledged = { state: "pledged", mine: true, loan: 800, redemption: 816, deadline: 140, deadlinePassed: false,
+    secondsLeft: 240, loanToClaim: false, next: null };
+  const late = { deadlinePassed: true, secondsLeft: 0 };
+  const refused = { state: "pledge-refused", mine: true, loan: 800, reasonCode: "account-blocked",
+    reason: "The stablecoin issuer has blocked an account of this exchange.", detail: "transaction failed in block 9 with a note",
+    returnsAt: 131, returnsInSeconds: 132, next: "pledge" };
+  const cases = [
+    [{ statusCode: "funded", holdsBond: true, actions: ["offer-sale", "pledge-bond"] },
+      ["Borrow against the CCB", "lends up to 900 against one CCB", "has 500 to lend", "2.75% of the loan", "for 500 this fund pays back 513",
+        "about 4 minutes", "no operator", "fixed rules that nobody can change", "publicly visible"]],
+    [{ statusCode: "pledged", pool: pledged, actions: ["redeem-bond"] },
+      ["Pledged to the lending pool", "Loan received", "800", "To redeem", "816", "Redeem by", "in about 4 minutes", "Redeem the CCB", "publicly visible"]],
+    [{ statusCode: "pledged", pool: { ...pledged, ...late } }, ["Redeem by", "passed", "whoever pays the amount to redeem now gets the CCB"]],
+    [{ statusCode: "pool-held", pool: { ...pledged, ...late, mine: false, loan: null }, actions: ["buy-from-pool"] },
+      ["Pledged by FIDC 2 (second fund)", "Price at the pool", "816", "Buy the CCB from the pool", "collects its repayment"]],
+    [{ statusCode: "pledge-refused", pool: refused, actions: ["collect-from-pool"] },
+      ["has not lent", "has blocked an account", "comes back to this fund in about 2 minutes", "Take the CCB back"]],
+    [{ statusCode: "pool-paying", pool: { ...pledged, state: "paying", returnsAt: 135, returnsInSeconds: 180 } },
+      ["Payment sent to the lending pool", "hands the CCB over by itself"]],
+  ];
+  const view = {
+    account: fundAccount, balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],
+    pool: { account: poolAccount, balance: 500, term: 20, fee: 275, maxLoan: 900, block: 120, blockSeconds: 12 },
+    loans: cases.map(([extra], index) => pooledLoan(index + 1, extra)),
+    actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
+  };
+  const { business, advanced } = await bothViews(t, "fund", "creditor", view);
+  const records = business.markup.split('<article class="record"').slice(1);
+  assert.equal(records.length, cases.length);
+  cases.forEach(([extra, expected], index) => shows(visible(records[index]), expected, extra.statusCode));
+  // both forms ask only for the amount and cap the proposed loan at what the pool holds
+  const pledgeForm = (markup) => markup.match(/<form[^>]*>(?:(?!<\/form>)[\s\S])*value="pledge-bond"[\s\S]*?<\/form>/)?.[0] ?? "";
+  for (const { markup } of [business, advanced]) {
+    const form = pledgeForm(markup);
+    const inputs = Array.from(form.matchAll(/<input\b[^>]*>/g), ([input]) => input).filter((input) => !/type="hidden"/.test(input));
+    assert.equal(inputs.length, 1, form);
+    assert.match(inputs[0], /(?=.*name="amount")(?=.*min="1")(?=.*value="500")(?=.*max="500")/);
+  }
+  // the advanced view names the blocks and the network's own error
+  shows(advanced.text, ["Borrow against the bond", "20 blocks", "Block 131", "transaction failed in block 9", "Reclaim the deposit note"], "the advanced view");
+
+  const empty = await bothViews(t, "fund", "creditor", { ...view, pool: { ...view.pool, balance: 0 } });
+  for (const { markup, text } of Object.values(empty)) {
+    assert.equal(pledgeForm(markup), "");
+    assert.doesNotMatch(text, /accepts incoming loan payments and bonds automatically|claims the loan's notes by itself/);
+  }
+  const funded = await bothViews(t, "fund", "creditor", { ...view, pool: { ...view.pool, balance: 1000 } });
+  for (const { markup } of Object.values(funded)) {
+    assert.match(pledgeForm(markup), /<input(?=[^>]*name="amount")(?=[^>]*value="800")(?=[^>]*max="900")/);
+  }
+});
+
+test("the originator names the pool as holder and the issuer lists it", async (t) => {
+  const originator = await bothViews(t, "originator", "originator", {
+    account: "0x" + "1".repeat(30), nftFaucet: "0x" + "1".repeat(30), stablecoin: "0x" + "7".repeat(30), unclaimed: [], autoClaim: null,
+    loans: [pooledLoan(1, { statusCode: "pledged", stage: "issued", accepted: true, bondStatus: "issued", borrower: "0x" + "4".repeat(30),
+      bond: { state: "held", account: poolAccount, role: null, pool: true, block: 118 } })],
+    actions: [{ name: "propose-loan", available: true }],
+  });
+  shows(originator.business.text, ["Lending pool, as security for a loan", "Bond pledged to the lending pool"], "the originator");
+  assert.ok(originator.advanced.text.includes("Lending pool"));
+
+  const row = (role, extra) => ({
+    role, account: role === "pool" ? poolAccount : "0x" + "5".repeat(30), publicBalance: 200, blocked: false, frozen: 0, confiscated: 0,
+    balance: 200, inTransit: 0, heldAmount: "200", inTransitAmount: "0", frozenAmount: "0", confiscatedAmount: "0",
+    actions: ["block", "freeze"], ...extra,
+  });
+  const { business } = await bothViews(t, "authority", "authority", {
+    account: "0x" + "6".repeat(30), faucet: "0x" + "7".repeat(30), supply: 400, supplyAmount: "400",
+    customers: [row("holder"), row("pool", { blocked: true, actions: ["unblock"] })], others: [], pendingRemint: 0, minted: [],
+    tracking: { decrypting: true, readFrom: 1, readThrough: 120, caughtUp: true, privateNotes: 3, opened: 3, notOurs: 0 },
+    totals: { held: 400, inTransit: 0, inTransitUnnamed: 0, confiscated: 0, minted: 400, burned: 0, matchesSupply: true,
+      heldAmount: "400", inTransitAmount: "0", inTransitUnnamedAmount: "0", confiscatedAmount: "0" },
+    movements: [], loans: null, actions: ["mint", "remint", "decrypt", "stop-decrypting"].map((name) => ({ name, available: true })),
+  });
+  shows(business.text, ["Lending pool", "Adds up"], "the issuer");
+  // the pool can be blocked and unblocked, and nothing is issued to it
+  assert.match(business.markup, /name="target" value="pool"/);
+  assert.doesNotMatch(business.markup, /<option[^>]*value="pool"/);
+});

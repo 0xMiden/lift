@@ -6,8 +6,26 @@ set -eu
 # only its own token, that a desk reaches only its own backend, and that what a fund keeps and
 # shows of its loans does not hold the borrower's account, and that a fund and the borrower hold
 # no contact of each other.
+#
+# The lending pool is no role. Its desk backend must hold no wallet, no key and no message
+# identity, only its own API token and a file of public account IDs, and nothing it serves or
+# was handed may hold the borrower's account.
 
 parties="originator creditor investor borrower authority holder recovery"
+desks="$parties pool"
+
+# request METHOD PATH TOKEN BODY prints the status line of the backend's answer.
+request=$(cat <<'SH'
+request() {
+    exec 3<>/dev/tcp/127.0.0.1/57331
+    printf '%s %s HTTP/1.0\r\nHost: localhost\r\nContent-Length: %s\r\n' "$1" "$2" "${#4}" >&3
+    if [ -n "$3" ]; then printf 'Authorization: Bearer %s\r\n' "$3" >&3; fi
+    printf '\r\n%s' "$4" >&3
+    head -n 1 <&3 | tr -d '\r'
+    exec 3<&-
+}
+SH
+)
 
 check_backend=$(cat <<'SH'
 role=$1
@@ -38,6 +56,10 @@ for owner in originator creditor investor borrower authority holder recovery; do
         awk -v dir="$state" '$5 == dir || index($5, dir "/") == 1 { exit 1 }' /proc/self/mountinfo
     fi
 done
+# no role enters the directory of the lending pool's desk backend or mounts anything of it
+test ! -x "$root/pool"
+test ! -r "$root/pool/api.token"
+awk '$5 ~ /^\/var\/lib\/lift\/(credit-roles|credit-token|credit-enrollment)\/pool(\/|$)/ { exit 1 }' /proc/self/mountinfo
 
 # A role's contacts are the roles it has to do with. A fund holds no contact and no account of
 # the borrower, and the borrower none of a fund: the originator stands between them.
@@ -76,15 +98,6 @@ awk '$5 ~ /^\/var\/lib\/lift\/(roles|bootstrap|enrollment|issuers|credit-web|cre
 
 # The API answers its own token and nothing else. The message inbox takes no token: it
 # accepts only an envelope signed by an enrolled sender, and rejects anything else.
-# request METHOD PATH TOKEN BODY prints the status line.
-request() {
-    exec 3<>/dev/tcp/127.0.0.1/57331
-    printf '%s %s HTTP/1.0\r\nHost: localhost\r\nContent-Length: %s\r\n' "$1" "$2" "${#4}" >&3
-    if [ -n "$3" ]; then printf 'Authorization: Bearer %s\r\n' "$3" >&3; fi
-    printf '\r\n%s' "$4" >&3
-    head -n 1 <&3 | tr -d '\r'
-    exec 3<&-
-}
 own=$(cat "$root/$role/api.token")
 test "$(request GET /state '' '')" = 'HTTP/1.0 401 Unauthorized'
 test "$(request GET /state "$3" '')" = 'HTTP/1.0 401 Unauthorized'
@@ -94,17 +107,73 @@ test "$(request POST /messages '' 'not an envelope')" = 'HTTP/1.0 400 Bad Reques
 SH
 )
 
+# The lending pool's desk backend: no wallet, no key, no message identity, no role's state.
+check_pool=$(cat <<'SH'
+root=/var/lib/lift/credit-roles
+state=$root/pool
+enrollment=/var/lib/lift/credit-enrollment/pool
+test "$(id -u):$(id -g)" = 11018:11010
+test ! -e /var/run/docker.sock
+test -z "${LIFT_OPERATOR_TOKEN+x}"
+test ! -e /distributor
+
+for owner in originator creditor investor borrower authority holder recovery; do
+    test ! -x "$root/$owner"
+    for file in api.token message-identity.bin wallet.mac issuer.key bond.key role-state.json; do
+        test ! -r "$root/$owner/$file"
+    done
+    for kind in credit-roles credit-token credit-enrollment; do
+        awk -v dir="/var/lib/lift/$kind/$owner" '$5 == dir || index($5, dir "/") == 1 { exit 1 }' /proc/self/mountinfo
+    done
+done
+
+# It keeps its API token and nothing else, and the provisioner left it one file of public
+# account IDs, which it cannot change.
+test "$(stat -c '%a' "$state/api.token")" = 600
+test -z "$(find "$state" -type f ! -name api.token ! -name '.tmp*' -print -quit)"
+awk -v dir="$enrollment" '
+    $5 == dir { found = 1; if ($6 !~ /(^|,)ro(,|$)/) writable = 1 }
+    END { exit (!found || writable) }
+' /proc/self/mountinfo
+test "$(ls "$enrollment")" = pool.json
+test ! -x /var/lib/lift/credit-provision
+awk '$5 ~ /^\/var\/lib\/lift\/(roles|bootstrap|enrollment|issuers|credit-web|credit-provision)(\/|$)/ { exit 1 }' /proc/self/mountinfo
+
+# The API answers its own token and nothing else, and has nothing but its state to read: no
+# action and no message inbox.
+own=$(cat "$state/api.token")
+test "$(request GET /state '' '')" = 'HTTP/1.0 401 Unauthorized'
+test "$(request GET /state "$1" '')" = 'HTTP/1.0 401 Unauthorized'
+test "$(request GET /state "$own" '')" = 'HTTP/1.0 200 OK'
+test "$(request POST /state "$own" '')" = 'HTTP/1.0 405 Method Not Allowed'
+for path in /actions/claim /actions/pledge-bond /actions/block /messages; do
+    test "$(request POST "$path" "$own" '')" = 'HTTP/1.0 404 Not Found'
+    test "$(request POST "$path" '' 'not an envelope')" = 'HTTP/1.0 404 Not Found'
+done
+SH
+)
+
 uid=11011
 previous=
 for role in $parties; do
     token=$("$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/api.token")
     # another role's token must not open this role's API
     other=${previous:-0000}
-    "$@" exec -T "credit-$role" bash -ec "$check_backend" sh "$role" "$uid" "$other"
+    "$@" exec -T "credit-$role" bash -ec "$request
+$check_backend" sh "$role" "$uid" "$other"
     printf '%s keys, storage and API isolation passed\n' "$role"
     previous=$token
     uid=$((uid + 1))
 done
+# a role's token must not open the pool's API, and the pool's token must not open a role's
+"$@" exec -T credit-pool bash -ec "$request
+$check_pool" sh "$previous"
+pool_token=$("$@" exec -T credit-pool cat /var/lib/lift/credit-roles/pool/api.token)
+# shellcheck disable=SC2016
+"$@" exec -T credit-originator bash -ec "$request"'
+    test "$(request GET /state "$1" "")" = "HTTP/1.0 401 Unauthorized"' sh "$pool_token"
+unset pool_token
+printf 'pool holds no wallet and no key, and its storage and API isolation passed\n'
 
 # Read the offer, state and contacts independently of the desk application. A collecting
 # holder may see the sender of its repayment. The original offer remains anonymous.
@@ -122,6 +191,13 @@ for role in creditor investor; do
         node "$here/offer-privacy.mjs" "$role" "$borrower" contacts
     printf '%s verified private offers and repayment disclosure\n' "$role"
 done
+# The lending pool is public, and a loan's borrower is not: nothing the pool's desk backend
+# serves or was handed holds the borrower's account. It keeps nothing but its token.
+role=pool
+state_of "$@" | node "$here/offer-privacy.mjs" pool "$borrower" contacts
+"$@" exec -T credit-pool cat /var/lib/lift/credit-enrollment/pool/pool.json |
+    node "$here/offer-privacy.mjs" pool "$borrower" contacts
+printf 'pool serves and keeps no borrower account\n'
 
 # A desk mounts its backend's token and nothing else, and no other backend is on its network.
 check_desk=$(cat <<'SH'
@@ -150,9 +226,9 @@ const probe = async (host) => {
 ' "$@"
 SH
 )
-for role in $parties; do
+for role in $desks; do
     others=
-    for other in $parties; do
+    for other in $desks; do
         if [ "$other" != "$role" ]; then others="$others credit-$other"; fi
     done
     # shellcheck disable=SC2086
@@ -163,7 +239,7 @@ done
 # For the public hostnames, Caddy reaches the desks and Midenscan. A desk gives an
 # unsigned visitor no data.
 if [ -n "$("$@" ps --quiet credit-caddy 2>/dev/null || true)" ]; then
-    for role in $parties; do
+    for role in $desks; do
         test -z "$(docker port "$("$@" ps --quiet "credit-$role-web")")"
         "$@" exec -T "credit-$role-web" sh -ec 'test -n "$CREDIT_DESK_PASSWORD"; test -n "$CREDIT_PRESENTER_PASSWORD"
             test "$CREDIT_DESK_PASSWORD" != "$CREDIT_PRESENTER_PASSWORD"
@@ -221,7 +297,7 @@ SH
         case "${CREDIT_VIEW_DEFAULT:-}" in advanced) view=advanced ;; *) view=business ;; esac
         printf "%s %s\n" "$lock" "$view"')
     backends=
-    for role in $parties; do backends="$backends credit-$role"; done
+    for role in $desks; do backends="$backends credit-$role"; done
     # shellcheck disable=SC2086
     "$@" exec -T credit-caddy sh -ec "$check_caddy" sh $view_settings $backends
     published=$("$@" port credit-caddy 80; "$@" port credit-caddy 443)
@@ -241,6 +317,14 @@ for role in originator creditor investor borrower authority holder recovery; do
     test -z "$(find "/var/lib/lift/credit-enrollment/$role" -type f \
         ! -name contact.json ! -name funding.bin ! -name directory.json ! -name stablecoin.txt -print -quit)"
 done
+# The lending pool has no key to hold. The provisioner keeps the account it deployed, which
+# holds none, and left the pool's desk backend one file of public account IDs.
+test ! -x /var/lib/lift/credit-roles/pool
+test -z "$(find /var/lib/lift/credit-enrollment/pool -type f ! -name pool.json -print -quit)"
+test -r /var/lib/lift/credit-provision/pool.mac
+pool=$(sed -n 's/.*"pool": *"\(0x[0-9a-f]*\)".*/\1/p' /var/lib/lift/credit-enrollment/pool/pool.json)
+test -n "$pool"
+test -z "$(find /var/lib/lift/credit-provision/wallets -path "*/$pool/keys/*" -type f -print -quit)"
 SH
 )
 "$@" run --rm --no-deps -T --entrypoint sh credit-provision -ec "$check_provisioner"

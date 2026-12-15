@@ -15,7 +15,7 @@ resolver = "3"
 [workspace.dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 # The protocol gitlink pins the demo contracts and VM types used by the SDK and node.
 miden-client = { path = "deps/client/crates/rust-client", features = ["tonic"] }
 miden-client-proto = { path = "deps/client/crates/proto" }

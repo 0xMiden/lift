@@ -95,7 +95,7 @@ try {
   await shot("borrower");
 
   await open("/originator");
-  await until("the originator received the authorization", /Authorized\. Choose a fund/, loanText);
+  await until("the originator received the authorization", /Authorized · choose a fund/, loanText);
   await press("Offer loan", { creditor: "investor" }, proposal);
   const previousIssuance = await readIssuanceCard(js);
   await open("/investor");

@@ -53,6 +53,8 @@ pub(super) struct Originator {
     ledger: Tracker,
     first: u32,
     pub directory: Vec<(Role, AccountId)>,
+    /// The lending pool, which can hold a bond and is no role: it gets no message.
+    pool: Option<AccountId>,
     loans: Vec<Loan>,
 }
 impl Originator {
@@ -71,6 +73,7 @@ impl Originator {
             ledger: Tracker::new(nft_faucet, first),
             first,
             directory: vec![],
+            pool: None,
             loans: vec![],
         }
     }
@@ -79,6 +82,13 @@ impl Originator {
             self.ledger.know(*id);
         }
         self.directory = directory;
+    }
+    /// Tell the originator of the lending pool, so that its ledger names it.
+    pub fn know_pool(&mut self, pool: Option<AccountId>) {
+        if let Some(pool) = pool {
+            self.ledger.know(pool);
+        }
+        self.pool = pool;
     }
     fn loan(&mut self, id: Word) -> Result<&mut Loan> {
         self.loans
@@ -296,6 +306,40 @@ impl Originator {
         }
         Ok(SyncView::scanned(self.first, self.ledger.next_block(), tip))
     }
+    /// A fund can reply to an earlier request just after it regains the bond. A retry
+    /// lets refresh catch the tracker up and record the current recipient in settle.
+    pub async fn collection_ready(&self, net: &Net, from: Role, loan: Word) -> Result<bool> {
+        let Some(l) = self.loans.iter().find(|l| l.terms.id == loan) else {
+            return Ok(true); // receive reports the unknown proposal
+        };
+        let (Some(offer), Some(note)) = (l.offer, &l.repayment) else {
+            return Ok(true);
+        };
+        let unspent = Self::repayment_unspent(net, self.first, note).await?;
+        ensure!(
+            self.ledger.next_block() > net.tip().await?.as_u32(),
+            "catching up the bond tracker"
+        );
+        if unspent
+            && let Whereabouts::Held(holder) = self.ledger.whereabouts(offer.bond().to_value_word())
+            && self.role_of(holder) == Some(from)
+        {
+            ensure!(
+                l.delivered == Some(from),
+                "reconciling collection recipient"
+            );
+        }
+        Ok(unspent)
+    }
+
+    async fn repayment_unspent(net: &Net, first: u32, note: &Note) -> Result<bool> {
+        net.rpc().get_note_by_id(note.id()).await?;
+        Ok(net
+            .spent_at(note.nullifier(), first.into())
+            .await?
+            .is_none())
+    }
+
     /// Called after scanning. Unsettled sale and delivery notes have no current wallet holder.
     pub async fn settle(&mut self, net: &mut Net) -> Result<Vec<Envelope>> {
         if self.ledger.next_block() <= net.tip().await?.as_u32() {
@@ -323,16 +367,14 @@ impl Originator {
             let Some(offer) = l.offer else { continue };
             let item = offer.bond().to_value_word();
             match self.ledger.whereabouts(item) {
+                // The pool holds the bond as collateral and collects nothing: it gets no
+                // message, and a repayment waits until a fund holds the bond again.
+                Whereabouts::Held(id) if self.pool == Some(id) => {}
                 Whereabouts::Held(id) if l.repayment.is_some() => {
                     let role = role_of(id)?;
                     if l.delivered != Some(role) {
                         let note = l.repayment.as_ref().context("missing repayment")?;
-                        net.rpc().get_note_by_id(note.id()).await?;
-                        if net
-                            .spent_at(note.nullifier(), self.first.into())
-                            .await?
-                            .is_none()
-                        {
+                        if Self::repayment_unspent(net, self.first, note).await? {
                             out.push(Envelope {
                                 from: Role::Originator,
                                 to: role,
@@ -375,6 +417,7 @@ impl Originator {
             state,
             account: Some(account.to_hex()),
             role: self.role_of(account),
+            pool: self.pool == Some(account),
             block,
             ..BondView::default()
         };
@@ -400,9 +443,13 @@ impl Originator {
                 ..BondView::default()
             },
             Whereabouts::InNote(note) => {
+                // A fund pledges a bond in a public note of the pool's own script. Every
+                // other note of a script the ledger does not know is private.
+                let to_pool = self.pool.is_some() && note.kind == NoteKind::Other && !note.private;
                 let state = match note.kind {
                     NoteKind::Burn => "returning",
                     NoteKind::P2id => "in-transit",
+                    NoteKind::Other if to_pool => "to-pool",
                     NoteKind::Swap | NoteKind::Other | NoteKind::BlindedPayment => "offered",
                 };
                 let to = note.target.filter(|_| note.kind == NoteKind::P2id);
@@ -431,7 +478,12 @@ impl Originator {
                     ("burned", "Bond burned after collection.")
                 } else if l.bond_status == "issued" {
                     match bond.state {
+                        "held" if bond.pool => ("pledged", "Bond held by the lending pool."),
                         "held" => ("funded", "Bond held by the fund."),
+                        "to-pool" => ("pledging", "Bond on its way to the lending pool."),
+                        "in-transit" if bond.pool => {
+                            ("leaving-pool", "Bond on its way from the lending pool.")
+                        }
                         "offered" | "in-transit" => {
                             ("changing-hands", "Bond transfer in progress.")
                         }

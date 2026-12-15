@@ -20,8 +20,9 @@ import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
-const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
-const desks = Object.keys(ports).filter((desk) => !(single && desk === "recovery"));
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128, pool: process.env.CREDIT_POOL_PORT || 3129 };
+// the demo that plays every party in one process has no recovery desk of its own and no lending pool
+const desks = Object.keys(ports).filter((desk) => !(single && ["recovery", "pool"].includes(desk)));
 const { send, close } = await launchChrome(`${out}/chrome-profile-business`,
   process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -96,7 +97,7 @@ const click = (label, values = {}, loan = null, row = null) => js(`(() => {
     [...candidate.querySelectorAll(".record-main strong")].some((value) => value.innerText.trim() === loan));
   const button = [...document.querySelectorAll("button")].find((b) =>
     b.innerText.trim().startsWith(${JSON.stringify(label)}) && !b.disabled && !b.closest(".view-switch") &&
-    (!row || b.closest("tr")?.innerText.includes(row)) &&
+    (!row || (b.closest(".activity-row") ?? b.closest("tr"))?.innerText.includes(row)) &&
     (!loan || (card && b.closest(".record") === card)));
   if (!button) return "no enabled button: " + ${JSON.stringify(label)};
   for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
@@ -180,22 +181,22 @@ try {
   await open("originator");
   await press("Send the terms", { principal, interestPercent: "10" });
   await until("the originator sent the terms", /Propose a loan: done\.[\s\S]*Outgoing messages only\. Nothing was registered publicly\./);
-  await untilCard("the loan waits for the borrower", principal, /Waiting for borrower authorization\./);
-  expect("the loan has a reference and no identifier", /Reference CCB-[0-9]{6}/.test(await loanCard(principal)));
+  await untilCard("the loan waits for the borrower", principal, /Awaiting borrower authorization/);
+  expect("the loan has a reference and no identifier", /^CCB-[0-9]{6}\s+Loan and bond \(CCB\)/m.test(await loanCard(principal)));
   await clean("after proposing");
 
   await open("borrower");
-  await untilCard("the borrower sees the proposal", principal, /Terms ready for acceptance\./);
+  await untilCard("the borrower sees the proposal", principal, /Terms to accept/);
   await press("Accept the terms", {}, principal);
-  await untilCard("the borrower accepted", principal, /Authorized\. Waiting for funding and issuance\./);
+  await untilCard("the borrower accepted", principal, /Authorized · awaiting funding/);
   await clean("after accepting");
 
   await open("originator");
-  await untilCard("SCD can choose a fund", principal, /Authorized\. Choose a fund/);
+  await untilCard("SCD can choose a fund", principal, /Authorized · choose a fund/);
   await press("Offer loan", {creditor:"creditor"}, principal);
-  await untilCard("SCD offered the loan", principal, /Loan offered to the fund/);
+  await untilCard("SCD offered the loan", principal, /Offered to the fund/);
   await open("fund");
-  await untilCard("fund received the offer", principal, /Loan offered for funding/);
+  await untilCard("fund received the offer", principal, /Offered for funding/);
   expect("fund offer keeps borrower private", !/Borrower|Company A/.test(await loanCard(principal)));
   await press("Fund the loan", {}, principal);
   await untilCard("the fund reserved principal",principal,/Funds reserved for issuance|Bond ready to claim|Holds the bond/);
@@ -205,14 +206,14 @@ try {
   await clean("after issuance");
   await shot("originator-issued");
   await open("fund");
-  await untilCard("the fund holds the bond", principal, /Holds the bond\. Waiting for the repayment\./);
+  await untilCard("the fund holds the bond", principal, /Holds the bond · awaiting repayment/);
   await clean("after funding");
   await shot("fund-funded");
 
   await sweep("once the loan is funded");
 
   await open("borrower");
-  await untilCard("the borrower received the principal by itself", principal, /Holds the principal\. The repayment is due\./);
+  await untilCard("the borrower received the principal by itself", principal, /Principal received · repayment due/);
   const held = await amount();
   await clean("after receiving the loan");
   await open("authority");
@@ -233,16 +234,16 @@ try {
   await clean("after repaying");
 
   await open("fund");
-  await untilCard("the fund can collect the repayment", principal, /Holds the bond\. The repayment is ready to collect\./);
+  await untilCard("the fund can collect the repayment", principal, /Holds the bond · repayment ready to collect/);
   await press("Accept the repayment", {}, principal);
   await until("fund collected principal and interest", /Principal and interest collected\. The bond was returned to SCD/);
   await chooseTab("Repaid");
-  await untilCard("the loan is among the fund's repaid ones", principal, /Repaid with interest\. The bond is cancelled\./);
+  await untilCard("the loan is among the fund's repaid ones", principal, /Repaid with interest · bond cancelled/);
   await clean("after the repayment");
 
   await open("originator");
   await chooseTab("Repaid");
-  await untilCard("the originator sees the bond cancelled", principal, /Repaid\. The bond is cancelled\.[\s\S]*Cancelled\. Last holder: FIDC 1 \(first fund\)/);
+  await untilCard("the originator sees the bond cancelled", principal, /Repaid · bond cancelled[\s\S]*Cancelled\. Last holder: FIDC 1 \(first fund\)/);
   await clean("on the repaid tab");
 
   // a refusal, in business words: a blocked account cannot pay
@@ -271,7 +272,7 @@ try {
   await clean("after blocking");
   await open("holder");
   await press("Send a confidential payment", { amount: "1" });
-  await until("the blocked account's payment is refused in plain words", /Send a confidential payment: refused\.[\s\S]*Refused: this account is blocked\. Nothing was sent\./);
+  await until("the blocked account's payment is refused in plain words", /Send a confidential payment: refused\.[\s\S]*This account is blocked\. Nothing was sent\./);
   await clean("after a refused payment");
   await shot("holder-refused");
   await open("authority");

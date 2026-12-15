@@ -15,6 +15,7 @@ import { participantApi } from "./api";
 import { Brand } from "./brand";
 import { Operation, Refresh } from "./controls";
 import { AccountLink, TransactionLink } from "./midenscan";
+import { sentence } from "./terms";
 
 const roles = {
   scd: {
@@ -73,7 +74,7 @@ const steps = {
   expired: "Expired",
 };
 const commands = {
-  verify: "Verify reserve & send offer",
+  verify: "Verify reserve and send offer",
   settle: "Settle loan",
   "deliver-claims": "Deliver claims",
   reserve: "Fund reserve",
@@ -85,8 +86,20 @@ const retries = {
   "offer-prepared": ["verify", "Resend offer"],
   "consent-saved": ["accept", "Resend consent"],
 };
+// Agreements a participant can act on come first, then those still under way, then the
+// finished ones.
+const finished = new Set(["done", "refunded", "expired"]);
+function order(loans, role) {
+  const rank = (loan) => (actionable(loan, role) ? 0 : finished.has(loan.step) ? 2 : 1);
+  return [...loans].sort((one, other) => rank(one) - rank(other));
+}
+function actionable({ step }, role) {
+  const [command] = retries[step] ?? [step];
+  return roles[role].actions.includes(command);
+}
+// Amounts and block numbers in one locale, so that a page does not mix "1.000,00" and "1,000".
 const quantity = new Intl.NumberFormat("en-US");
-const moneyFormat = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const moneyFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "BRL" });
 function money(units) {
   // BRL has six base-unit decimals. Keep their full precision for fractional-cent agreements.
   const value = BigInt(units);
@@ -109,18 +122,42 @@ function Fact({ label, children }) {
     </div>
   );
 }
+// What each receipt of a participant records.
+const receipts = {
+  settlement: "Settled",
+  "fidc-claim": "CCB claimed",
+  "borrower-claim": "BRL payment claimed",
+  refund: "BRL refunded",
+};
 function Receipt({ value }) {
   // Reserve receipts contain a note ID. The other receipts identify a confirmed transaction.
   const match = value.match(/^(settlement|fidc-claim|borrower-claim|refund) (0x[0-9a-f]{64}) block (\d+)$/i);
-  if (!match) return value;
-  const [, operation, transaction, block] = match;
-  return <>{operation} <TransactionLink value={transaction} label={transaction} /> block {block}</>;
+  if (match) {
+    const [, operation, transaction, block] = match;
+    return (
+      <>
+        {receipts[operation.toLowerCase()]} in transaction{" "}
+        <TransactionLink value={transaction} label={<code className="identifier">{short(transaction)}</code>} />, block{" "}
+        {quantity.format(Number(block))}
+      </>
+    );
+  }
+  const reserve = value.match(/^reserve (0x[0-9a-f]+) block (\d+)/i);
+  if (reserve) {
+    return (
+      <>
+        Reserve note <code className="identifier">{short(reserve[1])}</code> published in block{" "}
+        {quantity.format(Number(reserve[2]))}
+      </>
+    );
+  }
+  return value;
 }
 
 function Agreement({ loan, role, submit }) {
   const { id, step } = loan;
   const [command, retryLabel] = retries[step] ?? [step];
-  const canAct = roles[role].actions.includes(command);
+  const canAct = actionable(loan, role);
   const claimLabel = role === "fidc" ? "Claim CCB" : "Claim BRL payment";
   const label = retryLabel ?? (command === "claim" ? claimLabel : commands[command]);
   return (
@@ -135,7 +172,7 @@ function Agreement({ loan, role, submit }) {
             <code>{short(id)}</code>
           </div>
         </div>
-        <span className={"pill " + (canAct ? "ready" : "")}>{steps[step]}</span>
+        <span className={"pill " + (canAct ? "ready" : "")}>{steps[step] ?? "In progress"}</span>
       </div>
       <div className="record-main">
         <div>
@@ -259,10 +296,14 @@ function Tracking({ tracking }) {
                   <h3>
                     {money(note.amount)} {note.minted ? "issued" : "sent"}
                   </h3>
-                  <code className="identifier">
-                    <AccountLink value={note.sender} label={short(note.sender)} /> →{" "}
-                    {note.spentBy ? <AccountLink value={note.spentBy} label={short(note.spentBy)} /> : "not yet claimed"}
-                  </code>
+                  <span>
+                    <AccountLink value={note.sender} label={<code className="identifier">{short(note.sender)}</code>} /> →{" "}
+                    {note.spentBy ? (
+                      <AccountLink value={note.spentBy} label={<code className="identifier">{short(note.spentBy)}</code>} />
+                    ) : (
+                      "not yet claimed"
+                    )}
+                  </span>
                 </div>
                 <span className="block">
                   {note.spentBy ? (
@@ -300,7 +341,7 @@ export default async function Desk({ role }) {
     try {
       await participantApi(`/loans/${id}/${command}`, "POST");
     } catch (cause) {
-      return { ok: false, message: cause.message };
+      return { ok: false, message: sentence(cause.message) };
     }
     revalidatePath("/");
     return { ok: true, message: "Confirmed by your participant API." };
@@ -334,7 +375,7 @@ export default async function Desk({ role }) {
         {error && (
           <div className="notice" role="alert">
             <CircleAlert size={17} />
-            {error}
+            {sentence(error)}
           </div>
         )}
         <section className="overview" aria-label="Account overview">
@@ -410,7 +451,7 @@ export default async function Desk({ role }) {
             </div>
           ) : (
             <div className="records">
-              {records.map((loan) => (
+              {order(records, role).map((loan) => (
                 <Agreement key={loan.id} loan={loan} role={role} submit={submit} />
               ))}
             </div>

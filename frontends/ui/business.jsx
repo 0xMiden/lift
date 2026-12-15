@@ -1,7 +1,8 @@
 import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
-import { Step, Tabs } from "./controls";
+import { PledgeAmount, Step, Tabs } from "./controls";
+import { AccountsTable } from "./ledger";
 import { names } from "./parties";
-import { bondPlace, business, loanStatus, movement, reason, reference, registerStatus, stepSummary, actionLabel } from "./terms";
+import { bondPlace, business, lasting, loanSteps, loanStatus, movement, percent, pledgeDefault, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
 import { withView } from "./view";
 
 // The desks in the business view: the same state and the same steps as the advanced pages in
@@ -107,9 +108,76 @@ const loanActions = {
   "take-loan": "Receive the loan",
   repay: "Repay",
   "accept-repayment": "Accept the repayment",
-  "offer-sale": "Offer to the other fund",
+  "offer-sale": "Offer the bond to the other fund",
   "buy-bond": "Buy the bond",
+  // what the fund receives from the lending pool or takes back, by hand when it does not accept by itself
+  "collect-from-pool:loan": "Receive the loan",
+  "collect-from-pool:bond": "Receive the CCB",
+  "collect-from-pool:pledge": "Take the CCB back",
+  "collect-from-pool:payment": "Take the payment back",
 };
+// The fund a fund can sell a bond to.
+const otherFund = { creditor: "investor", investor: "creditor" };
+const actionLabelOn = (name, role) =>
+  name === "offer-sale" && otherFund[role] ? `Offer the bond to ${names[otherFund[role]]}` : loanActions[name];
+// What a sale's price is called, by whether this fund sells or buys and whether it happened.
+const saleCaption = (sale) =>
+  sale.selling ? (sale.filled ? "Sold for" : "Offered for") : sale.filled ? "Bought for" : "Offered to this fund for";
+const deadline = (deal) => (deal.deadlinePassed ? "passed" : within(deal.secondsLeft));
+
+// A CCB's passage through the lending pool, on a fund's loan.
+function PoolDeal({ deal, role }) {
+  const other = names[role === "creditor" ? "investor" : "creditor"];
+  const back = deal.returnsInSeconds == null ? "shortly" : within(deal.returnsInSeconds);
+  const pledged = deal.state === "pledged";
+  const hints = [
+    deal.state === "pledging" && "The lending pool lends by itself, usually within a minute or two.",
+    deal.state === "pledge-refused" && `${deal.reason} If the pool still does not lend, the CCB comes back to this fund ${back}.`,
+    pledged && deal.mine && deal.loanToClaim && "The loan is paid out and on its way to this fund.",
+    pledged && deal.mine && !deal.deadlinePassed && "Until the deadline only this fund can take the CCB back, for the loan and the fee.",
+    pledged && deal.mine && deal.deadlinePassed && `The deadline has passed: whoever pays the amount to redeem now gets the CCB, ${other} included.`,
+    pledged && !deal.mine && deal.deadlinePassed && "The deadline has passed: this fund can buy the CCB for the price at the pool.",
+    pledged && !deal.mine && !deal.deadlinePassed && `Until the deadline only ${other} can take the CCB back. After it this fund can buy the CCB.`,
+    deal.state === "paying" && "The lending pool hands the CCB over by itself, usually within a minute or two.",
+    deal.state === "payment-refused" && `${deal.reason} If the pool still does not accept the payment, it comes back to this fund ${back}.`,
+    deal.state === "released" && "The CCB is on its way to this fund.",
+  ];
+  return (
+    <div className="pool-deal">
+      <dl className="details">
+        <Fact label="Pledged to">{names.pool}</Fact>
+        {!deal.mine && <Fact label="Pledged by">{other}</Fact>}
+        {deal.loan != null && <Fact label={pledged ? "Loan received" : "Loan asked for"}>{units(deal.loan)}</Fact>}
+        {deal.redemption != null && <Fact label={deal.mine ? "To redeem" : "Price at the pool"}>{units(deal.redemption)}</Fact>}
+        {deal.deadline != null && <Fact label={deal.mine ? "Redeem by" : "Can be bought"}>{!deal.mine && deal.deadlinePassed ? "now" : deadline(deal)}</Fact>}
+      </dl>
+      {hints.filter(Boolean).map((hint) => (
+        <p className="hint" key={hint}>
+          {hint}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+// What the fund reads before it borrows against a CCB: the pool's own terms, and what is public.
+function PoolTerms({ pool, loan }) {
+  const lent = pledgeDefault(pool, loan);
+  const fee = Math.floor((lent * pool.fee) / 10_000);
+  return (
+    <>
+      <PledgeAmount label="Loan amount" pool={pool} loan={loan} />
+      <p className="hint pool-terms">
+        The {names.pool.toLowerCase()} lends up to {units(pool.maxLoan)} against one CCB and has {units(pool.balance)}{" "}
+        to lend. Its fee is {percent(pool.fee)} of the loan: for {units(lent)} this fund pays back {units(lent + fee)}.
+        The fund has {lasting(pool.blockSeconds == null ? null : pool.term * pool.blockSeconds)} to do so. After that,
+        anyone who pays that amount gets the CCB, and this fund keeps the loan. The pool has no operator: it follows
+        fixed rules that nobody can change. Unlike a sale between the funds, the pledge, the loan and the CCB’s return
+        are publicly visible.
+      </p>
+    </>
+  );
+}
 
 // What is settling, and how the last step for this desk or the public demo setup ended.
 export function BusinessStatus({ state, roles = [] }) {
@@ -160,10 +228,10 @@ export function BusinessStatus({ state, roles = [] }) {
   );
 }
 
-function Loan({ loan, role, kind, submit, automatic }) {
+function Loan({ loan, role, kind, submit, automatic, pool }) {
   const sale = loan.sale;
   // an account that accepts payments by itself receives the loan without a click
-  const actions = loan.actions.filter((name) => !(automatic && ["take-loan", "claim-bond"].includes(name)));
+  const actions = loanSteps(loan, automatic, pool);
   const [bondLabel, bondText] = loan.bond ? bondPlace(loan.bond) : [];
   return (
     <article className="record">
@@ -173,8 +241,9 @@ function Loan({ loan, role, kind, submit, automatic }) {
             <FileText size={20} />
           </span>
           <div>
-            <h3>Loan and bond (CCB)</h3>
-            <span className="caption">Reference {reference(loan.id)}</span>
+            {/* every card is a loan and its bond: the reference is what tells one from another */}
+            <h3>{reference(loan.id)}</h3>
+            <span className="caption">Loan and bond (CCB)</span>
           </div>
         </div>
         <span className={"pill " + (actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
@@ -194,7 +263,7 @@ function Loan({ loan, role, kind, submit, automatic }) {
         </div>
         {sale && (
           <div>
-            <span className="caption">{sale.selling ? "Offered for" : "Offered to this fund for"}</span>
+            <span className="caption">{saleCaption(sale)}</span>
             <b>{units(sale.price)}</b>
           </div>
         )}
@@ -205,6 +274,7 @@ function Loan({ loan, role, kind, submit, automatic }) {
           </div>
         )}
       </div>
+      {loan.pool && <PoolDeal deal={loan.pool} role={role} />}
       {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
       {(loan.accepted != null || loan.bondStatus) && (
         <details>
@@ -215,11 +285,11 @@ function Loan({ loan, role, kind, submit, automatic }) {
           </dl>
         </details>
       )}
-      {actions.length < loan.actions.length && (
-        <p className="hint">Incoming loan payments and bonds are claimed automatically.</p>
+      {automatic && actions.length < loan.actions.length && (
+        <p className="hint">This account accepts incoming loan payments and bonds automatically.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[name]} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
           {name === "offer-loan" && (
             <label>
               Fund
@@ -234,6 +304,15 @@ function Loan({ loan, role, kind, submit, automatic }) {
               Price
               <input type="number" name="price" min="1" defaultValue={loan.principal} required />
             </label>
+          )}
+          {name === "pledge-bond" && <PoolTerms pool={pool} loan={loan} />}
+          {(name === "redeem-bond" || name === "buy-from-pool") && (
+            <p className="hint pool-terms">
+              Pays the {names.pool.toLowerCase()} {units(loan.pool?.redemption)} stablecoins
+              {name === "redeem-bond"
+                ? ", the loan and its fee, and takes the CCB back. The payment is publicly visible."
+                : ". This fund then holds the CCB and collects its repayment. The purchase is publicly visible."}
+            </p>
           )}
         </Step>
       ))}
@@ -253,7 +332,7 @@ function Loans({ view, role, submit, empty, tabs }) {
       panel: loans.length ? (
         <div className="records">
           {loans.map((loan) => (
-            <Loan key={loan.id} loan={loan} role={role} kind={kind} submit={submit} automatic={view.autoClaim === true} />
+            <Loan key={loan.id} loan={loan} role={role} kind={kind} submit={submit} automatic={view.autoClaim === true} pool={view.pool} />
           ))}
         </div>
       ) : (
@@ -286,7 +365,7 @@ function Payments({ view, role, submit, targets, title }) {
           </span>
           <span className="hint">
             {automatic
-              ? "Incoming payments are accepted by themselves, a few seconds after they arrive."
+              ? "Incoming payments are accepted automatically, a few seconds after they arrive."
               : "Incoming payments wait until they are accepted here."}
           </span>
           <Step
@@ -300,7 +379,7 @@ function Payments({ view, role, submit, targets, title }) {
         </div>
         {view.unclaimed.length > 0 && (
           <p>
-            Incoming and not yet accepted: {view.unclaimed.length} payment(s), {units(waiting)} stablecoins in all.
+            {`Waiting to be accepted: ${view.unclaimed.length === 1 ? "1 payment" : `${view.unclaimed.length} payments`}, ${units(waiting)} stablecoins in all.`}
           </p>
         )}
         {!automatic && (
@@ -337,10 +416,12 @@ function Originator({ view, submit, query, examples, tabs }) {
     <>
       <section className="overview" aria-label="Overview">
         <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay between the originator and the borrower" />
-        <Account title="Originator's loans">
-          <Fact label="Waiting for their bond">{quantity.format(count("open"))}</Fact>
-          <Fact label="Bond issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
+        <Account title="Loans by stage">
+          {/* the originator's stages are those of its tabs: a loan is "proposed" until its bond is issued */}
+          <Fact label="Not yet issued">{quantity.format(count("proposed"))}</Fact>
+          <Fact label="Issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
           <Fact label="Repaid">{quantity.format(count("repaid"))}</Fact>
+          {count("closed") > 0 && <Fact label="Cancelled">{quantity.format(count("closed"))}</Fact>}
         </Account>
       </section>
       <section aria-label="Propose a loan">
@@ -376,7 +457,7 @@ function Originator({ view, submit, query, examples, tabs }) {
             {examples.map((terms, index) => (
               <span key={terms.label}>
                 {index > 0 && " · "}
-                <a href={withView({ principal: terms.principal, interest: terms.interest, creditor: terms.creditor }, query)}>
+                <a href={withView({ principal: terms.principal, interest: terms.interest }, query)}>
                   {terms.label}
                 </a>
               </span>
@@ -403,7 +484,7 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
           Icon={Icon}
           label="Stablecoin balance"
           amount={units(view.balance)}
-          foot="Known to this account and to nobody else, except the stablecoin issuer"
+          foot="Visible only to this account and to the stablecoin issuer"
           restrictions={restrictions(view)}
         />
         <Account title="Account details">
@@ -412,12 +493,18 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
             <Fact label="Bonds held">{quantity.format(view.loans.filter((loan) => loan.holdsBond).length)}</Fact>
           )}
           <Fact label="Incoming payments waiting">{quantity.format(view.unclaimed.length)}</Fact>
+          {view.pool && (
+            <Fact label="Lending pool">
+              Lends up to {units(view.pool.maxLoan)} per CCB, has {units(view.pool.balance)} to lend
+            </Fact>
+          )}
         </Account>
       </section>
       {role !== "borrower" && (
         <div className="notice">
           <Eye size={17} />
-          Funding uses a private offer. When the holder receives repayment from SCD, the payment identifies its sender.
+          The offer to fund a loan does not say who borrows. Only the fund that holds the bond when the loan is repaid
+          learns it: the repayment, which {names.originator} passes on, shows who paid it.
         </div>
       )}
       <Loans
@@ -449,9 +536,20 @@ function PublicAccount({ view, role, submit, label = "Stablecoin balance", title
   );
 }
 
+// What the issuer's table of accounts says of its columns and of payments it cannot place.
+const ledgerWords = {
+  balance: "What the account holds, as the supervisory view works it out",
+  inTransit: "Sent to the account and not yet accepted by it",
+  frozen: "Part of the balance the issuer has frozen for now. It cannot be spent until it is released",
+  confiscated: "Part of the balance the issuer seized. It stays in the account and cannot be spent",
+  available: "What the account can spend: its balance, less what is frozen or confiscated",
+  unnamed: "In payments to recipients the issuer cannot name",
+};
+
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
   who[view.faucet] = "the issuer";
+  who[view.account] = "the issuer"; // its own account, from which it funds the lending pool
   const named = (account) => (account ? (who[account] ?? null) : null);
   const mint = action(view, "mint");
   const remint = action(view, "remint");
@@ -528,87 +626,18 @@ function Authority({ view, submit }) {
             </>
           )}
         </div>
-        <div className="activity ledger" style={{ marginTop: 12 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="number" title="What the account holds, as the supervisory view works it out">Balance</th>
-                <th className="number" title="Sent to the account and not yet accepted by it">In transit to it</th>
-                <th className="number" title="Part of the balance the issuer has frozen for now. It cannot be spent until it is released">Frozen</th>
-                <th className="number" title="Part of the balance the issuer seized. It stays in the account and cannot be spent">Confiscated</th>
-                <th className="number" title="What the account can spend: its balance, less what is frozen or confiscated">Available</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr className="activity-row" key={row.account}>
-                  <td>
-                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
-                  </td>
-                  <td className="number">{balance(row)}</td>
-                  <td className="number">{units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozen)}</td>
-                  <td className="number">{units(row.confiscated)}</td>
-                  <td className="number">{units(row.available)}</td>
-                  <td>
-                    <div className="row-actions">
-                      {row.actions.includes("block") && (
-                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
-                      )}
-                      {row.actions.includes("unblock") && (
-                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
-                      )}
-                      <Step
-                        submit={submit}
-                        fields={{ target: row.role }}
-                        buttons={[
-                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
-                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
-                        ]}
-                        secondary
-                      >
-                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
-                      </Step>
-                      {row.actions.includes("confiscate") && (
-                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
-                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
-                        </Step>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {totals && (
-              <tfoot>
-                {totals.inTransitUnnamed > 0n && (
-                  <tr>
-                    <td>In payments to recipients the issuer cannot name</td>
-                    <td className="number" />
-                    <td className="number">{units(totals.inTransitUnnamed)}</td>
-                    <td className="number" />
-                    <td className="number" />
-                    <td className="number" />
-                    <td />
-                  </tr>
-                )}
-                <tr>
-                  <td>
-                    <b>Total</b>
-                  </td>
-                  <td className="number">{units(totals.held)}</td>
-                  <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0n))}</td>
-                  <td className="number">{units(totals.confiscated)}</td>
-                  <td className="number" />
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
+        <AccountsTable
+          rows={rows}
+          totals={totals}
+          submit={submit}
+          name={(row) => (
+            <>
+              <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
+            </>
+          )}
+          balance={balance}
+          words={ledgerWords}
+        />
         <p className="reconciliation">
           No more than an account holds can be confiscated. For a confidential account the issuer knows that only from
           the supervisory view, so that view has to be open and up to date first. Freezing more than a confidential
@@ -637,7 +666,7 @@ function Authority({ view, submit }) {
               To
               <select name="target" defaultValue="borrower">
                 {view.customers
-                  .filter((customer) => customer.role !== "recovery")
+                  .filter((customer) => !["recovery", "pool"].includes(customer.role))
                   .map((customer) => (
                     <option key={customer.role} value={customer.role}>
                       {names[customer.role]}
@@ -721,14 +750,15 @@ function Network({ view, state, submit }) {
               {units(account.balance)}
             </Fact>
           ))}
-          <Fact label="Confidential accounts">{view.privateAccounts.length} (nothing visible)</Fact>
         </Account>
       </section>
       <Outsider>
-        <Count amount={executed.length}>operations, of contents hidden unless public</Count>
-        <Count amount={executed.filter((event) => event.kind === "network").length}>of them confirmed by a registry by itself</Count>
-        <Count amount={view.privateAccounts.length}>confidential accounts, of which nothing is visible</Count>
-        <Count amount={view.publicAccounts.length}>public accounts, with a readable balance</Count>
+        {/* the overview already counts the operations: these say what an outsider makes of them */}
+        <Count amount={executed.filter((event) => event.kind === "network").length}>
+          of them completed by the registry on its own
+        </Count>
+        <Count amount={view.privateAccounts.length}>confidential accounts: nothing about them is visible</Count>
+        <Count amount={view.publicAccounts.length}>public accounts, whose balance anyone can read</Count>
       </Outsider>
       <section aria-label="Demo controls">
         <Heading>Demo controls</Heading>
@@ -747,6 +777,74 @@ export function BusinessSyncNotice({ sync }) {
       <CircleAlert size={17} />
       {business.outOfDate}
     </div>
+  );
+}
+
+// The lending pool's desk: what anyone can read about it. Nobody operates the pool, so the desk
+// has nothing to press.
+function Pool({ view }) {
+  const by = (deal) => names[deal.depositorRole] ?? "an outside account";
+  return (
+    <>
+      <section className="overview" aria-label="Overview">
+        <Hero Icon={Landmark} label="Available to lend" amount={units(view.balance)} foot="Public: anyone can read what the pool holds" />
+        <Account title="The pool's terms">
+          <Fact label="Lends at most">{units(view.maxLoan)} per CCB</Fact>
+          <Fact label="Fee">{percent(view.fee)} of the loan</Fact>
+          <Fact label="Time to redeem">{lasting(view.termSeconds)}</Fact>
+          <Fact label="Operator">None</Fact>
+        </Account>
+      </section>
+      <div className="notice">
+        <Eye size={17} />
+        The {names.pool.toLowerCase()} has no operator. It follows fixed rules that nobody can change: it lends against a
+        CCB of {names.originator}, gives the CCB back to the fund that pledged it for the loan plus the fee, and once the
+        time to redeem is over gives it to whoever pays that amount. Its balance, its terms and every agreement below are
+        public. The loan a CCB stands for stays private: the pool cannot value a CCB, so the most it lends per CCB is
+        fixed.
+      </div>
+      <section aria-label="Pledged CCBs">
+        <Heading>Pledged CCBs</Heading>
+        {view.deals.length ? (
+          <div className="activity ledger">
+            <table>
+              <thead>
+                <tr>
+                  <th>CCB</th>
+                  <th>Pledged by</th>
+                  <th className="number">Loan</th>
+                  <th className="number">To redeem</th>
+                  <th>Deadline</th>
+                  <th>Now</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.deals.map((deal, index) => (
+                  <tr className="activity-row" key={deal.bond}>
+                    <td>
+                      <b>CCB {index + 1}</b>
+                    </td>
+                    <td>{by(deal)}</td>
+                    <td className="number">{units(deal.loan)}</td>
+                    <td className="number">{units(deal.redemption)}</td>
+                    <td>{deadline(deal)}</td>
+                    <td>
+                      {deal.deadlinePassed ? (
+                        <span className="pill warn">Anyone who pays gets it</span>
+                      ) : (
+                        <span className="pill">Only {by(deal)} can redeem</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty Icon={FileText}>The pool holds no CCB</Empty>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -773,7 +871,7 @@ export default function BusinessDesk({ desk, state, view, sync, submit, query, s
           {view.recovery && (
             <>
               <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
-              <Fact label="Recovery, available">{units(available(view.recovery))}</Fact>
+              <Fact label="Recovery available">{units(available(view.recovery))}</Fact>
             </>
           )}
         </PublicAccount>
@@ -787,6 +885,7 @@ export default function BusinessDesk({ desk, state, view, sync, submit, query, s
       )}
       {split && (desk === "holder" || desk === "recovery") && view?.[desk] && <PublicAccount view={view[desk]} role={desk} submit={submit} />}
       {desk === "authority" && view?.authority && <Authority view={view.authority} submit={submit} />}
+      {desk === "pool" && view?.pool && <Pool view={view.pool} />}
       {desk === "network" && view?.network && <Network view={view.network} state={state} submit={submit} />}
       {state && !view && desk === "network" && state.phase !== "ready" && (
         <>

@@ -11,10 +11,12 @@
 use anyhow::{Result, ensure};
 use drex_credit::{
     faucets::{is_blocked, restricted_amounts, token_supply},
-    issuer::{blocklist_note, confiscate_note, supply_restriction_note},
+    issuer::{blocklist_note, confiscate_note, mint_note, supply_restriction_note},
+    pool,
     tracker::{FUNGIBLE, Movement, NoteKind, Tracker},
 };
 use miden_protocol::{
+    Word,
     account::{Account, AccountId},
     asset::AssetAmount,
     transaction::OutputNote,
@@ -22,7 +24,7 @@ use miden_protocol::{
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 
 use super::{
-    super::{Net, Stablecoin},
+    super::{Net, Stablecoin, send_request},
     codec::{from_hex, to_hex},
     messages::{Envelope, Message, Role},
     views::{
@@ -63,6 +65,8 @@ pub(super) struct Authority {
     pub stablecoin: Stablecoin,
     /// The accounts the issuer knows the holders of.
     pub customers: Vec<(Role, AccountId)>,
+    /// The lending pool: an account holder without a desk of its own role.
+    pub pool: Option<AccountId>,
     first: u32,
     /// The first block the issuer has not looked at, while it does not decrypt.
     next: u32,
@@ -80,6 +84,7 @@ impl Authority {
         Self {
             stablecoin,
             customers: Vec::new(),
+            pool: None,
             first,
             next: first,
             seen: 0,
@@ -149,11 +154,55 @@ impl Authority {
         ))
     }
 
+    /// Give the lending pool the stablecoins it lends: mint `amount` to the issuer's own
+    /// wallet, receive it, and send it on in a public note with the pool as its network target.
+    /// A minted note has no such target, so the network would never execute it against the
+    /// pool. Every step is journalled under the first serial and safe to run again.
+    pub async fn fund_pool(
+        &mut self,
+        net: &mut Net,
+        pool: AccountId,
+        amount: u64,
+        [mint_serial, capital_serial, funding_serial]: [Word; 3],
+        from: u32,
+    ) -> Result<()> {
+        let (issuer, faucet) = (self.stablecoin.issuer.id, self.stablecoin.faucet_id);
+        let (mint, capital) = mint_note(
+            issuer,
+            faucet,
+            issuer,
+            AssetAmount::new(amount)?,
+            mint_serial,
+            capital_serial,
+        )?;
+        let funding = pool::funding_note(
+            issuer,
+            pool,
+            self.stablecoin.asset(amount)?.into(),
+            funding_serial,
+        )?;
+        let key = mint_serial;
+        let actor = &mut self.stablecoin.issuer;
+        let notes = std::slice::from_ref(&mint);
+        let request = send_request(notes, issuer, &[faucet])?;
+        net.loan_transaction("mint-pool-capital", key, actor, request, notes)
+            .await?;
+        net.network_transaction("faucet-mints-pool-capital", &mint, faucet, from.into())
+            .await?;
+        net.take_credit_note("receive-pool-capital", key, actor, &capital, &[])
+            .await?;
+        net.post_network_note("fund-pool", key, actor, &funding, pool)
+            .await?;
+        net.network_transaction("pool-receives-capital", &funding, pool, from.into())
+            .await?;
+        Ok(())
+    }
+
     /// Put an account on the faucet's blocklist, or take it off.
     pub async fn set_blocked(
         &mut self,
         net: &mut Net,
-        target: (Role, AccountId),
+        target: (&str, AccountId),
         blocked: bool,
     ) -> Result<Done> {
         let account = target.1;
@@ -172,7 +221,7 @@ impl Authority {
         Ok(Done::Confirmed(format!(
             "The faucet {} {} in block {block}.",
             if blocked { "blocked" } else { "unblocked" },
-            target.0.label()
+            target.0
         )))
     }
 
@@ -180,7 +229,7 @@ impl Authority {
     pub async fn set_frozen(
         &mut self,
         net: &mut Net,
-        (role, account): (Role, AccountId),
+        (name, account): (&str, AccountId),
         amount: u64,
         freeze: bool,
     ) -> Result<Done> {
@@ -206,8 +255,7 @@ impl Authority {
         )?;
         let block = self.stablecoin.issuer_note(net, label, &note).await?;
         Ok(Done::Confirmed(format!(
-            "The faucet {verb} {amount} stablecoins for {} in block {block}.",
-            role.label()
+            "The faucet {verb} {amount} stablecoins for {name} in block {block}."
         )))
     }
 
@@ -216,7 +264,7 @@ impl Authority {
     pub async fn confiscate(
         &mut self,
         net: &mut Net,
-        target: (Role, AccountId),
+        target: (&str, AccountId),
         amount: u64,
     ) -> Result<Done> {
         let note = confiscate_note(
@@ -234,7 +282,7 @@ impl Authority {
         Ok(Done::Confirmed(format!(
             "The faucet confiscated {amount} of the stablecoins of {} in block {block}. They \
              left the token supply and stay in its vault, unspendable.",
-            target.0.label()
+            target.0
         )))
     }
 
@@ -261,6 +309,9 @@ impl Authority {
         let mut ledger = Tracker::new(self.stablecoin.faucet_id, self.first);
         for (_, account) in &self.customers {
             ledger.know(*account);
+        }
+        if let Some(pool) = self.pool {
+            ledger.know(pool);
         }
         self.ledger = Some(ledger);
         Done::Confirmed(
@@ -345,28 +396,30 @@ impl Authority {
         let ledger = self.ledger.as_ref();
         let mut customers = Vec::new();
         let mut confiscated_total = 0;
-        for (role, account) in &self.customers {
-            let (frozen, confiscated) = restricted_amounts(faucet, *account)?;
+        // the lending pool is an account holder like any other, and no role
+        let holders = self.customers.iter().map(|(role, id)| (Some(*role), *id));
+        for (role, account) in holders.chain(self.pool.map(|pool| (None, pool))) {
+            let (frozen, confiscated) = restricted_amounts(faucet, account)?;
             confiscated_total += confiscated.as_u64();
-            let public_balance = match account.is_public() {
-                true => Some(
-                    net.public_account(*account)
-                        .await?
-                        .vault()
-                        .get_balance(self.stablecoin.asset_id())?
-                        .as_u64(),
-                ),
-                false => None,
+            let state = match (account.is_public(), role) {
+                (false, _) => None,
+                (true, Some(_)) => Some(net.public_account(account).await?),
+                // before its deployment the pool has no public state and holds nothing
+                (true, None) => net.deployed(account).await?,
+            };
+            let public_balance = match state {
+                Some(state) => Some(state.vault().get_balance(self.stablecoin.asset_id())?),
+                None => None,
             };
             customers.push(CustomerView {
-                role: *role,
+                role,
                 account: account.to_hex(),
-                public_balance,
-                blocked: is_blocked(faucet, *account)?,
+                public_balance: public_balance.map(|balance| balance.as_u64()),
+                blocked: is_blocked(faucet, account)?,
                 frozen: frozen.as_u64(),
                 confiscated: confiscated.as_u64(),
-                balance: ledger.map(|ledger| ledger.balance(*account, FUNGIBLE)),
-                in_transit: ledger.map(|ledger| ledger.in_transit_to(*account, FUNGIBLE)),
+                balance: ledger.map(|ledger| ledger.balance(account, FUNGIBLE)),
+                in_transit: ledger.map(|ledger| ledger.in_transit_to(account, FUNGIBLE)),
             });
         }
 
@@ -374,7 +427,9 @@ impl Authority {
         let mut others = Vec::new();
         let (mut totals, mut movements) = (None, Vec::new());
         if let Some(ledger) = ledger {
-            let known = |account: AccountId| self.customers.iter().any(|(_, id)| *id == account);
+            let known = |account: AccountId| {
+                self.pool == Some(account) || self.customers.iter().any(|(_, id)| *id == account)
+            };
             let mut named = 0;
             for (account, _, balance) in ledger.balances().filter(|(id, ..)| !known(*id)) {
                 let (frozen, confiscated) = restricted_amounts(faucet, account)?;
