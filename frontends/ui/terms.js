@@ -48,13 +48,15 @@ export const within = (seconds) => (seconds == null ? "soon" : seconds <= 0 ? "n
 // The pool's fee as a percentage, from basis points.
 export const percent = (basisPoints) => `${Number((basisPoints ?? 0) / 100)}%`;
 
-// The steps a fund's loan shows: none that its account takes by itself, and no pledge without a pool.
+// The form proposes 80% of principal, within both the per-bond cap and available liquidity.
+export const pledgeLimit = (pool) => Math.min(pool.balance, pool.maxLoan);
+export const pledgeDefault = (pool, loan) => Math.min(Math.max(1, Math.floor((loan.principal * 80) / 100)), pledgeLimit(pool));
+
+// A fund can choose a pledge amount only if the pool can lend at least one unit.
 export const loanSteps = (loan, automatic, pool) =>
-  loan.actions.filter(
-    (name) => !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)) && !(name === "pledge-bond" && !pool),
+  loan.actions.filter((name) =>
+    name === "pledge-bond" ? pool && pledgeLimit(pool) > 0 : !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)),
   );
-// The loan a pledge form proposes: 80% of the principal, within the pool's cap.
-export const pledgeDefault = (pool, loan) => Math.max(1, Math.min(Math.floor((loan.principal * 80) / 100), pool.maxLoan));
 
 // THE DESKS
 // ================================================================================================

@@ -2063,6 +2063,8 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                     actor: Some(role.name().into()),
                     loan: Some(loan.id.clone()),
                     creditor: (*action == Action::OfferLoan).then(|| "creditor".into()),
+                    // The form can offer a smaller loan even if the usual 80% is unavailable.
+                    amount: (*action == Action::PledgeBond).then_some(1),
                     ..Params::default()
                 };
                 ready && allowed(*action, &params).is_ok()
@@ -3397,11 +3399,23 @@ mod tests {
         refused(pledge(&snapshot, Some(0)), "between 1 and 900");
         let creditor = snapshot.parties.get_mut(&Role::Creditor).unwrap();
         creditor.pool.as_mut().unwrap().balance = 500;
+        let state = role_json(&snapshot, Role::Creditor, false);
+        let actions = state["loans"][0]["actions"].as_array().unwrap();
+        assert!(actions.contains(&json!("pledge-bond")));
+        assert_eq!(pledge(&snapshot, Some(500)), Ok((500, until)));
         refused(
             pledge(&snapshot, None),
             "The lending pool holds 500 stablecoins and cannot lend 800.",
         );
-        assert!(pledge(&snapshot, Some(500)).is_ok());
+        refused(
+            pledge(&snapshot, Some(501)),
+            "The lending pool holds 500 stablecoins and cannot lend 501.",
+        );
+        let creditor = snapshot.parties.get_mut(&Role::Creditor).unwrap();
+        creditor.pool.as_mut().unwrap().balance = 0;
+        let state = role_json(&snapshot, Role::Creditor, false);
+        let actions = state["loans"][0]["actions"].as_array().unwrap();
+        assert!(!actions.contains(&json!("pledge-bond")));
         // a principal whose 80 % is above the cap is capped by default
         the_loan(&mut snapshot, Role::Creditor).principal = 5000;
         with_pool(&mut snapshot);

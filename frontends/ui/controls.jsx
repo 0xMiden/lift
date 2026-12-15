@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, RefreshCw } from "lucide-react";
-import { pledgeDefault } from "./terms";
+import { pledgeDefault, pledgeLimit } from "./terms";
 
 export function Refresh() {
   const router = useRouter();
@@ -159,7 +159,7 @@ export function PledgeAmount({ label, pool, loan }) {
   return (
     <label>
       {label}
-      <input type="number" name="amount" min="1" max={pool.maxLoan} defaultValue={pledgeDefault(pool, loan)} required />
+      <input type="number" name="amount" min="1" max={pledgeLimit(pool)} defaultValue={pledgeDefault(pool, loan)} required />
     </label>
   );
 }

@@ -337,7 +337,7 @@ function Loan({ loan, role, submit, automatic, pool }) {
           {loan.bond?.block != null && <Fact label="Last change seen in block">{quantity.format(loan.bond.block)}</Fact>}
         </dl>
       </details>
-      {actions.length < loan.actions.length && (
+      {automatic && actions.length < loan.actions.length && (
         <p className="hint">This account takes the loan by itself, as it claims every note addressed to it.</p>
       )}
       {actions.map((name) => (

@@ -276,7 +276,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
           </dl>
         </details>
       )}
-      {actions.length < loan.actions.length && (
+      {automatic && actions.length < loan.actions.length && (
         <p className="hint">Incoming loan payments and bonds are claimed automatically.</p>
       )}
       {actions.map((name) => (

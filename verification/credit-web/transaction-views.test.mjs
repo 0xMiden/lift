@@ -811,7 +811,7 @@ test("a fund's desk words a CCB's way through the pool, with the deadline as tim
     returnsAt: 131, returnsInSeconds: 132, next: "pledge" };
   const cases = [
     [{ statusCode: "funded", holdsBond: true, actions: ["offer-sale", "pledge-bond"] },
-      ["Borrow against the CCB", "lends up to 900 against one CCB", "has 200 to lend", "2% of the loan", "pays back 816",
+      ["Borrow against the CCB", "lends up to 900 against one CCB", "has 500 to lend", "2.75% of the loan", "for 500 this fund pays back 513",
         "about 4 minutes", "no operator", "fixed rules that nobody can change", "publicly visible"]],
     [{ statusCode: "pledged", pool: pledged, actions: ["redeem-bond"] },
       ["Pledged to the lending pool.", "Loan received", "800", "To redeem", "816", "Redeem by", "in about 4 minutes", "Redeem the CCB", "publicly visible"]],
@@ -823,22 +823,36 @@ test("a fund's desk words a CCB's way through the pool, with the deadline as tim
     [{ statusCode: "pool-paying", pool: { ...pledged, state: "paying", returnsAt: 135, returnsInSeconds: 180 } },
       ["Payment sent to the lending pool", "hands the CCB over by itself"]],
   ];
-  const { business, advanced } = await bothViews(t, "fund", "creditor", {
+  const view = {
     account: fundAccount, balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],
-    pool: { account: poolAccount, balance: 200, term: 20, fee: 200, maxLoan: 900, block: 120, blockSeconds: 12 },
+    pool: { account: poolAccount, balance: 500, term: 20, fee: 275, maxLoan: 900, block: 120, blockSeconds: 12 },
     loans: cases.map(([extra], index) => pooledLoan(index + 1, extra)),
     actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
-  });
+  };
+  const { business, advanced } = await bothViews(t, "fund", "creditor", view);
   const records = business.markup.split('<article class="record"').slice(1);
   assert.equal(records.length, cases.length);
   cases.forEach(([extra, expected], index) => shows(visible(records[index]), expected, extra.statusCode));
-  // the pledge form asks for the amount only, and proposes 80% of the principal within the cap
-  const form = records[0].match(/<form[^>]*>(?:(?!<\/form>)[\s\S])*value="pledge-bond"[\s\S]*?<\/form>/)?.[0] ?? "";
-  const inputs = Array.from(form.matchAll(/<input\b[^>]*>/g), ([input]) => input).filter((input) => !/type="hidden"/.test(input));
-  assert.equal(inputs.length, 1, form);
-  assert.match(inputs[0], /(?=.*name="amount")(?=.*value="800")(?=.*max="900")/);
+  // both forms ask only for the amount and cap the proposed loan at what the pool holds
+  const pledgeForm = (markup) => markup.match(/<form[^>]*>(?:(?!<\/form>)[\s\S])*value="pledge-bond"[\s\S]*?<\/form>/)?.[0] ?? "";
+  for (const { markup } of [business, advanced]) {
+    const form = pledgeForm(markup);
+    const inputs = Array.from(form.matchAll(/<input\b[^>]*>/g), ([input]) => input).filter((input) => !/type="hidden"/.test(input));
+    assert.equal(inputs.length, 1, form);
+    assert.match(inputs[0], /(?=.*name="amount")(?=.*min="1")(?=.*value="500")(?=.*max="500")/);
+  }
   // the advanced view names the blocks and the network's own error
   shows(advanced.text, ["Borrow against the bond", "20 blocks", "Block 131", "transaction failed in block 9", "Reclaim the deposit note"], "the advanced view");
+
+  const empty = await bothViews(t, "fund", "creditor", { ...view, pool: { ...view.pool, balance: 0 } });
+  for (const { markup, text } of Object.values(empty)) {
+    assert.equal(pledgeForm(markup), "");
+    assert.doesNotMatch(text, /claimed automatically|takes the loan by itself/);
+  }
+  const funded = await bothViews(t, "fund", "creditor", { ...view, pool: { ...view.pool, balance: 1000 } });
+  for (const { markup } of Object.values(funded)) {
+    assert.match(pledgeForm(markup), /<input(?=[^>]*name="amount")(?=[^>]*value="800")(?=[^>]*max="900")/);
+  }
 });
 
 test("the originator names the pool as holder and the issuer lists it", async (t) => {
