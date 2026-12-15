@@ -375,7 +375,7 @@ const until = async (what, pattern, seconds = proofWaitSeconds, row) => {
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
 };
 // The authority's accounts table as the page shows it: desk name to its numbers.
-const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledger tbody tr")].map((row) => {
+const ledger = () => js(`Object.fromEntries([...document.querySelectorAll(".ledger tbody tr:not(.row-controls)")].map((row) => {
   const cells = [...row.querySelectorAll("td")].map((cell) => cell.innerText.trim());
   const number = (text) => (/^[0-9,]+/.test(text) ? Number(text.match(/^[0-9,]+/)[0].replaceAll(",", "")) : null);
   return [cells[0].split("\\n")[0].replace(/\\s*Blocked$/, ""), { balance: number(cells[1]), text: cells[1], inTransit: number(cells[2]), frozen: number(cells[3]), confiscated: number(cells[4]), available: number(cells[5]) }];
@@ -526,7 +526,7 @@ try {
   await shot("borrower");
 
   await open("originator");
-  await until("SCD received authorization", /Authorized\. Choose a fund/);
+  await until("SCD received authorization", /Authorized · choose a fund/);
   await pressOn("120","Offer loan",{creditor:"investor"});
   const previousIssuance = await readIssuanceCard(js);
   await open("investor");
@@ -643,12 +643,12 @@ try {
   await open("originator");
   await untilCard("originator desk shows the first fund as holder", "77", naming("Bond holder\\s*", names.fund));
   await open("fund");
-  await pressOn("77", "Offer to the other fund", { price: "77" });
+  await pressOn("77", "Offer the bond to", { price: "77" });
   await untilCard("fund offered the bond", "77", /Bond offered for sale/);
   await open("originator");
   await untilCard("originator desk shows the bond offered, read from the chain", "77", naming("Offered by ", names.fund, " in a private note, not yet taken"));
   await open("investor");
-  await untilCard("the second fund sees the confirmed sale note", "77", /Sale note confirmed\. Ready to buy/);
+  await untilCard("the second fund sees the confirmed sale note", "77", /Sale note confirmed · ready to buy/);
   expect("the sale offer withholds the borrower's account", !(await loanCard("77", "outerHTML")).includes(borrowerAccount.slice(2)));
   await pressOn("77", "Buy the bond");
   await until("the second fund holds the bought bond", /Bond held in this wallet/);
@@ -730,7 +730,7 @@ try {
   await open("authority");
   await untilLedger("authority's table: the holder paid 40 and the recovery account holds the 60",
     (rows) => rows[names.holder].balance === held + 60 && rows[names.recovery].balance === recovered + 60);
-  await until("authority's log names the holder's payment", naming("", names.holder, " sent 40 to an account the authority cannot name, not yet claimed"));
+  await until("authority's log names the holder's payment", naming("", names.holder, " sent 40 to an account the issuer cannot name, not yet claimed"));
   await until("authority's table adds up to the supply after the seizure", /Adds up/);
   await shot("authority-seizure");
 

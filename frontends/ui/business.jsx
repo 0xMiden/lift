@@ -1,5 +1,6 @@
 import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
 import { PledgeAmount, Step, Tabs } from "./controls";
+import { AccountsTable } from "./ledger";
 import { names } from "./parties";
 import { bondPlace, business, lasting, loanSteps, loanStatus, movement, percent, pledgeDefault, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
 import { withView } from "./view";
@@ -107,7 +108,7 @@ const loanActions = {
   "take-loan": "Receive the loan",
   repay: "Repay",
   "accept-repayment": "Accept the repayment",
-  "offer-sale": "Offer to the other fund",
+  "offer-sale": "Offer the bond to the other fund",
   "buy-bond": "Buy the bond",
   // what the fund receives from the lending pool or takes back, by hand when it does not accept by itself
   "collect-from-pool:loan": "Receive the loan",
@@ -115,6 +116,13 @@ const loanActions = {
   "collect-from-pool:pledge": "Take the CCB back",
   "collect-from-pool:payment": "Take the payment back",
 };
+// The fund a fund can sell a bond to.
+const otherFund = { creditor: "investor", investor: "creditor" };
+const actionLabelOn = (name, role) =>
+  name === "offer-sale" && otherFund[role] ? `Offer the bond to ${names[otherFund[role]]}` : loanActions[name];
+// What a sale's price is called, by whether this fund sells or buys and whether it happened.
+const saleCaption = (sale) =>
+  sale.selling ? (sale.filled ? "Sold for" : "Offered for") : sale.filled ? "Bought for" : "Offered to this fund for";
 const deadline = (deal) => (deal.deadlinePassed ? "passed" : within(deal.secondsLeft));
 
 // A CCB's passage through the lending pool, on a fund's loan.
@@ -233,8 +241,9 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
             <FileText size={20} />
           </span>
           <div>
-            <h3>Loan and bond (CCB)</h3>
-            <span className="caption">Reference {reference(loan.id)}</span>
+            {/* every card is a loan and its bond: the reference is what tells one from another */}
+            <h3>{reference(loan.id)}</h3>
+            <span className="caption">Loan and bond (CCB)</span>
           </div>
         </div>
         <span className={"pill " + (actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
@@ -254,7 +263,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
         </div>
         {sale && (
           <div>
-            <span className="caption">{sale.selling ? "Offered for" : "Offered to this fund for"}</span>
+            <span className="caption">{saleCaption(sale)}</span>
             <b>{units(sale.price)}</b>
           </div>
         )}
@@ -277,10 +286,10 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
         </details>
       )}
       {automatic && actions.length < loan.actions.length && (
-        <p className="hint">Incoming loan payments and bonds are claimed automatically.</p>
+        <p className="hint">This account accepts incoming loan payments and bonds automatically.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? loanActions[name] ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
           {name === "offer-loan" && (
             <label>
               Fund
@@ -356,7 +365,7 @@ function Payments({ view, role, submit, targets, title }) {
           </span>
           <span className="hint">
             {automatic
-              ? "Incoming payments are accepted by themselves, a few seconds after they arrive."
+              ? "Incoming payments are accepted automatically, a few seconds after they arrive."
               : "Incoming payments wait until they are accepted here."}
           </span>
           <Step
@@ -370,7 +379,7 @@ function Payments({ view, role, submit, targets, title }) {
         </div>
         {view.unclaimed.length > 0 && (
           <p>
-            Incoming and not yet accepted: {view.unclaimed.length} payment(s), {units(waiting)} stablecoins in all.
+            {`Waiting to be accepted: ${view.unclaimed.length === 1 ? "1 payment" : `${view.unclaimed.length} payments`}, ${units(waiting)} stablecoins in all.`}
           </p>
         )}
         {!automatic && (
@@ -407,10 +416,12 @@ function Originator({ view, submit, query, examples, tabs }) {
     <>
       <section className="overview" aria-label="Overview">
         <Hero Icon={Landmark} label="Loans proposed" amount={quantity.format(view.loans.length)} foot="Terms stay between the originator and the borrower" />
-        <Account title="Originator's loans">
-          <Fact label="Waiting for their bond">{quantity.format(count("open"))}</Fact>
-          <Fact label="Bond issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
+        <Account title="Loans by stage">
+          {/* the originator's stages are those of its tabs: a loan is "proposed" until its bond is issued */}
+          <Fact label="Not yet issued">{quantity.format(count("proposed"))}</Fact>
+          <Fact label="Issued, not yet repaid">{quantity.format(count("issued"))}</Fact>
           <Fact label="Repaid">{quantity.format(count("repaid"))}</Fact>
+          {count("closed") > 0 && <Fact label="Cancelled">{quantity.format(count("closed"))}</Fact>}
         </Account>
       </section>
       <section aria-label="Propose a loan">
@@ -446,7 +457,7 @@ function Originator({ view, submit, query, examples, tabs }) {
             {examples.map((terms, index) => (
               <span key={terms.label}>
                 {index > 0 && " · "}
-                <a href={withView({ principal: terms.principal, interest: terms.interest, creditor: terms.creditor }, query)}>
+                <a href={withView({ principal: terms.principal, interest: terms.interest }, query)}>
                   {terms.label}
                 </a>
               </span>
@@ -473,7 +484,7 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
           Icon={Icon}
           label="Stablecoin balance"
           amount={units(view.balance)}
-          foot="Known to this account and to nobody else, except the stablecoin issuer"
+          foot="Visible only to this account and to the stablecoin issuer"
           restrictions={restrictions(view)}
         />
         <Account title="Account details">
@@ -492,7 +503,8 @@ function Party({ view, role, submit, targets, Icon, tabs }) {
       {role !== "borrower" && (
         <div className="notice">
           <Eye size={17} />
-          Funding uses a private offer. When the holder receives repayment from SCD, the payment identifies its sender.
+          The offer to fund a loan does not say who borrows. Only the fund that holds the bond when the loan is repaid
+          learns it: the repayment, which {names.originator} passes on, shows who paid it.
         </div>
       )}
       <Loans
@@ -523,6 +535,16 @@ function PublicAccount({ view, role, submit, label = "Stablecoin balance", title
     </>
   );
 }
+
+// What the issuer's table of accounts says of its columns and of payments it cannot place.
+const ledgerWords = {
+  balance: "What the account holds, as the supervisory view works it out",
+  inTransit: "Sent to the account and not yet accepted by it",
+  frozen: "Part of the balance the issuer has frozen for now. It cannot be spent until it is released",
+  confiscated: "Part of the balance the issuer seized. It stays in the account and cannot be spent",
+  available: "What the account can spend: its balance, less what is frozen or confiscated",
+  unnamed: "In payments to recipients the issuer cannot name",
+};
 
 function Authority({ view, submit }) {
   const who = Object.fromEntries(view.customers.map((customer) => [customer.account, names[customer.role]]));
@@ -604,87 +626,18 @@ function Authority({ view, submit }) {
             </>
           )}
         </div>
-        <div className="activity ledger" style={{ marginTop: 12 }}>
-          <table>
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th className="number" title="What the account holds, as the supervisory view works it out">Balance</th>
-                <th className="number" title="Sent to the account and not yet accepted by it">In transit to it</th>
-                <th className="number" title="Part of the balance the issuer has frozen for now. It cannot be spent until it is released">Frozen</th>
-                <th className="number" title="Part of the balance the issuer seized. It stays in the account and cannot be spent">Confiscated</th>
-                <th className="number" title="What the account can spend: its balance, less what is frozen or confiscated">Available</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr className="activity-row" key={row.account}>
-                  <td>
-                    <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
-                  </td>
-                  <td className="number">{balance(row)}</td>
-                  <td className="number">{units(row.inTransit)}</td>
-                  <td className="number">{units(row.frozen)}</td>
-                  <td className="number">{units(row.confiscated)}</td>
-                  <td className="number">{units(row.available)}</td>
-                  <td>
-                    <div className="row-actions">
-                      {row.actions.includes("block") && (
-                        <Step submit={submit} name="block" label="Block" fields={{ target: row.role }} secondary />
-                      )}
-                      {row.actions.includes("unblock") && (
-                        <Step submit={submit} name="unblock" label="Unblock" fields={{ target: row.role }} secondary />
-                      )}
-                      <Step
-                        submit={submit}
-                        fields={{ target: row.role }}
-                        buttons={[
-                          { name: "freeze", label: "Freeze", disabled: !row.actions.includes("freeze") },
-                          { name: "unfreeze", label: "Unfreeze", disabled: !row.actions.includes("unfreeze") },
-                        ]}
-                        secondary
-                      >
-                        <input type="number" name="amount" min="1" defaultValue="1" aria-label="Amount to freeze or unfreeze" required />
-                      </Step>
-                      {row.actions.includes("confiscate") && (
-                        <Step submit={submit} name="confiscate" label="Confiscate" fields={{ target: row.role }} secondary>
-                          <input type="number" name="amount" min="1" defaultValue="300" aria-label="Amount to confiscate" required />
-                        </Step>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {totals && (
-              <tfoot>
-                {totals.inTransitUnnamed > 0n && (
-                  <tr>
-                    <td>In payments to recipients the issuer cannot name</td>
-                    <td className="number" />
-                    <td className="number">{units(totals.inTransitUnnamed)}</td>
-                    <td className="number" />
-                    <td className="number" />
-                    <td className="number" />
-                    <td />
-                  </tr>
-                )}
-                <tr>
-                  <td>
-                    <b>Total</b>
-                  </td>
-                  <td className="number">{units(totals.held)}</td>
-                  <td className="number">{units(totals.inTransit)}</td>
-                  <td className="number">{units(rows.reduce((sum, row) => sum + row.frozen, 0n))}</td>
-                  <td className="number">{units(totals.confiscated)}</td>
-                  <td className="number" />
-                  <td />
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
+        <AccountsTable
+          rows={rows}
+          totals={totals}
+          submit={submit}
+          name={(row) => (
+            <>
+              <b>{row.name}</b> {row.blocked && <span className="pill warn">Blocked</span>}
+            </>
+          )}
+          balance={balance}
+          words={ledgerWords}
+        />
         <p className="reconciliation">
           No more than an account holds can be confiscated. For a confidential account the issuer knows that only from
           the supervisory view, so that view has to be open and up to date first. Freezing more than a confidential
@@ -797,14 +750,15 @@ function Network({ view, state, submit }) {
               {units(account.balance)}
             </Fact>
           ))}
-          <Fact label="Confidential accounts">{view.privateAccounts.length} (nothing visible)</Fact>
         </Account>
       </section>
       <Outsider>
-        <Count amount={executed.length}>operations, of contents hidden unless public</Count>
-        <Count amount={executed.filter((event) => event.kind === "network").length}>of them confirmed by a registry by itself</Count>
-        <Count amount={view.privateAccounts.length}>confidential accounts, of which nothing is visible</Count>
-        <Count amount={view.publicAccounts.length}>public accounts, with a readable balance</Count>
+        {/* the overview already counts the operations: these say what an outsider makes of them */}
+        <Count amount={executed.filter((event) => event.kind === "network").length}>
+          of them completed by the registry on its own
+        </Count>
+        <Count amount={view.privateAccounts.length}>confidential accounts: nothing about them is visible</Count>
+        <Count amount={view.publicAccounts.length}>public accounts, whose balance anyone can read</Count>
       </Outsider>
       <section aria-label="Demo controls">
         <Heading>Demo controls</Heading>
@@ -917,7 +871,7 @@ export default function BusinessDesk({ desk, state, view, sync, submit, query, s
           {view.recovery && (
             <>
               <Fact label="Recovery balance">{units(view.recovery.balance)}</Fact>
-              <Fact label="Recovery, available">{units(available(view.recovery))}</Fact>
+              <Fact label="Recovery available">{units(available(view.recovery))}</Fact>
             </>
           )}
         </PublicAccount>

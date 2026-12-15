@@ -356,7 +356,8 @@ code {
 }
 .record-main {
   display: flex;
-  gap: 38px;
+  flex-wrap: wrap;
+  gap: 14px 38px;
   margin: 21px 0 16px;
 }
 .record-main > div {
@@ -519,6 +520,13 @@ details[open] summary svg {
   }
   .record-top {
     flex-wrap: wrap;
+    gap: 10px;
+  }
+  .record-top .pill {
+    white-space: normal;
+  }
+  .record-main {
+    gap: 12px 24px;
   }
   .activity-row {
     flex-wrap: wrap;
@@ -541,6 +549,9 @@ details[open] summary svg {
 /* Credit demo desks */
 .overview + .notice {
   margin: 16px 0 0;
+}
+section + .notice {
+  margin-top: 16px;
 }
 .desk-role {
   font-size: 16px;
@@ -641,8 +652,12 @@ details[open] summary svg {
   gap: 12px;
 }
 .desks a {
+  display: flex;
   color: inherit;
   text-decoration: none;
+}
+.desks a > .record {
+  flex: 1;
 }
 .desks a:hover .record {
   border-color: #9dbfb0;
@@ -742,12 +757,20 @@ ol.guide {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.ledger tr.activity-row {
-  display: table-row;
+/* An account is a row group: its numbers, then the issuer's controls over it (./ledger.jsx). */
+.ledger tbody.activity-row {
+  display: table-row-group;
+  padding: 0;
 }
-.ledger tbody tr + tr td,
+.ledger .activity-row + .activity-row {
+  border-top: 0;
+}
+.ledger tbody + tbody > tr:first-child > td,
 .ledger tfoot td {
   border-top: 1px solid var(--line);
+}
+.ledger .row-controls td {
+  padding-top: 0;
 }
 .ledger tfoot td {
   color: var(--muted);
@@ -771,20 +794,31 @@ ol.guide {
 .bond-place b {
   font-size: 15px;
 }
-.ledger th:last-child,
-.ledger td:last-child {
-  width: 1%;
-  white-space: nowrap;
-}
 .ledger .row-actions {
-  flex-wrap: nowrap;
+  margin-left: 0;
+  justify-content: flex-start;
+  gap: 10px 22px;
 }
 .ledger .row-actions .step {
-  flex-wrap: nowrap;
   align-items: center;
+  gap: 8px;
 }
 .ledger .row-actions .step input[type="number"] {
   width: 84px;
+}
+.panel + .ledger {
+  margin-top: 12px;
+}
+/* On a phone the table scrolls sideways: an account's controls stay in view and wrap within it. */
+@media (max-width: 720px) {
+  .ledger table {
+    min-width: 640px;
+  }
+  .ledger .row-actions {
+    position: sticky;
+    left: 24px;
+    max-width: calc(100vw - 80px);
+  }
 }
 
 /* A credit desk in its own colour: a band across the top, and its party's name on the accent. */
