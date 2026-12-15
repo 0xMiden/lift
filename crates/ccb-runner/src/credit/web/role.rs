@@ -477,7 +477,13 @@ impl Backend {
             (Party::Originator(o), Action::OfferLoan) => o.offer(loan()?, target()?)?,
             (Party::Borrower(b), Action::CancelRequest) => (b.cancel(net, loan()?).await?, vec![]),
             (Party::Fund(f), Action::ReclaimEscrow) => (f.reclaim(net, loan()?).await?, vec![]),
-            (Party::Fund(f), Action::ClaimBond) => (f.claim_bond(net, loan()?).await?, vec![]),
+            (Party::Fund(f), Action::ClaimBond) => {
+                (f.claim_bond(net, loan()?, request).await?, vec![])
+            }
+            (
+                Party::Originator(o),
+                Action::FreezeBond | Action::UnfreezeBond | Action::SeizeBond,
+            ) => o.control(net, request).await?,
             (Party::Originator(originator), Action::IssueBond) => {
                 (originator.issue(net, loan()?).await?, vec![])
             }
@@ -487,22 +493,29 @@ impl Backend {
             (Party::Borrower(borrower), Action::TakeLoan) => {
                 (borrower.take_loan(net, loan()?).await?, vec![])
             }
-            (Party::Borrower(borrower), Action::Repay) => borrower.repay(net, loan()?).await?,
+            (Party::Borrower(borrower), Action::Repay) => {
+                borrower.repay(net, loan()?, request).await?
+            }
+            (Party::Borrower(borrower), Action::ReclaimRepayment) => {
+                (borrower.reclaim(net, loan()?, request).await?, vec![])
+            }
             (Party::Fund(fund), Action::FundLoan) => fund.fund_loan(net, loan()?).await?,
             (Party::Fund(fund), Action::AcceptRepayment) => {
-                (fund.accept_repayment(net, loan()?).await?, vec![])
+                (fund.accept_repayment(net, loan()?, request).await?, vec![])
             }
             (Party::Fund(fund), Action::OfferSale) => {
-                fund.offer_sale(net, loan()?, target()?, amount).await?
+                fund.offer_sale(net, loan()?, target()?, request).await?
             }
-            (Party::Fund(fund), Action::BuyBond) => (fund.buy(net, loan()?).await?, vec![]),
+            (Party::Fund(fund), Action::BuyBond) => {
+                (fund.buy(net, loan()?, request).await?, vec![])
+            }
             (Party::Fund(fund), Action::PledgeBond | Action::RedeemBond | Action::BuyFromPool) => {
-                let Some(operation @ PoolOperation::Send { round }) = request.pool_operation else {
+                let Some(PoolOperation::Send { round }) = request.pool_operation else {
                     bail!("missing lending pool submission");
                 };
                 let side = Side::for_send(action);
                 let terms = (round, amount, request.deadline);
-                fund.send_to_pool(net, loan()?, side, terms, &operation.label(action))
+                fund.send_to_pool(net, loan()?, side, terms, request)
                     .await?
             }
             (Party::Fund(fund), Action::CollectFromPool) => {
@@ -566,10 +579,10 @@ impl Backend {
                     && terms.cash == directory.stablecoin,
                 "the offer is not from the enrolled seller"
             ),
-            Message::PledgeNotice { terms, .. } => ensure!(
+            Message::PledgeNotice { terms, .. } | Message::Replacement { terms, .. } => ensure!(
                 terms.storage.faucet_id() == directory.account(Role::Originator)?
                     && terms.cash == directory.stablecoin,
-                "the pledged bond is not of the enrolled accounts"
+                "the bond is not of the enrolled accounts"
             ),
             Message::Escrow { .. }
             | Message::Repayment { .. }
@@ -583,10 +596,16 @@ impl Backend {
     }
 
     /// Apply an authenticated message and return what this role sends in answer.
-    fn apply(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
+    fn apply(
+        &mut self,
+        from: Role,
+        message: Message,
+        tip: u32,
+        faucet: Option<&miden_protocol::account::Account>,
+    ) -> Result<Vec<Envelope>> {
         match &mut self.party {
             Party::Originator(originator) => return originator.receive(from, message),
-            Party::Fund(fund) => return fund.receive(from, message, tip),
+            Party::Fund(fund) => return fund.receive(from, message, tip, faucet),
             Party::Borrower(borrower) => borrower.receive(from, message, tip)?,
             Party::Holder(wallet) => match message {
                 Message::Payment { note } => wallet.accept(note),
@@ -617,7 +636,7 @@ impl Backend {
         if !self.processed.contains(&id) {
             self.check_message(from, &message)
                 .map_err(MessageError::Rejected)?;
-            if let Message::ReserveCollection { loan } = &message
+            if let Message::ReserveCollection { loan, .. } = &message
                 && Self::transferring_bond(self.pending.as_ref(), *loan)
             {
                 return Err(MessageError::Retry(anyhow::anyhow!(
@@ -625,19 +644,40 @@ impl Backend {
                 )));
             }
             let tip = self.net.tip().await.map_err(MessageError::Retry)?.as_u32();
-            let outbox =
-                if let (Party::Originator(originator), Message::CollectionReserved { loan }) =
-                    (&self.party, &message)
-                    && !originator
-                        .collection_ready(&self.net, from, *loan)
+            let faucet = if message.needs_faucet() {
+                if self.pending.is_some() {
+                    return Err(MessageError::Retry(anyhow::anyhow!(
+                        "reconciling previous transaction"
+                    )));
+                }
+                let id = self
+                    .messenger
+                    .directory
+                    .account(Role::Originator)
+                    .map_err(MessageError::Rejected)?;
+                Some(
+                    self.net
+                        .public_account(id)
                         .await
-                        .map_err(MessageError::Retry)?
-                {
-                    vec![]
-                } else {
-                    self.apply(from, message, tip)
-                        .map_err(MessageError::Rejected)?
-                };
+                        .map_err(MessageError::Retry)?,
+                )
+            } else {
+                None
+            };
+            let outbox = if let (
+                Party::Originator(originator),
+                Message::CollectionReserved { loan, bond },
+            ) = (&self.party, &message)
+                && !originator
+                    .collection_ready(&self.net, from, *loan, *bond)
+                    .await
+                    .map_err(MessageError::Retry)?
+            {
+                vec![]
+            } else {
+                self.apply(from, message, tip, faucet.as_ref())
+                    .map_err(MessageError::Rejected)?
+            };
             self.processed.insert(id);
             self.stage_handoffs(&outbox);
         }
@@ -710,9 +750,9 @@ impl Backend {
                     let faucet = net.public_account(fund.wallet.stablecoin).await.ok();
                     // The processed request survives restarts and duplicate deliveries. Save
                     // the reservation with its reply even when rendering the view fails.
-                    let out = fund.reserve_collections(|loan| {
+                    let out = fund.reserve_collections(|loan, bond| {
                         self.processed
-                            .contains(&Messenger::collection_request_id(loan))
+                            .contains(&Messenger::collection_request_id(loan, bond))
                     });
                     let view = fund.view(faucet.as_ref()).await;
                     if !out.is_empty() {
@@ -1094,7 +1134,8 @@ async fn act(
     }
     let request = action
         .request(&inner.snapshot, &params)
-        .map_err(anyhow::Error::msg)?;
+        .map_err(anyhow::Error::msg)?
+        .for_submission();
     let started = json!({
         "started": action.name(),
         "actor": role.name(),

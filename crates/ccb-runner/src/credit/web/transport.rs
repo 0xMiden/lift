@@ -385,8 +385,8 @@ impl Messenger {
 
     /// Look up the original authenticated request in the fund's durable processed set,
     /// including requests acknowledged by an older backend while the bond was away.
-    pub fn collection_request_id(loan: Word) -> String {
-        let message = Message::ReserveCollection { loan };
+    pub fn collection_request_id(loan: Word, bond: Word) -> String {
+        let message = Message::ReserveCollection { loan, bond };
         Self::received_id(message.tag(Role::Originator), &message.to_bytes()).to_hex()
     }
 }
@@ -462,12 +462,23 @@ pub(super) mod tests {
         assert!(role(Role::Borrower).open(&envelope).is_err());
 
         // A saved receipt identifies the same collection request across delivery attempts.
-        let request = Message::ReserveCollection { loan: terms.id };
+        let bond = rand::random();
+        let request = Message::ReserveCollection {
+            loan: terms.id,
+            bond,
+        };
+        assert_ne!(
+            Messenger::collection_request_id(terms.id, bond),
+            Messenger::collection_request_id(terms.id, rand::random())
+        );
         for _ in 0..2 {
             let sealed =
                 role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &request)?;
             let (id, _, _) = role(Role::Creditor).open(&sealed)?;
-            assert_eq!(id.to_hex(), Messenger::collection_request_id(terms.id));
+            assert_eq!(
+                id.to_hex(),
+                Messenger::collection_request_id(terms.id, bond)
+            );
         }
 
         // the account holder cannot do so, under its own role or claiming the originator's
@@ -518,7 +529,14 @@ pub(super) mod tests {
         assert!(role(Role::Originator).open(&forged).is_err());
 
         // nobody sends the issuer anything
-        for kind in ["terms", "acceptance", "sale-offer", "payment", "funding"] {
+        for kind in [
+            "terms",
+            "acceptance",
+            "sale-offer",
+            "payment",
+            "funding",
+            "replacement",
+        ] {
             for sender in Role::ALL {
                 assert!(!Message::allowed(kind, sender, Role::Authority), "{kind}");
             }
@@ -543,6 +561,14 @@ pub(super) mod tests {
             Role::Borrower,
             Role::Investor
         ));
+        for from in Role::ALL {
+            for to in Role::ALL {
+                assert_eq!(
+                    Message::allowed("replacement", from, to),
+                    from == Role::Originator && matches!(to, Role::Creditor | Role::Investor)
+                );
+            }
+        }
         Ok(())
     }
 

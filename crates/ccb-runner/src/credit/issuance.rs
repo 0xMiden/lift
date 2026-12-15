@@ -1,16 +1,18 @@
 //! Real-client submission and committed-block discovery for the credit desks and the runner.
 use anyhow::{Context, Result, ensure};
 use drex_credit::{
+    bond::Control,
     faucets::create_scd_faucet,
     issuance::{Offer, Proposal},
     terms::{same_details, sealed},
 };
 use drex_participant::wallet::transaction_status;
-use miden_client::transaction::{TransactionRequest, TransactionStatus};
+use miden_client::transaction::{TransactionRequest, TransactionRequestBuilder, TransactionStatus};
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
     account::{AccountId, auth::AuthSecretKey},
+    asset::NonFungibleAsset,
     block::BlockNumber,
     note::{Note, NoteDetails, NoteId},
     transaction::OutputNote,
@@ -190,6 +192,39 @@ impl Net {
             "issuance must deliver the bond and loan in the same transaction"
         );
         Ok(receipt)
+    }
+
+    /// Only the SCD's own account signs a CCB decision. A seizure must produce
+    /// exactly the private delivery we committed to before submitting.
+    pub(super) async fn control_bond(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        bond: NonFungibleAsset,
+        control: Control<'_>,
+    ) -> Result<u32> {
+        ensure!(actor.id == bond.faucet_id(), "wrong CCB signer");
+        let expected = match control {
+            Control::Seize { delivery, .. } => std::slice::from_ref(delivery),
+            _ => &[],
+        };
+        let request = TransactionRequestBuilder::new()
+            .custom_script(control.script(bond)?)
+            .expected_output_recipients(expected.iter().map(|n| n.recipient().clone()))
+            .build()?;
+        let receipt = self
+            .loan_transaction(label, id, actor, request, expected)
+            .await?;
+        let outputs = non_fee_outputs(&receipt.result);
+        ensure!(
+            outputs
+                .iter()
+                .map(|n| n.id())
+                .eq(expected.iter().map(Note::id)),
+            "unexpected CCB control outputs"
+        );
+        Ok(receipt.block.as_u32())
     }
 
     pub(super) async fn credit_spender(

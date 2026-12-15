@@ -70,5 +70,9 @@ done
 
 drive reclaim-open
 with_scd_offline reclaim-cancel
-drive reclaim-close sale confiscation private-controls pool
+drive reclaim-close sale ccb-freeze ccb-seize
+echo "== restart with an unclaimed replacement and a reclaimable payment =="
+"$@" restart credit-originator credit-borrower credit-creditor credit-investor
+"$@" up --detach --no-deps --no-build --wait --wait-timeout 120 credit-originator credit-borrower credit-creditor credit-investor
+drive ccb-recover confiscation private-controls pool
 echo "passed: all stages"

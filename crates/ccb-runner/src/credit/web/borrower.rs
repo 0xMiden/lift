@@ -1,6 +1,8 @@
 //! The borrower posts the authorization, follows its nullifier to the loan and repays the holder through SCD.
 use super::{
     super::Net,
+    Request,
+    bonds::Position,
     codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::terms_view,
@@ -8,7 +10,10 @@ use super::{
     wallet::{Done, Wallet},
 };
 use anyhow::{Context, Result, bail, ensure};
-use drex_credit::issuance::Proposal;
+use drex_credit::{
+    bond::BondState,
+    issuance::{Proposal, repayment_target},
+};
 use miden_protocol::{Hasher, Word, account::Account, note::Note};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +29,11 @@ struct Loan {
     #[serde(with = "wire_opt")]
     loan_note: Option<Note>,
     drawn: bool,
+    #[serde(default)]
+    position: Position,
+    /// Keep the sealed SWAP until it is collected or a reclaim is confirmed.
+    #[serde(default, with = "wire_opt")]
+    payment: Option<Note>,
     repaid: bool,
     cancelled: bool,
 }
@@ -81,6 +91,8 @@ impl Borrower {
                     mint: None,
                     loan_note: None,
                     drawn: false,
+                    position: Position::default(),
+                    payment: None,
                     repaid: false,
                     cancelled: false,
                 });
@@ -135,17 +147,37 @@ impl Borrower {
         self.loan(id)?.drawn = true;
         Ok(Done::Confirmed("Principal claimed.".into()))
     }
-    pub async fn repay(&mut self, net: &mut Net, id: Word) -> Result<(Done, Vec<Envelope>)> {
+    pub async fn repay(
+        &mut self,
+        net: &mut Net,
+        id: Word,
+        request: &Request,
+    ) -> Result<(Done, Vec<Envelope>)> {
         let l = self.loan(id)?;
+        ensure!(
+            l.drawn && !l.repaid && l.payment.is_none(),
+            "repayment unavailable"
+        );
         let terms = l.terms;
-        let repayment =
-            terms.repayment(l.mint.as_ref().context("missing confirmed authorization")?)?;
-        let note = net
-            .post_loan_note("repay", id, &mut self.wallet.actor, &repayment)
+        let original = terms
+            .mint_storage(l.mint.as_ref().context("missing confirmed authorization")?)?
+            .asset();
+        let current = l
+            .position
+            .transferable(net, original, terms.borrower, request)
             .await?;
-        self.loan(id)?.repaid = true;
+        let repayment = terms.repayment_for(current, request.deadline.into())?;
+        let note = net
+            .post_loan_note(
+                &request.bond_label(),
+                id,
+                &mut self.wallet.actor,
+                &repayment,
+            )
+            .await?;
+        self.loan(id)?.payment = Some(note.clone());
         Ok((
-            Done::Confirmed("Repayment confirmed and sent to SCD.".into()),
+            Done::Confirmed("Repayment posted. Waiting for the bondholder to collect.".into()),
             vec![Envelope {
                 from: Role::Borrower,
                 to: Role::Originator,
@@ -157,13 +189,50 @@ impl Borrower {
             }],
         ))
     }
-    pub fn loan_to_take(&self) -> Option<Word> {
+    pub async fn reclaim(&mut self, net: &mut Net, id: Word, request: &Request) -> Result<Done> {
+        let l = self.loan(id)?;
+        let note = l.payment.clone().context("no pending repayment")?;
+        let (bond, height) = repayment_target(&note)?;
+        let original = l
+            .terms
+            .mint_storage(l.mint.as_ref().context("missing authorization")?)?
+            .asset();
+        let faucet = net.public_account(l.terms.faucet).await?;
+        let state = BondState::read(&faucet, original)?;
+        ensure!(
+            !l.repaid
+                && bond.faucet_id() == l.terms.faucet
+                && state.previous.contains(&bond.to_value_word())
+                && net.tip().await? >= height,
+            "repayment is not eligible for recovery"
+        );
+        let (borrower, first) = (l.terms.borrower, l.first);
+        net.take_credit_note(
+            &request.bond_label(),
+            id,
+            &mut self.wallet.actor,
+            &note,
+            &[],
+        )
+        .await?;
+        ensure!(
+            net.credit_spender(&note, first.into()).await? == Some(borrower),
+            "the borrower has not recovered the repayment"
+        );
+        self.loan(id)?.payment = None;
+        Ok(Done::Confirmed(
+            "Cash recovered. The loan is still due on the same terms.".into(),
+        ))
+    }
+
+    pub fn loan_to_take(&self) -> Option<(Word, usize)> {
         self.loans
             .iter()
             .find(|l| l.loan_note.is_some() && !l.drawn)
-            .map(|l| l.terms.id)
+            .map(|l| (l.terms.id, 0))
     }
     pub async fn observe(&mut self, net: &Net, _tip: u32) -> Result<()> {
+        let mut faucet = None;
         for loan in &mut self.loans {
             let Some(mint) = &loan.mint else { continue };
             if loan.cancelled {
@@ -188,6 +257,27 @@ impl Borrower {
                     .await?
                     .is_some();
             }
+            if loan.loan_note.is_some() && !loan.repaid {
+                let faucet = match &faucet {
+                    Some(f) => f,
+                    None => faucet.insert(net.public_account(loan.terms.faucet).await?),
+                };
+                let original = loan.terms.mint_storage(mint)?.asset();
+                loan.position.update(faucet, original)?;
+                if let Some(payment) = &loan.payment
+                    && let Some(spender) = net.credit_spender(payment, loan.first.into()).await?
+                {
+                    if spender != loan.terms.borrower {
+                        loan.repaid = true;
+                        loan.payment = None;
+                    } else if loan
+                        .position
+                        .superseded(original, repayment_target(payment)?.0)
+                    {
+                        loan.payment = None;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -196,10 +286,36 @@ impl Borrower {
             .loans
             .iter()
             .map(|l| {
+                let mut reclaim_at = None;
+                if let (Some(mint), Some(payment)) = (&l.mint, &l.payment) {
+                    let (bond, height) = repayment_target(payment)?;
+                    if l.position
+                        .superseded(l.terms.mint_storage(mint)?.asset(), bond)
+                    {
+                        reclaim_at = Some(height.as_u32());
+                    }
+                }
                 let (status_code, status) = if l.cancelled {
                     ("cancelled", "Authorization cancelled.")
                 } else if l.repaid {
                     ("repaid", "Principal and interest repaid.")
+                } else if reclaim_at.is_some() {
+                    (
+                        "reclaim-repayment",
+                        "CCB replaced. Recover the previous payment before paying again.",
+                    )
+                } else if l.position.frozen && l.drawn {
+                    (
+                        "bond-frozen",
+                        "CCB frozen. Repayment and collection are paused.",
+                    )
+                } else if l.payment.is_some() {
+                    ("repayment-pending", "Payment posted. Awaiting collection.")
+                } else if l.drawn && l.position.generation() > 0 {
+                    (
+                        "bond-replaced",
+                        "CCB replaced. Repay on the original terms.",
+                    )
                 } else if l.drawn {
                     ("drawn", "Principal received.")
                 } else if l.loan_note.is_some() {
@@ -214,6 +330,10 @@ impl Borrower {
                     cancelled: l.cancelled,
                     loan_note_seen: l.loan_note.is_some(),
                     drawn: l.drawn,
+                    bond_frozen: !l.repaid && l.position.frozen,
+                    bond_generation: l.position.generation(),
+                    repayment_pending: l.payment.is_some(),
+                    reclaim_at,
                     repaid: l.repaid,
                     stage: if l.repaid {
                         "repaid"

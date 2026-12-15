@@ -229,7 +229,7 @@ pub(super) fn shown_to(role: Role, account: &str, mut records: Vec<TxRecord>) ->
             for note in &mut record.inputs {
                 let collection = record.action == "accept-repayment"
                     && record.kind == "own"
-                    && note.script.as_deref() == Some("SWAP");
+                    && note.script == Some("SWAP");
                 if !collection && note.sender.as_deref() != Some(account) {
                     note.sender = None;
                 }

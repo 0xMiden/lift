@@ -667,6 +667,94 @@ for (const stage of stages) {
     check("authority's ledger: the borrower keeps what it cannot spend", [customer(authority, "borrower").balance, customer(authority, "borrower").confiscated], [confiscated, confiscated]);
     await claiming("borrower", automatic);
   }
+  if (stage === "ccb-freeze") {
+    console.log("== SCD freezes a CCB with a repayment already set aside ==");
+    for (const role of ["borrower", "creditor"]) await claiming(role, true);
+    await claiming("investor", false);
+    await hold("creditor", 200);
+    const loan = await originate(200, 5);
+    const id = { loan: loan.id };
+    const mine = (v) => loanOf(v, loan.id);
+    for (const role of ["authority", "borrower", "creditor", "investor"]) {
+      await refused(role, "freeze-bond", id, "has no action");
+    }
+    await refused("originator", "freeze-bond", id, "issued, unsettled");
+    await act("creditor", "fund-loan", id);
+    await waitForIssuance(loan);
+    await bondIs(loan.id, "held", "creditor");
+    const paid = await until("borrower", "its principal", (v, s) => mine(v)?.drawn && !s.running, 300);
+    const missing = loan.repayment - Number(paid.availableBalance ?? paid.balance);
+    if (missing > 0) await hold("borrower", paid.balance + missing);
+    await refused("originator", "seize-bond", { ...id, target: "investor" }, "Freeze this CCB first");
+    const posted = mine((await act("borrower", "repay", id)).view);
+    check("posting is distinct from collection", [posted.repaid, posted.repaymentPending], [false, true]);
+    await refused("borrower", "repay", id, "already outstanding");
+    await until("creditor", "the original payment", (v) => mine(v)?.repaymentSeen);
+    const freeze = await act("originator", "freeze-bond", id);
+    recorded("one signed freeze", freeze, ["own"]);
+    for (const role of ["creditor", "borrower"]) {
+      await until(role, "the freeze from the faucet", (v) => mine(v).bondFrozen);
+    }
+    for (const action of ["accept-repayment", "offer-sale", "pledge-bond"]) {
+      await refused("creditor", action, id, "frozen this CCB");
+    }
+    await refused("borrower", "reclaim-repayment", id, "No superseded repayment");
+    await refused("originator", "seize-bond", { ...id, target: "creditor" }, "other fund");
+    await refused("originator", "seize-bond", { ...id, target: "investor" }, "expire");
+    await refused("originator", "freeze-bond", id, "already frozen");
+    await act("originator", "unfreeze-bond", id);
+    await until("creditor", "collection resumes without reposting", (v) => mine(v).actions.includes("accept-repayment"));
+    const again = await act("originator", "freeze-bond", id);
+    const orders = mine(again.view).bondOrders;
+    check("distinct decisions", orders.map((o) => o.action), ["freeze-bond", "unfreeze-bond", "freeze-bond"]);
+    check("the second freeze is new", orders[2].block > orders[0].block, true);
+    check("the cash authority receives no loan", (await view("authority")).loans, null);
+  }
+  if (stage === "ccb-seize") {
+    const loan = await latestLoan();
+    const id = { loan: loan.id };
+    const mine = (v) => loanOf(v, loan.id);
+    await until("originator", "earlier proofs expired", (v) => mine(v).actions.includes("seize-bond"), 900);
+    const seized = await act("originator", "seize-bond", { ...id, target: "investor" });
+    const [tx] = recorded("one atomic seizure", seized, ["own"]);
+    check("one private replacement", tx.outputs.filter((n) => !n.fee).map((n) => n.noteType), ["private"]);
+    const current = mine(seized.view);
+    const last = current.bondOrders.at(-1);
+    check("same CCB, new token", [current.bondGeneration, last.action, last.token !== last.replacement, last.target],
+      [1, "seize-bond", true, "investor"]);
+    await until("creditor", "previous token retired", (v) => mine(v).bondGeneration === 1 && !mine(v).holdsBond && !mine(v).repaymentSeen);
+    await refused("creditor", "accept-repayment", id, "does not hold");
+    await until("investor", "replacement available to claim", (v) => mine(v)?.bondClaimable);
+    check("no borrower in the replacement delivery", mine(await view("investor")).repaymentSender ?? null, null);
+    await fundsBlind("seizure before the new payment");
+    await until("borrower", "an outstanding payment for the superseded CCB", (v) => mine(v).reclaimAt != null);
+    await refused("borrower", "repay", id, "already outstanding");
+  }
+  if (stage === "ccb-recover") {
+    const loan = await latestLoan();
+    const id = { loan: loan.id };
+    const mine = (v) => loanOf(v, loan.id);
+    await until("investor", "restored replacement", (v) => mine(v)?.bondClaimable);
+    await act("investor", "claim-bond", id);
+    await bondIs(loan.id, "held", "investor");
+    const [cash, old, buyer] = await Promise.all(["borrower", "creditor", "investor"].map(balance));
+    await until("borrower", "reclaim height", (v) => mine(v).actions.includes("reclaim-repayment"), 900);
+    await refused("investor", "accept-repayment", id, "has not received");
+    const refund = await act("borrower", "reclaim-repayment", id);
+    check("full confirmed return", refund.view.balance, cash + loan.repayment);
+    await refused("borrower", "reclaim-repayment", id, "No superseded repayment");
+    await act("borrower", "repay", id);
+    await until("investor", "fresh payment on the replacement only", (v) => mine(v).repaymentSeen);
+    await act("investor", "accept-repayment", id);
+    await until("borrower", "confirmed collection", (v) => mine(v).repaid && !mine(v).repaymentPending);
+    await until("originator", "replacement burned", (v) => mine(v).bondStatus === "burned");
+    await bondIs(loan.id, "burned", "investor");
+    check("exactly one repayment", await Promise.all(["borrower", "creditor", "investor"].map(balance)),
+      [cash, old, buyer + loan.repayment]);
+    await refused("borrower", "repay", id, "already repaid");
+    await refused("originator", "freeze-bond", id, "issued, unsettled");
+    await claiming("investor", true);
+  }
   if (stage === "pool") {
     console.log("== pool: a bond pledged to the lending pool, redeemed, refused twice, and bought after the deadline ==");
     if (!pooled) throw new Error("this deployment has no lending pool backend to read");
@@ -694,7 +782,9 @@ for (const stage of stages) {
     const loan = await originate(1000, 5);
     const id = { loan: loan.id };
     const mine = (v) => loanOf(v, loan.id);
-    await hold("creditor", 1000);
+    // Cover the fee and a possible purchase before the pool starts its 20-block clock.
+    await hold("creditor", loan.principal + redemption - lent);
+    await hold("investor", redemption);
     await refused("creditor", "pledge-bond", id, "does not hold the bond");
     await act("creditor", "fund-loan", id);
     await waitForIssuance(loan);
@@ -741,12 +831,10 @@ for (const stage of stages) {
     // the other fund was told of the loan, as a buyer would be, and may not buy before the deadline
     const told = mine(await until("investor", "the pledge, from the first fund's message and the pool's public state", (v) => mine(v)?.pool?.state === "pledged", 120));
     check("the other fund sees the price and not the loan", [told.pool.mine, told.pool.loan ?? null, told.pool.redemption, told.principal], [false, null, redemption, 1000]);
-    await hold("investor", redemption);
     await refused("investor", "buy-from-pool", id, "Until the deadline");
     await refused("investor", "redeem-bond", id, "no bond of this loan with the lending pool");
     await fundsBlind("the bond pledged and the other fund told");
 
-    await hold("creditor", redemption);
     const paying = await balance("creditor");
     await act("creditor", "redeem-bond", id);
     check("the fund paid the loan and the fee", (await back("creditor", 420)).balance, paying - redemption);
@@ -792,6 +880,18 @@ for (const stage of stages) {
     // (b) PLEDGE, THE DEADLINE PASSES, THE OTHER FUND BUYS AND COLLECTS
     deal = await pledge();
     creditor = await view("creditor");
+    // Exercise SCD's orders during the term we intend to let expire. Proof time
+    // for the two extra transactions must not affect the on-time redemption above.
+    await act("originator", "freeze-bond", id);
+    await until("creditor", "the freeze on its collateral", (v) => mine(v).bondFrozen);
+    await until("borrower", "the freeze on its CCB", (v) => mine(v).bondFrozen);
+    await refused("borrower", "repay", id, "frozen this CCB");
+    await refused("creditor", "redeem-bond", id, "frozen this CCB");
+    await refused("originator", "seize-bond", { ...id, target: "investor" }, "fund-held or listed");
+    check("freezing preserves the unpaid pool deal", (await poolView()).deals[0].deadline, deal.deadline);
+    await act("originator", "unfreeze-bond", id);
+    await until("creditor", "collateral released from freeze", (v) => !mine(v).bondFrozen);
+    await until("borrower", "the CCB can be repaid again", (v) => !mine(v).bondFrozen);
     // the borrower repays meanwhile: the pool collects nothing, and the repayment waits
     const due = await view("borrower");
     const available = Number(due.availableBalance ?? due.balance);
@@ -801,7 +901,6 @@ for (const stage of stages) {
     }
     await act("borrower", "repay", id);
     await reconcile("the repayment waiting while the pool holds the bond", inTransit + loan.repayment);
-    await hold("investor", redemption);
     // the deadline is the pool's own rule: nobody extends it and nobody enforces it by hand
     const late = await until("investor", "the pool's deadline passed", (v) => mine(v).pool?.deadlinePassed, stuck);
     check("no fund was asked to collect while the pool held the bond",

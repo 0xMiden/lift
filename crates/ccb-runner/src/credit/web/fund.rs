@@ -1,7 +1,8 @@
 //! The fund verifies a blinded offer, reserves principal, claims its bond and collects or sells it.
 use super::{
     super::{Net, block_seconds, is_rejection},
-    Action,
+    Action, Request,
+    bonds::Position,
     codec::{wire, wire_opt},
     messages::{Envelope, Message, Role},
     originator::bond_terms_view,
@@ -10,15 +11,16 @@ use super::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use drex_credit::{
-    faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, bond_status},
-    issuance::{Offer, burn_note},
+    bond::{self, BondState},
+    faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE},
+    issuance::{Offer, burn_note, repayment_target},
     pool::{self, Deal, PoolTerms},
     sale::BondSale,
 };
 use miden_protocol::{
     Word,
     account::{Account, AccountId},
-    asset::{Asset, AssetAmount, AssetId},
+    asset::{Asset, AssetAmount, AssetId, NonFungibleAsset},
     note::{Note, NoteDetails, NoteId},
 };
 use serde::{Deserialize, Serialize};
@@ -100,6 +102,9 @@ impl PoolStep {
 /// `amount` and `until`, so a restart derives the same one.
 #[derive(Clone, Deserialize, Serialize)]
 struct Sent {
+    /// Keep a previous round's receipts derivable after a CCB is replaced.
+    #[serde(default, with = "wire_opt")]
+    collateral: Option<Word>,
     /// Numbers the notes of one loan, so that each has its own journal entries.
     round: u32,
     /// The loan asked for, or the amount paid.
@@ -229,6 +234,13 @@ struct Loan {
     issued: bool,
     holds: bool,
     #[serde(default)]
+    position: Position,
+    #[serde(default, with = "wire_opt")]
+    replacement: Option<Note>,
+    /// Check for proceeds from a sale that settled while this desk was offline.
+    #[serde(default)]
+    prior_sales: Vec<Sale>,
+    #[serde(default)]
     collection_reserved: bool,
     repayment: Option<Repayment>,
     redeemed: bool,
@@ -265,6 +277,9 @@ impl Loan {
             claimable: false,
             issued: false,
             holds: false,
+            position: Position::default(),
+            replacement: None,
+            prior_sales: vec![],
             collection_reserved: false,
             repayment: None,
             redeemed: false,
@@ -279,6 +294,46 @@ impl Loan {
         }
     }
 
+    fn bond(&self) -> NonFungibleAsset {
+        self.position.current(self.terms.bond())
+    }
+
+    fn delivery(&self) -> Option<Note> {
+        if self.position.generation() > 0 {
+            self.replacement.clone()
+        } else {
+            self.escrow
+                .as_ref()
+                .map(|_| self.terms.bond_note(self.serial))
+        }
+    }
+
+    fn observe_bond(&mut self, faucet: &Account, me: AccountId) -> Result<()> {
+        let before = self.bond();
+        let status = self.position.update(faucet, self.terms.bond())?;
+        self.issued = status != "not issued";
+        self.burned = status == "burned";
+        if before != self.bond() {
+            // The old token may remain in the wallet forever. Nothing tied to it
+            // authorizes a sale or collection against the replacement.
+            if let Some(sale) = self.sale.take()
+                && !sale.filled
+                && sale.terms.seller_id == me
+            {
+                self.prior_sales.push(sale);
+            }
+            self.replacement = None;
+            self.collection_reserved = false;
+            self.repayment = None;
+            self.claimable = false;
+            self.holds = false;
+            self.noticed = false;
+            self.forfeited = false;
+            self.deal = None;
+        }
+        Ok(())
+    }
+
     fn reserved_for_collection(&self) -> bool {
         self.collection_reserved || self.repayment.is_some()
     }
@@ -290,6 +345,7 @@ impl Loan {
             to: Role::Originator,
             message: Message::CollectionReserved {
                 loan: self.terms.id,
+                bond: self.bond().to_value_word(),
             },
         }
     }
@@ -299,10 +355,13 @@ impl Loan {
     fn reserve_if_held(
         &mut self,
         role: Role,
-        requested: &impl Fn(Word) -> bool,
+        requested: &impl Fn(Word, Word) -> bool,
     ) -> Option<Envelope> {
-        (self.holds && !self.reserved_for_collection() && requested(self.terms.id))
-            .then(|| self.collection_reply(role))
+        (self.holds
+            && !self.position.frozen
+            && !self.reserved_for_collection()
+            && requested(self.terms.id, self.bond().to_value_word()))
+        .then(|| self.collection_reply(role))
     }
 
     fn slot(&mut self, side: Side) -> &mut Option<Sent> {
@@ -329,6 +388,12 @@ impl Loan {
             .into_iter()
             .filter_map(move |side| {
                 let sent = self.open(side)?;
+                // A frozen bond cannot enter the vault. Allow cash receipts and
+                // refunds while deferring bond receipts until SCD unfreezes it.
+                if tip.is_some() && self.position.frozen && (side == Side::Payment) == sent.executed
+                {
+                    return None;
+                }
                 let available = match sent.executed {
                     true => !sent.received,
                     false => tip.is_none_or(|tip| tip >= sent.until),
@@ -359,7 +424,15 @@ impl Loan {
         side: Side,
         (round, amount, until): (u32, u64, u32),
     ) -> Result<(Note, Note)> {
-        let (bond, stablecoin_faucet_id) = (self.terms.bond(), self.terms.cash);
+        let bond = self
+            .open(side)
+            .filter(|sent| sent.round == round)
+            .and_then(|sent| sent.collateral)
+            .map_or_else(
+                || self.bond(),
+                |value| NonFungibleAsset::from_parts(self.terms.storage.faucet_id(), value),
+            );
+        let stablecoin_faucet_id = self.terms.cash;
         let salt = miden_protocol::Hasher::hash_double_word(&[
             self.serial,
             Word::from([8u32, round, 0, 0]),
@@ -457,14 +530,20 @@ impl Fund {
         }
         Ok(())
     }
-    pub fn reserve_collections(&mut self, requested: impl Fn(Word) -> bool) -> Vec<Envelope> {
+    pub fn reserve_collections(&mut self, requested: impl Fn(Word, Word) -> bool) -> Vec<Envelope> {
         self.loans
             .iter_mut()
             .filter_map(|loan| loan.reserve_if_held(self.wallet.role, &requested))
             .collect()
     }
 
-    pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
+    pub fn receive(
+        &mut self,
+        from: Role,
+        message: Message,
+        tip: u32,
+        faucet: Option<&Account>,
+    ) -> Result<Vec<Envelope>> {
         let me = self.wallet.id();
         let role = self.wallet.role;
         match (from, message) {
@@ -475,12 +554,31 @@ impl Fund {
             (Role::Originator, Message::Cancelled { loan }) => {
                 self.loan(loan)?.cancelled = true;
             }
-            (Role::Originator, Message::ReserveCollection { loan }) => {
+            (Role::Originator, Message::Replacement { terms, note }) => {
+                let faucet = faucet.context("missing CCB faucet")?;
+                let state = BondState::read(faucet, terms.bond())?;
+                let expected = bond::delivery(state.current, me, note.recipient().serial_num())?;
+                ensure!(
+                    !state.previous.is_empty() && note.id() == expected.id(),
+                    "unexpected replacement delivery"
+                );
+                let l = self.remember(terms, tip)?;
+                l.observe_bond(faucet, me)?;
+                ensure!(
+                    l.replacement.as_ref().is_none_or(|n| n.id() == note.id()),
+                    "conflicting replacement"
+                );
+                l.replacement = Some(note);
+            }
+            (Role::Originator, Message::ReserveCollection { loan, bond }) => {
                 let shared = self.pool.is_none();
                 let l = self.loan(loan)?;
                 // The shared desk dispatches the reply synchronously. With the pool, the
                 // split backend checkpoints this request and answers after its next sync.
-                if shared && !l.sale.as_ref().is_some_and(|s| s.terms.seller_id == me) {
+                if shared
+                    && l.bond().to_value_word() == bond
+                    && !l.sale.as_ref().is_some_and(|s| s.terms.seller_id == me)
+                {
                     return Ok(vec![l.collection_reply(role)]);
                 }
             }
@@ -493,7 +591,14 @@ impl Fund {
                 },
             ) => {
                 let l = self.loan(loan)?;
-                l.terms.validate_repayment(&note, burn_serial)?;
+                if l.position
+                    .superseded(l.terms.bond(), repayment_target(&note)?.0)
+                {
+                    return Ok(vec![]);
+                }
+                ensure!(l.collection_reserved, "missing collection reservation");
+                l.terms
+                    .validate_repayment_for(&note, burn_serial, l.bond())?;
                 if let Some(p) = &l.repayment {
                     ensure!(p.id == note.id().as_word(), "conflicting repayment");
                 }
@@ -505,13 +610,20 @@ impl Fund {
                 });
             }
             (Role::Creditor | Role::Investor, Message::SaleOffer { terms, sale, since }) => {
+                let faucet = faucet.context("missing CCB faucet")?;
+                let state = BondState::read(faucet, terms.bond())?;
+                if state.previous.contains(&sale.bond.to_value_word()) {
+                    return Ok(vec![]);
+                }
                 ensure!(
                     sale.buyer_id == me
-                        && sale.bond == terms.bond()
+                        && sale.bond == state.current
+                        && state.status == "issued"
                         && sale.stablecoin_faucet_id == terms.cash,
                     "invalid sale offer"
                 );
                 let l = self.remember(terms, since.as_u32())?;
+                l.observe_bond(faucet, me)?;
                 if let Some(known) = &l.sale {
                     ensure!(
                         known.terms.sale_note()?.id() == sale.sale_note()?.id(),
@@ -570,22 +682,44 @@ impl Fund {
         self.loan(id)?.reclaimed = true;
         Ok(Done::Confirmed("Escrow reclaimed.".into()))
     }
-    pub fn bond_to_claim(&self) -> Option<Word> {
-        self.loans.iter().find(|l| l.claimable).map(|l| l.terms.id)
+    pub fn bond_to_claim(&self) -> Option<(Word, usize)> {
+        self.loans
+            .iter()
+            .find(|l| l.claimable && !l.position.frozen)
+            .map(|l| (l.terms.id, l.position.generation()))
     }
-    pub async fn claim_bond(&mut self, net: &mut Net, id: Word) -> Result<Done> {
+    pub async fn claim_bond(&mut self, net: &mut Net, id: Word, request: &Request) -> Result<Done> {
+        let me = self.wallet.id();
         let l = self.loan(id)?;
-        let note = l.terms.bond_note(l.serial);
-        net.take_credit_note("claim-bond", id, &mut self.wallet.actor, &note, &[])
+        l.position
+            .transferable(net, l.terms.bond(), me, request)
             .await?;
+        let note = l.delivery().context("missing CCB delivery")?;
+        net.take_credit_note(
+            &request.bond_label(),
+            id,
+            &mut self.wallet.actor,
+            &note,
+            &[],
+        )
+        .await?;
         let l = self.loan(id)?;
         l.claimable = false;
         l.holds = true;
         Ok(Done::Confirmed("Bond claimed.".into()))
     }
-    pub async fn accept_repayment(&mut self, net: &mut Net, id: Word) -> Result<Done> {
+    pub async fn accept_repayment(
+        &mut self,
+        net: &mut Net,
+        id: Word,
+        request: &Request,
+    ) -> Result<Done> {
         let me = self.wallet.id();
         let l = self.loan(id)?;
+        let bond = l
+            .position
+            .transferable(net, l.terms.bond(), me, request)
+            .await?;
         let payment = l
             .repayment
             .as_ref()
@@ -593,10 +727,11 @@ impl Fund {
         let note = net
             .private_note(NoteId::from_raw(payment.id), &payment.details)
             .await?;
-        l.terms.validate_repayment(&note, payment.burn_serial)?;
-        let burn = burn_note(me, l.terms.bond(), payment.burn_serial)?;
+        l.terms
+            .validate_repayment_for(&note, payment.burn_serial, bond)?;
+        let burn = burn_note(me, bond, payment.burn_serial)?;
         net.take_credit_note(
-            "accept-repayment",
+            &request.bond_label(),
             id,
             &mut self.wallet.actor,
             &note,
@@ -613,7 +748,7 @@ impl Fund {
         net: &mut Net,
         id: Word,
         buyer: (Role, AccountId),
-        price: u64,
+        request: &Request,
     ) -> Result<(Done, Vec<Envelope>)> {
         let me = self.wallet.id();
         let role = self.wallet.role;
@@ -623,19 +758,28 @@ impl Fund {
             "The bond is reserved for repayment collection."
         );
         let terms = l.terms;
+        let bond = l
+            .position
+            .transferable(net, terms.bond(), me, request)
+            .await?;
         let sale = BondSale {
             seller_id: me,
             buyer_id: buyer.1,
-            bond: terms.bond(),
+            bond,
             stablecoin_faucet_id: terms.cash,
-            price: AssetAmount::new(price)?,
+            price: AssetAmount::new(request.amount)?,
             salt: miden_protocol::Hasher::hash_double_word(&[
                 l.serial,
-                Word::from([7u32, 0, 0, 0]),
+                Word::from([7u32, u32::try_from(request.round)?, 0, 0]),
             ]),
         };
         let note = net
-            .post_loan_note("offer-sale", id, &mut self.wallet.actor, &sale.sale_note()?)
+            .post_loan_note(
+                &request.bond_label(),
+                id,
+                &mut self.wallet.actor,
+                &sale.sale_note()?,
+            )
             .await?;
         let since = net
             .rpc()
@@ -661,12 +805,25 @@ impl Fund {
             }],
         ))
     }
-    pub async fn buy(&mut self, net: &mut Net, id: Word) -> Result<Done> {
-        let sale = self.loan(id)?.sale.as_ref().context("no sale offer")?;
+    pub async fn buy(&mut self, net: &mut Net, id: Word, request: &Request) -> Result<Done> {
+        let me = self.wallet.id();
+        let l = self.loan(id)?;
+        let bond = l
+            .position
+            .transferable(net, l.terms.bond(), me, request)
+            .await?;
+        let sale = l.sale.as_ref().context("no sale offer")?;
+        ensure!(sale.terms.bond == bond, "the sale is for an obsolete CCB");
         let note = sale.note.clone().context("sale note has not confirmed")?;
         let payment = sale.terms.expected_payment_note()?;
-        net.take_credit_note("buy-bond", id, &mut self.wallet.actor, &note, &[payment])
-            .await?;
+        net.take_credit_note(
+            &request.bond_label(),
+            id,
+            &mut self.wallet.actor,
+            &note,
+            &[payment],
+        )
+        .await?;
         let l = self.loan(id)?;
         l.holds = true;
         l.sale.as_mut().context("missing sale")?.filled = true;
@@ -687,7 +844,7 @@ impl Fund {
         id: Word,
         side: Side,
         (round, amount, until): (u32, u64, u32),
-        label: &str,
+        request: &Request,
     ) -> Result<(Done, Vec<Envelope>)> {
         let (me, role) = (self.wallet.id(), self.wallet.role);
         let pool = self.pool.context("this demo has no lending pool")?;
@@ -701,6 +858,11 @@ impl Fund {
         let posted = match known {
             Some(posted) => posted,
             None => {
+                let bond = l
+                    .position
+                    .transferable(net, terms.bond(), me, request)
+                    .await?;
+                let label = PoolOperation::Send { round }.label(request.action);
                 ensure!(
                     l.open(Side::Payment).is_none(),
                     "A payment to the lending pool for this bond is already under way."
@@ -719,12 +881,13 @@ impl Fund {
                 );
                 let (note, _) = l.pool_notes((me, pool), side, (round, amount, until))?;
                 let (note, block) = net
-                    .post_network_note(label, id, &mut self.wallet.actor, &note, pool)
+                    .post_network_note(&label, id, &mut self.wallet.actor, &note, pool)
                     .await?;
                 let l = self.loan(id)?;
                 l.rounds = round;
                 l.holds &= side == Side::Payment;
                 *l.slot(side) = Some(Sent {
+                    collateral: Some(bond.to_value_word()),
                     round,
                     amount,
                     until,
@@ -869,7 +1032,7 @@ impl Fund {
                 .map_or(last, |(_, seconds)| seconds),
         });
         for l in &mut self.loans {
-            l.deal = pool::deal(&account, l.terms.bond())?;
+            l.deal = pool::deal(&account, l.bond())?;
             let mine = l.deal.is_some_and(|deal| deal.depositor == me);
             // a fund that holds the bond again, or pledged it again, has not lost it
             l.forfeited &= !l.holds && l.open(Side::Pledge).is_none();
@@ -945,24 +1108,42 @@ impl Fund {
         let wallet = self.wallet.actor.account().await?;
         let faucet = net.public_account(self.faucet).await?;
         for l in &mut self.loans {
-            let asset = Asset::from(l.terms.bond());
+            l.observe_bond(&faucet, me)?;
+            let asset = Asset::from(l.bond());
             l.holds = wallet.vault().get(asset.id()) == Some(asset);
-            let status = bond_status(&faucet, l.terms.bond().to_value_word())?;
-            l.issued = status != "not issued";
-            l.burned = status == "burned";
-            if let Some(escrow) = &l.escrow {
-                if !l.issued && !l.reclaimed {
-                    l.reclaimed = net.credit_spender(escrow, l.first.into()).await? == Some(me);
-                }
-                if l.issued && !l.redeemed && !l.burned {
-                    let note = l.terms.bond_note(l.serial);
-                    l.claimable = !net.rpc().get_notes_by_id(&[note.id()]).await?.is_empty()
-                        && net
-                            .spent_at(note.nullifier(), l.first.into())
-                            .await?
-                            .is_none();
+            if let Some(escrow) = &l.escrow
+                && !l.issued
+                && !l.reclaimed
+            {
+                l.reclaimed = net.credit_spender(escrow, l.first.into()).await? == Some(me);
+            }
+            l.claimable = false;
+            if l.issued
+                && !l.redeemed
+                && !l.burned
+                && !l.holds
+                && let Some(note) = l.delivery()
+            {
+                l.claimable = !net.rpc().get_notes_by_id(&[note.id()]).await?.is_empty()
+                    && net
+                        .spent_at(note.nullifier(), l.first.into())
+                        .await?
+                        .is_none();
+            }
+            for sale in &l.prior_sales {
+                if let Some((note, _)) = net
+                    .find(
+                        "seller-finds-payment-note",
+                        &sale.terms.expected_payment_note()?,
+                        sale.cursor,
+                        tip,
+                    )
+                    .await?
+                {
+                    self.wallet.accept(note);
                 }
             }
+            l.prior_sales.clear();
             if let Some(sale) = &mut l.sale
                 && !sale.filled
                 && sale.cursor <= tip
@@ -1023,8 +1204,18 @@ impl Fund {
                 let sold = sale.as_ref().is_some_and(|s| s.selling && s.filled)
                     && !l.holds
                     && pool.is_none();
+                // Later restrictions and repayment of the successor do not reopen
+                // a former holder's closed position. A new sale can involve it again.
+                let retired = l.position.generation() > 0
+                    && l.replacement.is_none()
+                    && !l.holds
+                    && !l.redeemed
+                    && sale.is_none()
+                    && pool.is_none();
                 let (code, status) = if sold {
                     ("sold", "Bond sold.")
+                } else if retired {
+                    ("bond-replaced", "CCB replaced. The previous token can no longer be used.")
                 } else if l.forfeited && !l.holds {
                     (
                         "pool-forfeited",
@@ -1034,6 +1225,8 @@ impl Fund {
                     ("burned", "Bond burned.")
                 } else if l.redeemed {
                     ("repaid", "Repayment collected.")
+                } else if l.position.frozen {
+                    ("bond-frozen", "CCB frozen. Transfers and collection are paused.")
                 } else if l.holds && l.repayment.is_some() {
                     ("repayment-available", "Repayment ready to collect.")
                 } else if l.holds {
@@ -1097,6 +1290,8 @@ impl Fund {
                     bond_claimable: l.claimable,
                     named_creditor: l.terms.creditor_id == me,
                     issue_note_seen: l.issued,
+                    bond_frozen: !retired && !l.redeemed && l.position.frozen,
+                    bond_generation: l.position.generation(),
                     funded: l.escrow.is_some(),
                     holds_bond: l.holds,
                     collection_reserved: l.reserved_for_collection(),
@@ -1110,10 +1305,10 @@ impl Fund {
                     status: status.into(),
                     stage: if sold || code == "pool-forfeited" {
                         "sold"
+                    } else if l.reclaimed || matches!(code, "pool-notice" | "bond-replaced") {
+                        "closed"
                     } else if l.burned {
                         "repaid"
-                    } else if l.reclaimed || code == "pool-notice" {
-                        "closed"
                     } else {
                         "open"
                     },
@@ -1161,6 +1356,7 @@ pub(super) mod tests {
 
     fn sent(l: &Loan, side: Side, round: u32, until: u32) -> Option<Sent> {
         Some(Sent {
+            collateral: Some(l.bond().to_value_word()),
             round,
             amount: 800,
             until,
@@ -1183,6 +1379,26 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_frozen_pledge_only_defers_receipts_of_the_ccb() {
+        let mut l = loan();
+        l.position.frozen = true;
+        l.holds = true;
+        assert!(l.reserve_if_held(Role::Creditor, &|_, _| true).is_none());
+        l.holds = false;
+        l.pledge = sent(&l, Side::Pledge, 1, 115);
+        assert!(l.pool_step(120).is_none()); // reclaiming the pledge returns the CCB
+        l.pledge.as_mut().unwrap().executed = true;
+        assert_eq!(l.pool_step(120).unwrap().side, Side::Pledge); // cash disbursement
+        l.pledge.as_mut().unwrap().received = true;
+        l.payment = sent(&l, Side::Payment, 2, 125);
+        assert_eq!(l.pool_step(125).unwrap().side, Side::Payment); // refund
+        l.payment.as_mut().unwrap().executed = true;
+        assert!(l.pool_step(125).is_none());
+        l.position.frozen = false;
+        assert!(l.pool_step(125).unwrap().receive);
+    }
+
+    #[test]
     fn a_filled_sale_does_not_prevent_collection_after_a_pool_buyback() -> Result<()> {
         let mut l = loan();
         let sale = BondSale {
@@ -1200,7 +1416,7 @@ pub(super) mod tests {
             filled: true,
         });
         let id = l.terms.id;
-        let requested = |loan| loan == id;
+        let requested = |loan, _| loan == id;
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
 
         l.payment = sent(&l, Side::Payment, 1, 115);
@@ -1211,7 +1427,7 @@ pub(super) mod tests {
             .reserve_if_held(Role::Creditor, &requested)
             .context("buyback reply")?;
         assert!(
-            matches!(reply.message, Message::CollectionReserved { loan } if loan == l.terms.id)
+            matches!(reply.message, Message::CollectionReserved { loan, .. } if loan == l.terms.id)
         );
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
         Ok(())
@@ -1226,7 +1442,7 @@ pub(super) mod tests {
         let p = l.payment.as_mut().unwrap();
         (p.executed, p.received, p.closed, p.redeems) = (true, true, true, true);
         let id = l.terms.id;
-        let requested = |loan| loan == id;
+        let requested = |loan, _| loan == id;
         l.holds = true;
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_some());
         assert_eq!(l.pool_step(120).unwrap().label(), "claim-pool-loan-1");
@@ -1246,12 +1462,19 @@ pub(super) mod tests {
         let id = l.terms.id;
         let mut processed = BTreeSet::new();
         let saved = serde_json::to_vec(&l)?;
-        assert!(processed.insert(Messenger::collection_request_id(id)));
-        assert!(!processed.insert(Messenger::collection_request_id(id)));
+        assert!(processed.insert(Messenger::collection_request_id(
+            id,
+            l.bond().to_value_word()
+        )));
+        assert!(!processed.insert(Messenger::collection_request_id(
+            id,
+            l.bond().to_value_word()
+        )));
         let saved_ids = serde_json::to_vec(&processed)?;
         let mut l: Loan = serde_json::from_slice(&saved)?;
         let processed: BTreeSet<String> = serde_json::from_slice(&saved_ids)?;
-        let requested = |loan| processed.contains(&Messenger::collection_request_id(loan));
+        let requested =
+            |loan, bond| processed.contains(&Messenger::collection_request_id(loan, bond));
         l.pledge.as_mut().unwrap().refusal = Some("pool refused the pledge".into());
         assert_eq!(l.pool_step(115).unwrap().label(), "reclaim-pledge-1");
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
@@ -1259,14 +1482,14 @@ pub(super) mod tests {
         // Claiming (automatically or manually) precedes the next confirmed observation.
         assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
         l.holds = true;
-        assert!(l.reserve_if_held(Role::Creditor, &|_| false).is_none());
+        assert!(l.reserve_if_held(Role::Creditor, &|_, _| false).is_none());
         let reply = l
             .reserve_if_held(Role::Creditor, &requested)
             .context("missing reservation after reclaim")?;
         let saved = serde_json::to_vec(&(l, Handoff::capture(&reply)))?;
         let (mut restored, handoff): (Loan, Handoff) = serde_json::from_slice(&saved)?;
         assert!(
-            matches!(handoff.envelope()?.message, Message::CollectionReserved { loan } if loan == id)
+            matches!(handoff.envelope()?.message, Message::CollectionReserved { loan, .. } if loan == id)
         );
         assert!(
             restored
