@@ -62,6 +62,8 @@ async fn main() -> Result<()> {
             investor: options.investor_balance,
             borrower: options.borrower_balance,
             holder: options.holder_balance,
+            // the single-process demo has no lending pool
+            pool: 0,
         },
     })
     .await?;

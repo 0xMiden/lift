@@ -62,6 +62,11 @@ recovery.{$CREDIT_PUBLIC_DOMAIN} {
 	import desk credit-recovery-web
 }
 
+# The lending pool's desk is read-only: it shows the pool's public state.
+pool.{$CREDIT_PUBLIC_DOMAIN} {
+	import desk credit-pool-web
+}
+
 # Midenscan asks for the user `viewer` and a password of its own, never a desk's. Basic
 # authentication answers as fast as it is asked, so a password shared with the desks could be
 # guessed here without the desks' limit on wrong sign-ins.

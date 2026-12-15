@@ -4,7 +4,8 @@
 //
 // A name is "who it stands for in the CCB flow (its role here)". The identifiers in URLs,
 // hostnames, the API and the scripts stay as they are: originator, creditor (desk `fund`),
-// investor, borrower, authority, holder, recovery, network.
+// investor, borrower, authority, holder, recovery, network. The lending pool (`pool`) is no role:
+// it is an account without an operator, with a read-only desk.
 export const names = {
   originator: "SCD (originator)",
   creditor: "FIDC 1 (first fund)",
@@ -13,11 +14,12 @@ export const names = {
   authority: "Stablecoin issuer (token authority)",
   holder: "Company B (account holder)",
   recovery: "Recovery account (forced transfer)",
+  pool: "Lending pool",
   network: "Network (observer)",
   system: "Demo",
 };
 
-// One accent per desk, far enough apart in hue to tell eight windows apart at a glance.
+// One accent per desk, far enough apart in hue to tell nine windows apart at a glance.
 // `accent` carries white text (buttons, the desk's name) and is text on white itself: each is
 // at least 5.5:1 against white. `deep` and `mid` are the hero panel's gradient, `tint` the
 // light background of icons, `rule` the hero's engraving and the focus ring.
@@ -29,6 +31,7 @@ export const palette = {
   authority: { accent: "#a3201d", deep: "#661210", mid: "#b22d28", tint: "#fae9e8", rule: "#df9390" },
   holder: { accent: "#96226f", deep: "#5d1344", mid: "#a52e7d", tint: "#f8e8f2", rule: "#d68fbd" },
   recovery: { accent: "#6a5f0c", deep: "#433c06", mid: "#786c12", tint: "#f4f1dd", rule: "#c0b56a" },
+  pool: { accent: "#0a6b7c", deep: "#06414c", mid: "#0f7c8f", tint: "#e4f2f4", rule: "#7fb9c3" },
   network: { accent: "#3d4b5e", deep: "#252e3b", mid: "#4a596e", tint: "#eaedf1", rule: "#9aa7b8" },
 };
 

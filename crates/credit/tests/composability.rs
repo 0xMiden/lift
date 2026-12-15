@@ -2,7 +2,8 @@
 //!
 //! A fund that holds a bond pledges it to a lending pool, which is no party to the loan the bond
 //! stands for. The fund either redeems the bond before the deadline, or it defaults and the pool
-//! sells the bond. Every party's account is private. The tests check three things throughout:
+//! sells the bond. Every party's account is private, except the pool whose rules are its code,
+//! which is a public network account. The tests check three things throughout:
 //! the originator's ledger names the bond's holder, the stablecoin authority's ledger matches
 //! every wallet and the supply, and the authority's controls bind the pool as they bind any
 //! holder.
@@ -11,14 +12,16 @@
 //!   pool is a wallet whose operator follows the rules. Deposit, redemption and liquidation are
 //!   each one SWAP note (see [`drex_credit::sale`]), so each is atomic.
 //! - `the_pool_releases_a_bond_only_by_its_rules`: the pool's rules as the pool's code (see
-//!   [`pool`]). The pool's operator cannot move a bond out any other way.
+//!   [`pool`]). The pool is a network account without a key or an operator: the network executes
+//!   the notes addressed to it, and a bond leaves it no other way.
+//! - `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`: what that pool does not
+//!   lend against, and how the depositor takes an unfilled pledge back.
 //! - `only_listed_accounts_take_the_bond`: the same faucet with the protocol's allowlist as the
 //!   bond's receive policy. An account the originator has not listed cannot take the bond.
 
 mod support;
 
 use support::allowlist::{allowlist_script, create_allowlisted_scd_faucet, is_allowed};
-use support::pool::{self, Deal, Pledge, Release};
 
 use anyhow::{Context, Result};
 use drex_credit::faucets::{
@@ -26,6 +29,7 @@ use drex_credit::faucets::{
 };
 use drex_credit::issuance::{Offer, Proposal, burn_note};
 use drex_credit::issuer::{blocklist_note, decrypt_block, mint_note, supply_restriction_note};
+use drex_credit::pool::{self, Deal, Pledge, PoolTerms, Release};
 use drex_credit::sale::BondSale;
 use drex_credit::terms::{same_details, sealed};
 use drex_credit::tracker::{FUNGIBLE, NoteKind, Tracker, Whereabouts};
@@ -53,6 +57,7 @@ use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_ACCOUNT_IS_NOT_ALLOWED,
     ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT,
     ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+    ERR_TX_SCRIPT_ALLOWLIST_TX_SCRIPT_NOT_ALLOWED,
 };
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
 use miden_standards::note::{
@@ -82,6 +87,15 @@ const REDEMPTION: u64 = LOAN + 8;
 const PRICE: u64 = 900;
 /// How many blocks after the deposit the fund has to redeem the bond.
 const TERM: u32 = 60;
+/// The terms of the pool whose rules are its code: the blocks the fund has to redeem a bond, the
+/// pool's fee in basis points and the most it lends against one bond.
+const POOL_TERM: u32 = 20;
+const POOL_FEE: u16 = 200;
+const POOL_MAX_LOAN: u32 = 900;
+/// What takes a bond out of that pool: the loan and 2 %.
+const POOL_REDEMPTION: u64 = LOAN + LOAN * POOL_FEE as u64 / 10_000;
+/// The cycles the node's network transaction builder allows a transaction by default.
+const NETWORK_TX_CYCLES: usize = 1 << 19;
 
 const AUTH: Auth = Auth::BasicAuth {
     auth_scheme: AuthScheme::Falcon512Eidos,
@@ -99,30 +113,22 @@ fn fee_asset() -> Asset {
         .into()
 }
 
-/// Adds an existing private wallet. The chain holds only a commitment to its state, so its
-/// owner keeps the returned account current (see [`World::commit`]).
-fn add_private_wallet(builder: &mut MockChainBuilder) -> Result<Account> {
+/// A non-fungible asset that the bond faucet did not issue.
+fn foreign_nft() -> Asset {
+    NonFungibleAsset::mock(&[7; 4])
+}
+
+/// Adds an existing private wallet that holds the fee asset and `assets`. The chain holds only
+/// a commitment to its state, so its owner keeps the returned account current (see
+/// [`World::commit`]).
+fn add_private_wallet(builder: &mut MockChainBuilder, assets: &[Asset]) -> Result<Account> {
     let seed = builder.rng_mut().random();
     builder.add_account_from_builder(
         AUTH,
         AccountBuilder::new(seed)
             .account_type(AccountType::Private)
             .with_component(BasicWallet)
-            .with_assets([fee_asset()]),
-        AccountState::Exists,
-    )
-}
-
-/// Adds an existing private account that is a collateral pool lending the stablecoin of
-/// `cash`. Its operator signs its transactions. It has no wallet component.
-fn add_coded_pool(builder: &mut MockChainBuilder, cash: AccountId) -> Result<Account> {
-    let seed = builder.rng_mut().random();
-    builder.add_account_from_builder(
-        AUTH,
-        AccountBuilder::new(seed)
-            .account_type(AccountType::Private)
-            .with_component(pool::component(cash)?)
-            .with_assets([fee_asset()]),
+            .with_assets(assets.iter().copied().chain([fee_asset()])),
         AccountState::Exists,
     )
 }
@@ -173,6 +179,24 @@ fn sealed_by(note: &Note, tx: &ExecutedTransaction) -> Result<Note> {
     Ok(sealed)
 }
 
+/// Runs a test on a thread of its own. The future of a test with many steps needs more stack in
+/// a debug build than a test thread has.
+fn on_large_stack<F>(test: fn() -> F) -> Result<()>
+where
+    F: Future<Output = Result<()>> + 'static,
+{
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(test())
+        })?
+        .join()
+        .map_err(|_| anyhow::anyhow!("the test panicked"))?
+}
+
 /// The authority reads every block it has not read yet.
 fn read(chain: &MockChain, tracker: &mut Tracker, key: &SecretKey) -> Result<()> {
     for block in &chain.proven_blocks()[tracker.next_block() as usize..] {
@@ -183,7 +207,7 @@ fn read(chain: &MockChain, tracker: &mut Tracker, key: &SecretKey) -> Result<()>
     Ok(())
 }
 
-/// The parties whose accounts are private.
+/// The parties. Their accounts are private, except the pool whose rules are its code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Who {
     Borrower,
@@ -230,7 +254,7 @@ struct Snapshot {
 }
 
 /// The chain, both authorities with the ledgers they keep from the blocks, and the parties'
-/// own copies of their private accounts.
+/// own copies of their private accounts. The copy of a network pool is its public state.
 struct World {
     chain: MockChain,
     cash: AccountId,
@@ -244,12 +268,18 @@ struct World {
     /// The originator's ledger of its bonds.
     bonds: Tracker,
     accounts: Vec<Account>,
+    /// The pool, if it is a network account: nobody holds a key for it, and the network executes
+    /// its transactions.
+    network_pool: Option<AccountId>,
 }
 
 impl World {
     /// With `listed`, the bond faucet has the allowlist as its receive policy and starts with
-    /// these parties on it. Each party in `coded_pools` uses the collateral pool component.
+    /// these parties on it. With the pool in `coded_pools`, it is a network account whose rules
+    /// are its code (see [`pool`]), which lends the stablecoin against the bonds of the faucet.
     async fn new(listed: Option<&[Who]>, coded_pools: &[Who]) -> Result<Self> {
+        assert!(coded_pools.iter().all(|who| *who == Pool));
+        let coded_pool = coded_pools.contains(&Pool);
         let mut builder = MockChain::builder().verification_base_fee(VERIFICATION_BASE_FEE);
         let issuer = builder
             .add_existing_wallet_with_assets(AUTH, [fee_asset()])?
@@ -263,14 +293,17 @@ impl World {
         )?;
         let cash = cash_faucet.id();
         let funding = builder.add_p2id_note(issuer, cash, &[fee_asset()], NoteType::Public)?;
-        let accounts = PARTIES
+        // With a coded pool, the fund also holds an asset the pool must not take as collateral.
+        let stray = [foreign_nft()];
+        let mut accounts = PARTIES
             .iter()
             .map(|who| {
-                if coded_pools.contains(who) {
-                    add_coded_pool(&mut builder, cash)
+                let assets: &[Asset] = if coded_pool && *who == Fund {
+                    &stray
                 } else {
-                    add_private_wallet(&mut builder)
-                }
+                    &[]
+                };
+                add_private_wallet(&mut builder, assets)
             })
             .collect::<Result<Vec<_>>>()?;
 
@@ -292,6 +325,25 @@ impl World {
         let scd = faucet.id();
         builder.add_account(faucet)?;
 
+        // The pool is a new account, which nobody signs for. Anyone funds it with the fee asset
+        // in a public P2ID note.
+        let coded_pool = if coded_pool {
+            let terms = PoolTerms {
+                stablecoin_faucet_id: cash,
+                collateral_faucet_id: scd,
+                term: POOL_TERM,
+                fee: POOL_FEE,
+                max_loan: POOL_MAX_LOAN,
+            };
+            let account = pool::create_pool(builder.rng_mut().random(), terms, fee_faucet())?;
+            assert_eq!(PoolTerms::of(&account)?, terms);
+            let funding =
+                builder.add_p2id_note(issuer, account.id(), &[fee_asset()], NoteType::Public)?;
+            Some((account, funding))
+        } else {
+            None
+        };
+
         let mut chain = builder.build()?;
         // the network deploys the stablecoin faucet by consuming its funding note
         let tx = chain
@@ -303,13 +355,35 @@ impl World {
             .await?;
         chain.add_pending_executed_transaction(&tx)?;
         chain.prove_next_block()?;
+        // and the pool in the same way: its first transaction consumes its funding note
+        let mut network_pool = None;
+        if let Some((account, funding)) = coded_pool {
+            let id = account.id();
+            let tx = chain
+                .build_transaction(account)
+                .authenticated_input_note(funding.id())
+                .ies_seal_seed(None)
+                .build()?
+                .execute()
+                .await?;
+            chain.add_pending_executed_transaction(&tx)?;
+            chain.prove_next_block()?;
+            accounts[Pool as usize] = chain.committed_account(id)?.clone();
+            network_pool = Some(id);
+        }
 
         let mut money = Tracker::new(cash, 0);
         // the stablecoin authority knows its customers' accounts
         for account in &accounts {
-            assert!(account.id().is_private());
-            // the chain has no state of the account to read
-            assert!(chain.committed_account(account.id()).is_err());
+            if Some(account.id()) == network_pool {
+                // anyone reads the pool's state from the chain
+                assert!(account.id().is_public());
+                assert_eq!(chain.committed_account(account.id())?, account);
+            } else {
+                assert!(account.id().is_private());
+                // the chain has no state of the account to read
+                assert!(chain.committed_account(account.id()).is_err());
+            }
             money.know(account.id());
         }
         Ok(Self {
@@ -323,6 +397,7 @@ impl World {
             tracking,
             bonds: Tracker::new(scd, 0),
             accounts,
+            network_pool,
         })
     }
 
@@ -438,14 +513,31 @@ impl World {
             .collect()
     }
 
+    /// The public accounts a transaction of `native` may read: both faucets, whose policies run
+    /// when their tokens move, and a network pool, which prices the notes addressed to it.
+    fn public_accounts(
+        &self,
+        native: AccountId,
+    ) -> Result<Vec<(Account, miden_protocol::block::account_tree::AccountWitness)>> {
+        let mut accounts = vec![self.cash, self.scd];
+        accounts.extend(self.network_pool.filter(|pool| *pool != native));
+        self.foreign(&accounts)
+    }
+
+    fn is_network(&self, who: Who) -> bool {
+        Some(self.id(who)) == self.network_pool
+    }
+
     // TRANSACTIONS OF THE PRIVATE ACCOUNTS
     // --------------------------------------------------------------------------------------------
 
     /// Applies a party's transaction to the chain and to the party's copy of its account. The
-    /// block must hold only a commitment to the account's new state.
+    /// block must hold only a commitment to the account's new state, unless the account is a
+    /// network pool, whose state is public.
     fn commit(&mut self, who: Who, tx: &ExecutedTransaction) -> Result<()> {
         self.chain.add_pending_executed_transaction(tx)?;
         self.chain.prove_next_block()?;
+        let public = self.is_network(who);
         let account = &mut self.accounts[who as usize];
         account.apply_patch(tx.account_patch())?;
         let block = self.chain.latest_block();
@@ -455,11 +547,15 @@ impl World {
             .iter()
             .find(|update| update.account_id() == account.id())
             .context("the block must update the account")?;
-        assert!(
+        assert_eq!(
             update.is_private(),
+            !public,
             "the block must hold only the account's commitment"
         );
         assert_eq!(update.final_state_commitment(), account.to_commitment());
+        if public {
+            assert_eq!(self.chain.committed_account(account.id())?, account);
+        }
         Ok(())
     }
 
@@ -473,7 +569,7 @@ impl World {
             .build_transaction(account.clone())
             .send_notes_script(&script)
             .expected_output_notes(vec![RawOutputNote::Full(note.clone())])
-            .foreign_accounts(self.foreign(&[self.cash, self.scd])?)
+            .foreign_accounts(self.public_accounts(account.id())?)
             .native_fee_auth_args()
             .build()?
             .execute()
@@ -488,9 +584,37 @@ impl World {
         sealed_by(note, &tx)
     }
 
+    /// A transaction of the network pool, as the network executes it: without a signature,
+    /// without an encryption seed and with nothing in the advice but what the chain holds.
+    /// Executed, not committed.
+    async fn try_network(
+        &self,
+        note: Option<&Note>,
+        script: Option<TransactionScript>,
+    ) -> Result<Attempt> {
+        let pool = self
+            .network_pool
+            .context("the pool is not a network account")?;
+        let mut builder = self
+            .chain
+            .build_transaction(pool)
+            .foreign_accounts(self.public_accounts(pool)?)
+            .ies_seal_seed(None);
+        if let Some(note) = note {
+            builder = builder.authenticated_input_note(note.clone());
+        }
+        if let Some(script) = script {
+            builder = builder.tx_script(script);
+        }
+        Ok(builder.build()?.execute().await)
+    }
+
     /// A party's transaction that consumes `note`, whose script creates `expected`. Executed,
     /// not committed.
     async fn try_take(&self, who: Who, note: &Note, expected: Vec<Note>) -> Result<Attempt> {
+        if self.is_network(who) {
+            return self.try_network(Some(note), None).await;
+        }
         Ok(self
             .chain
             .build_transaction(MockTransactionInput::from(
@@ -498,7 +622,7 @@ impl World {
             ))
             .authenticated_input_note(note.clone())
             .expected_output_notes(expected.into_iter().map(RawOutputNote::Full).collect())
-            .foreign_accounts(self.foreign(&[self.cash, self.scd])?)
+            .foreign_accounts(self.public_accounts(self.id(who))?)
             .native_fee_auth_args()
             .build()?
             .execute()
@@ -518,13 +642,16 @@ impl World {
 
     /// A party's transaction that runs `script`. Executed, not committed.
     async fn try_script(&self, who: Who, script: TransactionScript) -> Result<Attempt> {
+        if self.is_network(who) {
+            return self.try_network(None, Some(script)).await;
+        }
         Ok(self
             .chain
             .build_transaction(MockTransactionInput::from(
                 self.accounts[who as usize].clone(),
             ))
             .tx_script(script)
-            .foreign_accounts(self.foreign(&[self.cash, self.scd])?)
+            .foreign_accounts(self.public_accounts(self.id(who))?)
             .native_fee_auth_args()
             .build()?
             .execute()
@@ -717,86 +844,157 @@ impl World {
     // THE POOL WHOSE RULES ARE ITS CODE
     // --------------------------------------------------------------------------------------------
 
-    /// The bond is in a note of `sender` that is neither a SWAP nor a payment, by the
-    /// originator's ledger.
+    /// The bond is in a public note that `sender` addressed to the pool, by the originator's
+    /// ledger: a note that is neither a SWAP nor a payment.
     fn assert_in_pool_note(&self, bond: NonFungibleAsset, sender: Who) {
         assert_eq!(self.holder(bond), None);
         let Whereabouts::InNote(note) = self.tracked(bond) else {
             panic!("the bond must be in a note");
         };
-        assert_eq!((note.sender, note.kind), (self.id(sender), NoteKind::Other));
+        assert_eq!(
+            (note.sender, note.kind, note.private),
+            (self.id(sender), NoteKind::Other, false)
+        );
     }
 
+    /// Anyone can fund the pool. Here the other lender does: the faucet mints `amount` for it,
+    /// and it sends the amount on in a public P2ID note that names the pool as its network
+    /// target, which the network executes.
+    async fn fund_pool(&mut self, amount: u64) -> Result<()> {
+        let before = self.cash_of(Pool)?;
+        self.mint(Other, amount).await?;
+        let note = pool::funding_note(
+            self.id(Other),
+            self.id(Pool),
+            self.stablecoins(amount)?,
+            rand::random(),
+        )?;
+        let note = self.post_to_pool(Other, &note).await?;
+        self.take(Pool, &note, vec![]).await?;
+        self.audit("pool funded")?;
+        assert_eq!(self.cash_of(Pool)?, before + amount);
+        Ok(())
+    }
+
+    /// The deal under which the pool holds `bond`, from the pool's public state.
     fn deal(&self, bond: NonFungibleAsset) -> Result<Option<Deal>> {
-        pool::deal(&self.accounts[Pool as usize], bond)
+        let pool = self.chain.committed_account(self.id(Pool))?;
+        let deal = pool::deal(pool, bond)?;
+        // the listing of the pool's deals agrees with the lookup of one
+        let listed = pool::deals(pool)?
+            .into_iter()
+            .find(|(id, _)| *id == Asset::from(bond).to_id_word())
+            .map(|(_, deal)| deal);
+        assert_eq!(listed, deal);
+        Ok(deal)
     }
 
-    fn pledge_terms(&self, bond: NonFungibleAsset, deadline: u32) -> Result<Pledge> {
+    fn pledge_terms(&self, bond: NonFungibleAsset, loan: u64) -> Result<Pledge> {
         Ok(Pledge {
             depositor: self.id(Fund),
             pool: self.id(Pool),
             bond,
             stablecoin_faucet_id: self.cash,
-            loan: AssetAmount::new(LOAN)?,
-            redemption: AssetAmount::new(REDEMPTION)?,
+            loan: AssetAmount::new(loan)?,
             accept_by: self.tip() + 10,
-            deadline,
             salt: rand::random(),
         })
     }
 
-    /// The fund hands `bond` to the pool in a deposit note. Returns the note as the chain
-    /// recorded it.
-    async fn pledge(&mut self, bond: NonFungibleAsset, deadline: u32) -> Result<(Pledge, Note)> {
-        let pledge = self.pledge_terms(bond, deadline)?;
-        let deposit = self.post(Fund, &pledge.deposit_note()?).await?;
-        // the bond faucet's policy attached the note's details for the originator
-        assert_eq!(deposit.attachments().num_attachments(), 1);
+    /// A party addresses `note` to the pool. Returns it as the chain recorded it: public, with
+    /// the pool as its network target and nothing attached by a faucet's policy.
+    async fn post_to_pool(&mut self, who: Who, note: &Note) -> Result<Note> {
+        assert!(note.is_network_note());
+        let posted = self.post(who, note).await?;
+        assert_eq!(&posted, note);
+        let block = self.chain.latest_block();
+        let on_chain = block
+            .body()
+            .output_notes()
+            .find(|(_, output)| output.id() == note.id())
+            .map(|(_, output)| output)
+            .context("the block must hold the note")?;
+        assert!(matches!(on_chain, OutputNote::Public(_)));
+        Ok(posted)
+    }
+
+    /// The fund hands `bond` to the pool in a deposit note that asks for `loan`. Returns the
+    /// note as the chain recorded it.
+    async fn pledge(&mut self, bond: NonFungibleAsset, loan: u64) -> Result<(Pledge, Note)> {
+        let pledge = self.pledge_terms(bond, loan)?;
+        let deposit = self.post_to_pool(Fund, &pledge.deposit_note()?).await?;
         self.audit("bond pledged")?;
         self.assert_in_pool_note(bond, Fund);
         Ok((pledge, deposit))
     }
 
-    /// The pool's attempt to take the bond and pay the loan, in one transaction.
-    async fn try_accept(&self, pledge: &Pledge, deposit: &Note) -> Result<Attempt> {
-        self.try_take(Pool, deposit, vec![pledge.expected_loan_note()?])
-            .await
+    /// The network's attempt to execute a note against the pool.
+    async fn try_execute(&self, note: &Note) -> Result<Attempt> {
+        self.try_network(Some(note), None).await
     }
 
-    /// The pool takes the bond and pays the loan, which the fund claims.
+    /// The network's attempt to execute `note` against the pool fails with `error`, and leaves
+    /// the chain, every account and the note as they were.
+    async fn refuses(&self, note: &Note, error: MasmError) -> Result<()> {
+        let before = self.snapshot(&[], &[note])?;
+        let attempt = self.try_execute(note).await?;
+        assert_transaction_executor_error!(attempt, error);
+        assert_eq!(self.snapshot(&[], &[note])?, before);
+        Ok(())
+    }
+
+    /// The network executes `note` against the pool in one transaction, which must create
+    /// exactly the public note `expected`, with nothing attached.
+    async fn execute(&mut self, note: &Note, expected: &Note) -> Result<ExecutedTransaction> {
+        let tx = self.try_execute(note).await??;
+        assert!(tx.measurements().total_cycles() < NETWORK_TX_CYCLES);
+        assert_eq!(tx.input_notes().num_notes(), 1);
+        self.commit(Pool, &tx)?;
+        let [RawOutputNote::Full(created)] = non_fee_outputs(&tx)[..] else {
+            anyhow::bail!("the pool must create exactly one public note");
+        };
+        assert_eq!(created, expected);
+        assert!(created.metadata().is_public() && !created.has_attachments());
+        Ok(tx)
+    }
+
+    /// The network executes the deposit note: the pool takes the bond and pays the loan in one
+    /// transaction. The fund then claims the loan.
     async fn accept(&mut self, pledge: &Pledge, deposit: &Note) -> Result<()> {
         let (pool_cash, fund_cash) = (self.cash_of(Pool)?, self.cash_of(Fund)?);
-        let tx = self.try_accept(pledge, deposit).await??;
-        self.commit(Pool, &tx)?;
-        let loan = sealed_by(&pledge.expected_loan_note()?, &tx)?;
+        let loan = pledge.loan.as_u64();
+        let expected = pledge.loan_note()?;
+        let tx = self.execute(deposit, &expected).await?;
+        let reference = tx.block_header().block_num().as_u32();
         self.audit("loan paid")?;
         self.assert_held_by(pledge.bond, Pool);
-        assert_eq!(self.money.in_transit_to(self.id(Fund), FUNGIBLE), LOAN);
-        // the pool recorded the deal, in storage of which the chain holds a commitment
+        assert_eq!(self.money.in_transit_to(self.id(Fund), FUNGIBLE), loan);
+        // the pool set the terms of the deal and recorded it in its public storage
         assert_eq!(
             self.deal(pledge.bond)?,
             Some(Deal {
                 depositor: pledge.depositor,
-                deadline: pledge.deadline,
-                redemption: pledge.redemption,
+                deadline: reference + POOL_TERM,
+                redemption: AssetAmount::new(loan + loan * POOL_FEE as u64 / 10_000)?,
             })
         );
-        self.take(Fund, &loan, vec![]).await?;
+        self.take(Fund, &expected, vec![]).await?;
         self.audit("loan claimed")?;
         assert_eq!(
             (self.cash_of(Pool)?, self.cash_of(Fund)?),
-            (pool_cash - LOAN, fund_cash + LOAN)
+            (pool_cash - loan, fund_cash + loan)
         );
         Ok(())
     }
 
-    /// `payer` offers the pool `payment` for `bond` in a release note. Returns the note as the
-    /// chain recorded it.
+    /// `payer` offers the pool `payment` for `bond` in a release note, which it can take back
+    /// from block `reclaim_at` on. Returns the note as the chain recorded it.
     async fn bid(
         &mut self,
         payer: Who,
         bond: NonFungibleAsset,
         payment: u64,
+        reclaim_at: u32,
     ) -> Result<(Release, Note)> {
         let release = Release {
             payer: self.id(payer),
@@ -804,27 +1002,20 @@ impl World {
             bond,
             stablecoin_faucet_id: self.cash,
             payment: AssetAmount::new(payment)?,
+            reclaim_at,
             salt: rand::random(),
         };
-        let note = self.post(payer, &release.release_note()?).await?;
+        let note = self.post_to_pool(payer, &release.release_note()?).await?;
         self.audit("payment offered")?;
         Ok((release, note))
     }
 
-    /// The pool's attempt to take the payment and send the bond to the payer, in one
-    /// transaction.
-    async fn try_release(&self, release: &Release, note: &Note) -> Result<Attempt> {
-        self.try_take(Pool, note, vec![release.expected_return_note()?])
-            .await
-    }
-
-    /// The pool takes the payment and sends the bond to `payer`, who claims it.
+    /// The network executes the release note: the pool takes the payment and sends the bond to
+    /// `payer` in one transaction. The payer then claims the bond.
     async fn release(&mut self, payer: Who, release: &Release, note: &Note) -> Result<()> {
         let before = self.cash_of(Pool)?;
-        let tx = self.try_release(release, note).await??;
-        self.commit(Pool, &tx)?;
-        let returned = sealed_by(&release.expected_return_note()?, &tx)?;
-        assert_eq!(returned.attachments().num_attachments(), 1);
+        let returned = release.return_note()?;
+        self.execute(note, &returned).await?;
         self.audit("bond released")?;
         assert_eq!(self.cash_of(Pool)?, before + release.payment.as_u64());
         assert_eq!(self.deal(release.bond)?, None);
@@ -1108,24 +1299,28 @@ async fn a_bond_is_pledged_redeemed_and_liquidated() -> Result<()> {
 // THE POOL'S RULES IN CODE
 // ================================================================================================
 
+/// What the pool does not lend against, and how the depositor takes an unfilled pledge back.
+///
+/// A deposit note names its pool and the last block that may include the loan. Until then only
+/// that pool takes the bond, and only by lending. From then on only the depositor takes it.
+/// Nobody decides for the pool: the network executes the note, and the pool's code refuses a
+/// loan above its limit, another currency, collateral that is no bond of its faucet, and a loan
+/// its vault or the stablecoin's authority does not allow.
 #[tokio::test]
 async fn an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor() -> Result<()> {
-    let mut w = World::new(None, &[Pool, Other]).await?;
+    let mut w = World::new(None, &[Pool]).await?;
     w.mint(Fund, PRINCIPAL).await?;
     w.mint(Borrower, INTEREST).await?;
-    for lender in [Pool, Other] {
-        w.mint(lender, LOAN).await?;
-    }
+    w.fund_pool(LOAN).await?;
     let loan = w.issue().await?;
-    let (pledge, deposit) = w.pledge(loan.bond, w.tip() + TERM).await?;
+    let (pledge, deposit) = w.pledge(loan.bond, LOAN).await?;
 
-    // The pool can still fill the pledge for inclusion in the last agreed block.
+    // The network can still fill the pledge for inclusion in the last agreed block.
     w.chain.prove_until_block(pledge.accept_by - 1)?;
-    let fill = w.try_accept(&pledge, &deposit).await??;
+    let fill = w.try_execute(&deposit).await??;
     assert_eq!(fill.expiration_block_num().as_u32(), pledge.accept_by);
 
-    // A second pool has identical code, currency and funding. Only the named pool can fill.
-    // The depositor also has to wait to take the bond back.
+    // Only the named pool can fill. The depositor also has to wait to take the bond back.
     for who in [Other, Fund] {
         let attempt = w.try_take(who, &deposit, vec![]).await?;
         assert_transaction_executor_error!(attempt, ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT);
@@ -1142,99 +1337,145 @@ async fn an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor() -> R
     assert_eq!(w.deal(loan.bond)?, None);
     assert_eq!(w.cash_of(Pool)?, LOAN);
 
-    // The same bond can be pledged again. This offer asks for the fee token as its loan.
-    let terms = w.pledge_terms(loan.bond, w.tip() + TERM)?;
-    let other_currency = Pledge {
-        stablecoin_faucet_id: fee_faucet(),
-        ..terms
-    };
-    let note = w.post(Fund, &other_currency.deposit_note()?).await?;
-    let attempt = w.try_accept(&other_currency, &note).await?;
-    assert_transaction_executor_error!(
-        attempt,
-        MasmError::from_static_str(pool::ERR_LOAN_CURRENCY)
-    );
+    // WHAT THE POOL DOES NOT LEND AGAINST
+    // --------------------------------------------------------------------------------------------
 
-    // Check the account's admission rule with an ordinary fungible token distinct from
-    // the currency it lends. Asset types in the Rust builder do not constrain a note on-chain.
-    let template = terms.deposit_note()?;
-    let fungible = Note::new(
-        NoteAssets::new(vec![FungibleAsset::new(fee_faucet(), 1)?.into()])?,
-        *template.metadata().partial_metadata(),
-        template.recipient().clone(),
-    );
-    let fungible = w.post(Fund, &fungible).await?;
-    let attempt = w.try_accept(&terms, &fungible).await?;
-    assert_transaction_executor_error!(
-        attempt,
-        MasmError::from_static_str(pool::ERR_FUNGIBLE_COLLATERAL)
-    );
+    // The same bond can be pledged again. The pool's code refuses a loan above what it lends
+    // against one bond, the fee token as the loan, one unit more than it holds, and collateral
+    // that is no bond of its faucet: a fungible token, and a non-fungible asset of another
+    // faucet. Asset types in the Rust builder do not constrain a note on-chain.
+    let (cash, above_max) = (w.cash, u64::from(POOL_MAX_LOAN) + 1);
+    let fungible = Some(FungibleAsset::new(fee_faucet(), 1)?.into());
+    let foreign = Some(foreign_nft());
+    let unfunded = ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW;
+    let err = MasmError::from_static_str;
+    for (amount, currency, collateral, error) in [
+        (above_max, cash, None, err(pool::ERR_LOAN_ABOVE_MAX)),
+        (LOAN, fee_faucet(), None, err(pool::ERR_LOAN_CURRENCY)),
+        (LOAN + 1, cash, None, unfunded),
+        (LOAN, cash, fungible, err(pool::ERR_FUNGIBLE_COLLATERAL)),
+        (LOAN, cash, foreign, err(pool::ERR_COLLATERAL_FAUCET)),
+    ] {
+        let terms = Pledge {
+            stablecoin_faucet_id: currency,
+            ..w.pledge_terms(loan.bond, amount)?
+        };
+        let mut note = terms.deposit_note()?;
+        if let Some(asset) = collateral {
+            note = Note::with_attachments(
+                NoteAssets::new(vec![asset])?,
+                *note.metadata().partial_metadata(),
+                note.recipient().clone(),
+                note.attachments().clone(),
+            );
+        }
+        let note = w.post_to_pool(Fund, &note).await?;
+        w.audit("pledge offered")?;
+        if collateral.is_none() {
+            w.assert_in_pool_note(loan.bond, Fund);
+        }
+        w.refuses(&note, error).await?;
+        // the pool did not lend, and the depositor takes the note back once the pledge expired
+        w.chain.prove_until_block(terms.accept_by)?;
+        w.take(Fund, &note, vec![]).await?;
+        w.audit("refused pledge reclaimed")?;
+        w.assert_held_by(loan.bond, Fund);
+        assert_eq!(w.deal(loan.bond)?, None);
+    }
 
-    w.chain.prove_until_block(terms.accept_by)?;
-    w.take(Fund, &note, vec![]).await?;
-    w.take(Fund, &fungible, vec![]).await?;
-    w.audit("refused pledges reclaimed")?;
-    w.assert_held_by(loan.bond, Fund);
-    assert_eq!(w.cash_of(Pool)?, LOAN);
+    // THE AUTHORITY'S CONTROLS ON THE POOL
+    // --------------------------------------------------------------------------------------------
+
+    // A pool the stablecoin's authority blocked cannot pay out a loan, whoever executes it.
+    let (pledge, deposit) = w.pledge(loan.bond, LOAN).await?;
+    w.set_blocked(Pool, true).await?;
+    w.refuses(&deposit, ERR_ACCOUNT_IS_BLOCKED).await?;
+    w.set_blocked(Pool, false).await?;
+    // unblocked, the pool lends against the same note
+    w.accept(&pledge, &deposit).await?;
+    w.assert_held_by(loan.bond, Pool);
+    assert_eq!((w.cash_of(Pool)?, w.cash_of(Fund)?), (0, LOAN));
+    // the borrower's repayment is the only amount in a note
+    assert_eq!(w.money.in_transit_amount(FUNGIBLE), REPAYMENT);
+    assert!(w.bonds.in_transit().is_empty());
     Ok(())
 }
 
 /// The same cycle with a pool whose rules are its code. Before the deadline a bond leaves the
-/// pool only to its depositor, for the loan and the fee. From the deadline on it leaves only to
-/// whoever pays for it. The bond is in the pool's vault in between, so the originator's ledger
-/// names the pool.
+/// pool only to its depositor, for the loan and the pool's fee. From the deadline on it leaves
+/// to whoever pays that amount. The bond is in the pool's vault in between, so the originator's
+/// ledger names the pool.
 ///
-/// The pool's account has no wallet component. Its operator signs its transactions and still
-/// cannot take a bond out: not with a transaction script, not by filling a SWAP note that asks
-/// for the bond, and not by collecting the borrower's repayment.
-#[tokio::test]
-async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
+/// The pool is a public network account. It has no key, no operator and no wallet component:
+/// the network executes the notes addressed to it, without a signature and without an
+/// encryption seed. A bond cannot be taken out with a transaction script, by filling a SWAP
+/// note that asks for the bond, or by collecting the borrower's repayment.
+#[test]
+fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
+    on_large_stack(pool_releases_a_bond_only_by_its_rules)
+}
+
+async fn pool_releases_a_bond_only_by_its_rules() -> Result<()> {
     let mut w = World::new(None, &[Pool]).await?;
-    // the fund also posts a redemption that pays one unit too little, which nobody fills
-    w.mint(Fund, 2 * PRINCIPAL + REDEMPTION - 1).await?;
+    // the fund also offers a redemption that pays one unit too little, which it takes back
+    w.mint(Fund, 2 * PRINCIPAL + POOL_REDEMPTION - 1).await?;
     w.mint(Borrower, 2 * INTEREST).await?;
     // one unit short of both loans
-    w.mint(Pool, 2 * LOAN - 1).await?;
-    w.mint(Buyer, PRICE).await?;
+    w.fund_pool(2 * LOAN - 1).await?;
+    // the buyer also offers one unit too little
+    w.mint(Buyer, 2 * POOL_REDEMPTION - 1).await?;
     w.mint(Other, 1).await?;
+    w.audit("minted")?;
     let redeemed = w.issue().await?;
     let defaulted = w.issue().await?;
     let bonds = [redeemed.bond, defaulted.bond];
+    w.audit("issued")?;
+    for bond in bonds {
+        w.assert_held_by(bond, Fund);
+    }
 
     // DEPOSIT AND LOAN IN ONE TRANSACTION
     // --------------------------------------------------------------------------------------------
 
-    let deadline = w.tip() + TERM;
-    let (first, first_deposit) = w.pledge(redeemed.bond, deadline).await?;
+    let (first, first_deposit) = w.pledge(redeemed.bond, LOAN).await?;
     w.accept(&first, &first_deposit).await?;
+    let first_deal = w.deal(redeemed.bond)?.context("the first deal")?;
+    assert_eq!(first_deal.redemption.as_u64(), POOL_REDEMPTION);
 
-    // one unit short of the second loan, the pool's transaction does not execute
-    let (second, second_deposit) = w.pledge(defaulted.bond, deadline).await?;
+    // one unit short of the second loan, the network's transaction does not execute
+    let (second, second_deposit) = w.pledge(defaulted.bond, LOAN).await?;
     let notes = [&second_deposit, &redeemed.repayment, &defaulted.repayment];
     let before = w.snapshot(&bonds, &notes)?;
-    let result = w.try_accept(&second, &second_deposit).await?;
+    let result = w.try_execute(&second_deposit).await?;
     assert_transaction_executor_error!(
         result,
         ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW
     );
     assert_eq!(w.snapshot(&bonds, &notes)?, before);
     assert_eq!(w.deal(defaulted.bond)?, None);
-    w.mint(Pool, 1).await?;
+    // with the loan amount in the pool, the same note fills
+    w.fund_pool(1).await?;
     w.accept(&second, &second_deposit).await?;
     for bond in bonds {
         w.assert_held_by(bond, Pool);
     }
+    let deal = w.deal(defaulted.bond)?.context("the second deal")?;
+    let deadline = deal.deadline;
+    assert_eq!(
+        (deal.depositor, deal.redemption.as_u64()),
+        (w.id(Fund), POOL_REDEMPTION)
+    );
 
-    // THE OPERATOR CANNOT MOVE A BOND OUT ANY OTHER WAY
+    // A BOND LEAVES THE POOL NO OTHER WAY
     // --------------------------------------------------------------------------------------------
 
     let bond = Asset::from(defaulted.bond);
     let notes = [&redeemed.repayment, &defaulted.repayment];
     let before = w.snapshot(&bonds, &notes)?;
 
-    // A transaction script the operator signs: it asks the kernel for the bond itself, or calls
-    // the wallet procedure that would move it into a note. The kernel removes an asset only
-    // for the account's own code, and that procedure is not part of it.
+    // A transaction script that asks the kernel for the bond itself, or calls the wallet
+    // procedure that would move it into a note. The kernel removes an asset only for the
+    // account's own code, and that procedure is not part of it.
     for withdrawal in [
         "exec.::miden::protocol::native_account::remove_asset",
         "call.::miden::standards::wallets::basic::move_asset_to_note",
@@ -1257,6 +1498,16 @@ async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
         assert_not_account_code(result);
         assert_eq!(w.snapshot(&bonds, &notes)?, before);
     }
+    // A script that would be harmless is refused as well: the pool's auth admits only the
+    // script with which the network sets a transaction's expiration.
+    let script = CodeBuilder::default().compile_tx_script(
+        "@transaction_script
+        pub proc main
+            push.1 drop
+        end",
+    )?;
+    let result = w.try_script(Pool, script).await?;
+    assert_transaction_executor_error!(result, ERR_TX_SCRIPT_ALLOWLIST_TX_SCRIPT_NOT_ALLOWED);
 
     // A SWAP note that asks for the bond, which a wallet holding it could fill.
     let accomplice: Note = SwapNote::builder()
@@ -1284,14 +1535,20 @@ async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
     assert_not_account_code(result);
     assert_eq!(w.snapshot(&bonds, &notes)?, before);
 
-    // BEFORE THE DEADLINE: ONLY TO THE DEPOSITOR, AGAINST REPAYMENT
+    // BEFORE THE DEADLINE: ONLY TO THE DEPOSITOR, FOR THE LOAN AND THE FEE
     // --------------------------------------------------------------------------------------------
 
-    assert!(w.tip() < deadline);
-    // the buyer pays the price, and is not the depositor
-    let (purchase, purchase_note) = w.bid(Buyer, defaulted.bond, PRICE).await?;
+    assert!(w.tip() < first_deal.deadline);
+    // a payment the pool does not accept goes back to its sender from this block on
+    let reclaim_at = deadline + 20;
+    // the buyer pays the loan and the fee, and is not the depositor
+    let (purchase, purchase_note) = w
+        .bid(Buyer, defaulted.bond, POOL_REDEMPTION, reclaim_at)
+        .await?;
     // the depositor pays one unit less than the loan and the fee
-    let (underpaid, underpaid_note) = w.bid(Fund, redeemed.bond, REDEMPTION - 1).await?;
+    let (_, underpaid_note) = w
+        .bid(Fund, redeemed.bond, POOL_REDEMPTION - 1, reclaim_at)
+        .await?;
     let notes = [
         &purchase_note,
         &underpaid_note,
@@ -1299,12 +1556,12 @@ async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
         &defaulted.repayment,
     ];
     let before = w.snapshot(&bonds, &notes)?;
-    let result = w.try_release(&purchase, &purchase_note).await?;
+    let result = w.try_execute(&purchase_note).await?;
     assert_transaction_executor_error!(
         result,
         MasmError::from_static_str(pool::ERR_ONLY_DEPOSITOR_BEFORE_DEADLINE)
     );
-    let result = w.try_release(&underpaid, &underpaid_note).await?;
+    let result = w.try_execute(&underpaid_note).await?;
     assert_transaction_executor_error!(
         result,
         MasmError::from_static_str(pool::ERR_REDEMPTION_UNDERPAID)
@@ -1312,33 +1569,76 @@ async fn the_pool_releases_a_bond_only_by_its_rules() -> Result<()> {
     assert_eq!(w.snapshot(&bonds, &notes)?, before);
 
     // the depositor pays the loan and the fee, and the pool sends the bond back
-    let (redemption, redemption_note) = w.bid(Fund, redeemed.bond, REDEMPTION).await?;
+    let (redemption, redemption_note) = w
+        .bid(Fund, redeemed.bond, POOL_REDEMPTION, reclaim_at)
+        .await?;
     w.release(Fund, &redemption, &redemption_note).await?;
-    assert!(w.tip() < deadline);
+    assert!(w.tip() < first_deal.deadline);
     // the deal is closed: the pool cannot be paid for that bond a second time
-    let result = w.try_release(&underpaid, &underpaid_note).await?;
+    let result = w.try_execute(&underpaid_note).await?;
     assert_transaction_executor_error!(result, MasmError::from_static_str(pool::ERR_NO_DEAL));
     w.collect_and_burn(Fund, &redeemed).await?;
 
-    // FROM THE DEADLINE ON: ONLY INTO A SALE
+    // FROM THE DEADLINE ON: TO WHOEVER PAYS THE LOAN AND THE FEE
     // --------------------------------------------------------------------------------------------
 
     // the fund did not redeem the second bond
+    assert!(w.tip() < deadline);
     w.chain.prove_until_block(deadline)?;
     w.audit("deadline reached")?;
     w.assert_held_by(defaulted.bond, Pool);
+    // one unit less than the loan and the fee still does not buy the bond
+    let (_, short_note) = w
+        .bid(Buyer, defaulted.bond, POOL_REDEMPTION - 1, reclaim_at)
+        .await?;
+    let underpaid = MasmError::from_static_str(pool::ERR_REDEMPTION_UNDERPAID);
+    w.refuses(&short_note, underpaid).await?;
     // the note the pool had to refuse before the deadline now fills
     w.release(Buyer, &purchase, &purchase_note).await?;
+
+    // the borrower's repayment goes to the buyer: not to the pool, and not to the first fund
+    let notes = [&redeemed.repayment, &defaulted.repayment];
+    let before = w.snapshot(&bonds, &notes)?;
+    assert_eq!(before.spent, [true, false]);
+    let result = w.try_collect(Pool, &defaulted).await?;
+    assert_not_account_code(result);
+    for who in [Fund, Other] {
+        let result = w.try_collect(who, &defaulted).await?;
+        assert_transaction_executor_error!(
+            result,
+            ERR_VAULT_NON_FUNGIBLE_ASSET_TO_REMOVE_NOT_FOUND
+        );
+    }
+    assert_eq!(w.snapshot(&bonds, &notes)?, before);
     w.collect_and_burn(Buyer, &defaulted).await?;
 
+    // A REFUSED PAYMENT RETURNS TO ITS SENDER
+    // --------------------------------------------------------------------------------------------
+
+    // not before the block the note names
+    assert!(w.tip() < reclaim_at);
+    let attempt = w.try_take(Fund, &underpaid_note, vec![]).await?;
+    assert_transaction_executor_error!(attempt, ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT);
+    w.chain.prove_until_block(reclaim_at)?;
+    // from then on the pool cannot take it, and nobody but the sender can
+    for who in [Pool, Buyer] {
+        let attempt = w.try_take(who, &underpaid_note, vec![]).await?;
+        assert_transaction_executor_error!(attempt, ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT);
+    }
+    w.take(Fund, &underpaid_note, vec![]).await?;
+    w.take(Buyer, &short_note, vec![]).await?;
+    w.audit("refused payments reclaimed")?;
+
     assert_eq!(w.cash_of(Borrower)?, 0);
-    assert_eq!(w.cash_of(Fund)?, 2 * LOAN - REDEMPTION + REPAYMENT);
-    assert_eq!(w.cash_of(Pool)?, REDEMPTION + PRICE);
-    assert_eq!(w.cash_of(Buyer)?, REPAYMENT);
+    assert_eq!(
+        w.cash_of(Fund)?,
+        2 * LOAN - POOL_REDEMPTION + REPAYMENT + POOL_REDEMPTION - 1
+    );
+    assert_eq!(w.cash_of(Pool)?, 2 * POOL_REDEMPTION);
+    assert_eq!(w.cash_of(Buyer)?, REPAYMENT + POOL_REDEMPTION - 1);
     assert!(w.bonds.in_transit().is_empty());
-    // What nobody can take any more: the accomplice's unit and the underpaid redemption. A
-    // release note has no way back to its sender.
-    assert_eq!(w.money.in_transit_amount(FUNGIBLE), 1 + REDEMPTION - 1);
+    // what nobody can take any more: the accomplice's unit
+    assert_eq!(w.money.in_transit_amount(FUNGIBLE), 1);
     Ok(())
 }
 

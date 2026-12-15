@@ -41,7 +41,7 @@ pub const ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE: &str =
 ///
 /// The network auth prices the notes it consumes, as does the wallet creating a network note
 /// for the account, so every accepted script needs an entry.
-fn zero_fee_policy(
+pub(crate) fn zero_fee_policy(
     accepted: impl IntoIterator<Item = NoteScriptRoot>,
     fee_faucet_id: AccountId,
 ) -> FeePolicyManager {

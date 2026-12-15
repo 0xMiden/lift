@@ -1,0 +1,370 @@
+# A lending pool that holds bonds as collateral and lets one go only by its rules.
+#
+# The pool is a public network account without a key: the network executes the notes addressed
+# to it (`collateral_deposit.masm`, `collateral_release.masm`, and P2ID, which funds it). It does
+# not install the basic wallet's `move_asset_to_note`, so an asset leaves the vault only through
+# `lend` and `release`. Both read their arguments and assets from the note being consumed.
+#
+# Every note the pool creates is public: the network executes without an encryption seed, so it
+# cannot seal a private note of a token whose faucet attaches the note's details for its
+# authority. A bond received through `receive_asset` has no deal and stays in the vault.
+#
+# Storage:
+# - DEALS_SLOT: map BOND_ASSET_ID => [depositor_suffix, depositor_prefix, deadline, redemption]
+# - CURRENCY_SLOT: the asset ID of the stablecoin the pool lends and is paid in
+# - COLLATERAL_SLOT: [faucet_suffix, faucet_prefix, 0, 0], the faucet whose bonds the pool takes
+# - TERMS_SLOT: [term, fee, max_loan, 0], with the term in blocks and the fee in basis points
+
+use miden::core::word
+use miden::protocol::account_id
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::asset
+use {COMPOSITION_NONE} from miden::protocol::asset
+use miden::protocol::native_account
+use miden::protocol::output_note
+use miden::protocol::tx
+use {NOTE_TYPE_PUBLIC} from miden::protocol::note
+use miden::standards::notes::p2id
+
+pub use {receive_asset} from miden::standards::wallets::basic
+
+# CONSTANTS
+# =================================================================================================
+
+const DEALS_SLOT = word("drex::credit::collateral_pool::deals")
+const CURRENCY_SLOT = word("drex::credit::collateral_pool::currency")
+const COLLATERAL_SLOT = word("drex::credit::collateral_pool::collateral")
+const TERMS_SLOT = word("drex::credit::collateral_pool::terms")
+
+# One hundred percent in basis points. The pool's fee is at most this (see `pool.rs`).
+const BASIS_POINTS = 10000
+
+# The storage of the note being consumed is loaded at STORAGE_PTR and its only asset at
+# ASSET_PTR: the asset ID first, then the asset value, whose first element is a fungible amount.
+const STORAGE_PTR = 0
+const ASSET_PTR = 16
+const ASSET_AMOUNT_PTR = ASSET_PTR + 4
+
+# Deposit note storage: [loan, payback_tag, pool_suffix, pool_prefix, PAYBACK_SERIAL_NUM,
+#                       CURRENCY_ASSET_ID, accept_by]
+pub const NUM_DEPOSIT_ITEMS = 13
+const LOAN_PTR = STORAGE_PTR
+const PAYBACK_TAG_PTR = STORAGE_PTR + 1
+pub const DEPOSIT_POOL_SUFFIX_PTR = STORAGE_PTR + 2
+pub const DEPOSIT_POOL_PREFIX_PTR = STORAGE_PTR + 3
+const PAYBACK_SERIAL_NUM_PTR = STORAGE_PTR + 4
+const CURRENCY_ID_PTR = STORAGE_PTR + 8
+pub const ACCEPT_BY_PTR = STORAGE_PTR + 12
+
+# Release note storage: [BOND_ASSET_ID, RETURN_SERIAL_NUM, return_tag, pool_suffix, pool_prefix,
+#                       reclaim_at]
+pub const NUM_RELEASE_ITEMS = 12
+const BOND_ID_PTR = STORAGE_PTR
+const RETURN_SERIAL_NUM_PTR = STORAGE_PTR + 4
+const RETURN_TAG_PTR = STORAGE_PTR + 8
+pub const RELEASE_POOL_SUFFIX_PTR = STORAGE_PTR + 9
+pub const RELEASE_POOL_PREFIX_PTR = STORAGE_PTR + 10
+pub const RECLAIM_AT_PTR = STORAGE_PTR + 11
+
+# ERRORS
+# =================================================================================================
+
+pub const ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS = "collateral pool note has an unexpected number of storage items"
+
+const ERR_POOL_NOTE_MUST_HOLD_ONE_ASSET = "collateral pool note must hold exactly one asset"
+
+const ERR_POOL_EXPECTED_NFT = "collateral must be a non-fungible asset"
+
+const ERR_POOL_COLLATERAL_FAUCET = "the pool takes only bonds of its collateral faucet"
+
+const ERR_POOL_LOAN_CURRENCY = "the pledge requests a different loan currency"
+
+const ERR_POOL_LOAN_ZERO = "the pledge requests no loan"
+
+const ERR_POOL_LOAN_ABOVE_MAX = "the pledge requests more than the pool lends against one bond"
+
+const ERR_POOL_DEADLINE_NOT_A_BLOCK = "the deadline of the deal is not a block number"
+
+const ERR_POOL_BOND_ALREADY_PLEDGED = "the pool already holds this bond under a deal"
+
+const ERR_POOL_NO_DEAL = "the pool holds no deal for this bond"
+
+const ERR_POOL_WRONG_CURRENCY = "the payment is not in the pool's currency"
+
+const ERR_POOL_ONLY_DEPOSITOR_BEFORE_DEADLINE = "before the deadline the bond goes only to its depositor"
+
+const ERR_POOL_REDEMPTION_UNDERPAID = "the payment is less than the loan and the fee"
+
+# PROCEDURES
+# =================================================================================================
+
+#! Asserts that the asset ID is that of a non-fungible asset.
+#!
+#! Inputs:  [BOND_ASSET_ID]
+#! Outputs: [BOND_ASSET_ID]
+#!
+#! Panics if:
+#! - the asset is fungible.
+#!
+#! Invocation: exec
+proc assert_bond_id
+    exec.asset::id_to_composition eq.COMPOSITION_NONE assert.err=ERR_POOL_EXPECTED_NFT
+end
+
+#! Returns the pool's fee on a loan, rounded down: loan * fee / BASIS_POINTS.
+#!
+#! With loan = quotient * BASIS_POINTS + remainder, the fee is
+#! quotient * fee + remainder * fee / BASIS_POINTS. Since loan < 2^32 and fee <= BASIS_POINTS,
+#! both products are below 2^32, so no step overflows.
+#!
+#! Inputs:  [fee, loan]
+#! Outputs: [fee_amount]
+#!
+#! Where:
+#! - fee is the pool's fee in basis points, at most BASIS_POINTS.
+#! - loan is the loan amount, a valid u32.
+#!
+#! Invocation: exec
+proc compute_fee_amount
+    swap u32divmod.BASIS_POINTS
+    # => [remainder, quotient, fee]
+
+    dup.2 mul u32div.BASIS_POINTS
+    # => [remainder * fee / BASIS_POINTS, quotient, fee]
+
+    movdn.2 mul add
+    # => [fee_amount]
+end
+
+#! Takes the bond out of the deposit note being consumed, records the deal and pays the loan to
+#! the note's sender in a public P2ID note. The deal's deadline is the transaction's reference
+#! block plus the pool's term, and its redemption amount the loan plus the pool's fee on it.
+#!
+#! Inputs:  [pad(16)]
+#! Outputs: [pad(16)]
+#!
+#! Panics if:
+#! - the note does not have the storage of a deposit note, or does not hold exactly one asset.
+#! - the loan currency differs from the pool's.
+#! - the collateral is fungible, comes from another faucet than the pool's collateral faucet, or
+#!   the pool already holds the bond under a deal.
+#! - the loan is zero or more than the pool lends against one bond.
+#! - the pool's vault does not hold the loan amount, or the stablecoin's policy rejects it.
+#!
+#! Invocation: call
+@account_procedure
+pub proc lend
+    push.NUM_DEPOSIT_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    eq.NUM_DEPOSIT_ITEMS assert.err=ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => []
+
+    push.ASSET_PTR exec.active_note::remove_all_assets
+    # => [num_assets]
+
+    eq.1 assert.err=ERR_POOL_NOTE_MUST_HOLD_ONE_ASSET
+    # => []
+
+    padw mem_loadw_le.CURRENCY_ID_PTR push.CURRENCY_SLOT[0..2] exec.active_account::get_item
+    # => [POOL_CURRENCY_ID, PLEDGE_CURRENCY_ID]
+
+    assert_eqw.err=ERR_POOL_LOAN_CURRENCY
+    # => []
+
+    # --- the collateral is a bond of the pool's collateral faucet
+
+    padw mem_loadw_le.ASSET_PTR exec.assert_bond_id exec.asset::id_into_faucet_id
+    # => [faucet_suffix, faucet_prefix]
+
+    push.COLLATERAL_SLOT[0..2] exec.active_account::get_item
+    # => [collateral_suffix, collateral_prefix, 0, 0, faucet_suffix, faucet_prefix]
+
+    movup.3 drop movup.2 drop
+    # => [collateral_suffix, collateral_prefix, faucet_suffix, faucet_prefix]
+
+    exec.account_id::eq assert.err=ERR_POOL_COLLATERAL_FAUCET
+    # => []
+
+    # --- the pool's terms decide the deadline and the redemption amount
+
+    push.TERMS_SLOT[0..2] exec.active_account::get_item movup.3 drop
+    # => [term, fee, max_loan]
+
+    # the term is a valid u32 by construction
+    exec.tx::get_reference_block_number
+    u32overflowing_add assertz.err=ERR_POOL_DEADLINE_NOT_A_BLOCK
+    # => [deadline, fee, max_loan]
+
+    # a loan that is no valid u32 is above max_loan, which is one by construction
+    mem_load.LOAN_PTR u32assert.err=ERR_POOL_LOAN_ABOVE_MAX
+    # => [loan, deadline, fee, max_loan]
+
+    dup neq.0 assert.err=ERR_POOL_LOAN_ZERO
+    # => [loan, deadline, fee, max_loan]
+
+    dup movup.4
+    # => [max_loan, loan, loan, deadline, fee]
+
+    u32lte assert.err=ERR_POOL_LOAN_ABOVE_MAX
+    # => [loan, deadline, fee]
+
+    dup movup.3 exec.compute_fee_amount
+    # => [fee_amount, loan, deadline]
+
+    # both are below 2^32, so the sum cannot wrap around the field's modulus
+    add swap
+    # => [deadline, redemption]
+
+    # --- record the deal under the bond: the note's sender is the depositor
+
+    exec.active_note::get_sender
+    # => [DEAL = [depositor_suffix, depositor_prefix, deadline, redemption]]
+
+    padw mem_loadw_le.ASSET_PTR
+    # => [BOND_ASSET_ID, DEAL]
+
+    push.DEALS_SLOT[0..2] exec.native_account::set_map_item
+    # => [OLD_DEAL]
+
+    exec.word::eqz assert.err=ERR_POOL_BOND_ALREADY_PLEDGED
+    # => []
+
+    # --- pay the loan to the depositor in a public P2ID note
+
+    padw mem_loadw_le.PAYBACK_SERIAL_NUM_PTR
+    # => [PAYBACK_SERIAL_NUM]
+
+    push.NOTE_TYPE_PUBLIC mem_load.PAYBACK_TAG_PTR exec.active_note::get_sender
+    # => [depositor_suffix, depositor_prefix, payback_tag, note_type, PAYBACK_SERIAL_NUM]
+
+    exec.p2id::prepare_note
+    # => [payback_tag, note_type, PAYBACK_RECIPIENT]
+
+    exec.output_note::create
+    # => [note_idx]
+
+    dup push.0.0.0 mem_load.LOAN_PTR
+    # => [LOAN_ASSET_VALUE = [loan, 0, 0, 0], note_idx, note_idx]
+
+    padw mem_loadw_le.CURRENCY_ID_PTR
+    # => [CURRENCY_ASSET_ID, LOAN_ASSET_VALUE, note_idx, note_idx]
+
+    dupw.1 dupw.1 exec.native_account::remove_asset dropw
+    # => [CURRENCY_ASSET_ID, LOAN_ASSET_VALUE, note_idx, note_idx]
+
+    exec.output_note::add_asset
+    # => [note_idx]
+
+    exec.output_note::seal
+    # => []
+
+    # --- take the bond
+
+    push.ASSET_PTR exec.asset::load exec.native_account::add_asset dropw
+    # => []
+end
+
+#! Takes the payment out of the release note being consumed, closes the deal and sends the bond
+#! the note names, as the vault holds it, to the note's sender in a public P2ID note.
+#!
+#! Inputs:  [pad(16)]
+#! Outputs: [pad(16)]
+#!
+#! Panics if:
+#! - the note does not have the storage of a release note, or does not hold exactly one asset.
+#! - the payment is not in the pool's currency.
+#! - the pool holds no deal for the bond.
+#! - the transaction's reference block is before the deal's deadline and the note's sender is
+#!   not the depositor.
+#! - the payment is less than the deal's redemption amount, whoever pays and whenever.
+#!
+#! Invocation: call
+@account_procedure
+pub proc release
+    push.NUM_RELEASE_ITEMS push.STORAGE_PTR exec.active_note::get_bounded_storage
+    # => [num_storage_items]
+
+    eq.NUM_RELEASE_ITEMS assert.err=ERR_POOL_UNEXPECTED_NUMBER_OF_STORAGE_ITEMS
+    # => []
+
+    push.ASSET_PTR exec.active_note::remove_all_assets
+    # => [num_assets]
+
+    eq.1 assert.err=ERR_POOL_NOTE_MUST_HOLD_ONE_ASSET
+    # => []
+
+    padw mem_loadw_le.ASSET_PTR
+    # => [PAYMENT_ASSET_ID]
+
+    push.CURRENCY_SLOT[0..2] exec.active_account::get_item
+    # => [CURRENCY_ASSET_ID, PAYMENT_ASSET_ID]
+
+    assert_eqw.err=ERR_POOL_WRONG_CURRENCY
+    # => []
+
+    # --- the deal decides who may take the bond, and for how much
+
+    padw mem_loadw_le.BOND_ID_PTR exec.assert_bond_id
+    push.DEALS_SLOT[0..2] exec.active_account::get_map_item
+    # => [depositor_suffix, depositor_prefix, deadline, redemption]
+
+    dupw exec.word::eqz not assert.err=ERR_POOL_NO_DEAL
+    # => [depositor_suffix, depositor_prefix, deadline, redemption]
+
+    # both block numbers are valid u32s: the deadline was checked when the deal was recorded
+    movup.2 exec.tx::get_reference_block_number swap u32lt
+    # => [is_before_deadline, depositor_suffix, depositor_prefix, redemption]
+
+    movdn.2 exec.active_note::get_sender exec.account_id::eq
+    # => [is_depositor, is_before_deadline, redemption]
+
+    # from the deadline on, whoever pays takes the bond
+    swap not or assert.err=ERR_POOL_ONLY_DEPOSITOR_BEFORE_DEADLINE
+    # => [redemption]
+
+    mem_load.ASSET_AMOUNT_PTR
+    # => [payment, redemption]
+
+    lte assert.err=ERR_POOL_REDEMPTION_UNDERPAID
+    # => []
+
+    # --- close the deal and take the payment
+
+    padw padw mem_loadw_le.BOND_ID_PTR
+    # => [BOND_ASSET_ID, EMPTY_WORD]
+
+    push.DEALS_SLOT[0..2] exec.native_account::set_map_item dropw
+    # => []
+
+    push.ASSET_PTR exec.asset::load exec.native_account::add_asset dropw
+    # => []
+
+    # --- send the bond to the note's sender in a public P2ID note
+
+    padw mem_loadw_le.RETURN_SERIAL_NUM_PTR
+    # => [RETURN_SERIAL_NUM]
+
+    push.NOTE_TYPE_PUBLIC mem_load.RETURN_TAG_PTR exec.active_note::get_sender
+    # => [sender_suffix, sender_prefix, return_tag, note_type, RETURN_SERIAL_NUM]
+
+    exec.p2id::prepare_note
+    # => [return_tag, note_type, RETURN_RECIPIENT]
+
+    exec.output_note::create
+    # => [note_idx]
+
+    # A non-fungible ID identifies a single vault asset.
+    dup padw mem_loadw_le.BOND_ID_PTR dupw exec.native_account::get_asset swapw
+    # => [BOND_ASSET_ID, BOND_ASSET_VALUE, note_idx, note_idx]
+
+    dupw.1 dupw.1 exec.native_account::remove_asset dropw
+    # => [BOND_ASSET_ID, BOND_ASSET_VALUE, note_idx, note_idx]
+
+    exec.output_note::add_asset
+    # => [note_idx]
+
+    exec.output_note::seal
+    # => []
+end

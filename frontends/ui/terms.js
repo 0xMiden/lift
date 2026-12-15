@@ -9,6 +9,7 @@
 //
 // Business wording is made from what a backend reports as structure, never from its prose: a
 // loan's `statusCode`, a finished step's `code`, `facts` and `shape`, an action's `reasonCode`.
+// The one exception is the `reason` of a lending pool's refusal, which a backend words for a desk.
 import { names } from "./parties";
 
 export const VIEWS = ["business", "advanced"];
@@ -34,6 +35,29 @@ export function reference(id) {
   return Number.isFinite(digits) ? `CCB-${String(digits % 1_000_000).padStart(6, "0")}` : "CCB";
 }
 
+// A length of time, from a number of seconds a backend worked out from the pace of the ledger:
+// "about 4 minutes". Never a count of anything else.
+export function lasting(seconds) {
+  if (seconds == null) return "a few minutes";
+  if (seconds < 45) return "under a minute";
+  const minutes = Math.round(seconds / 60);
+  return minutes === 1 ? "about a minute" : `about ${quantity.format(minutes)} minutes`;
+}
+// How long until something: "in about 4 minutes".
+export const within = (seconds) => (seconds == null ? "soon" : seconds <= 0 ? "now" : `in ${lasting(seconds)}`);
+// The pool's fee as a percentage, from basis points.
+export const percent = (basisPoints) => `${Number((basisPoints ?? 0) / 100)}%`;
+
+// The form proposes 80% of principal, within both the per-bond cap and available liquidity.
+export const pledgeLimit = (pool) => Math.min(pool.balance, pool.maxLoan);
+export const pledgeDefault = (pool, loan) => Math.min(Math.max(1, Math.floor((loan.principal * 80) / 100)), pledgeLimit(pool));
+
+// A fund can choose a pledge amount only if the pool can lend at least one unit.
+export const loanSteps = (loan, automatic, pool) =>
+  loan.actions.filter((name) =>
+    name === "pledge-bond" ? pool && pledgeLimit(pool) > 0 : !(automatic && ["take-loan", "claim-bond", "collect-from-pool"].includes(name)),
+  );
+
 // THE DESKS
 // ================================================================================================
 
@@ -53,6 +77,8 @@ const deskAbout = {
       ? "A public account, which the stablecoin issuer can block and seize from."
       : "The public account the stablecoin issuer can block and seize from, and the recovery account that receives re-issued funds.",
   recovery: () => "The public account that receives what the stablecoin issuer re-issues after a confiscation.",
+  pool: () =>
+    `Lends stablecoins against a CCB and gives it back for the loan plus a fee. It has no operator: it follows fixed rules that nobody can change, and everything it holds and agrees is public. This desk only shows it.`,
   // only the demo that plays every party in one system has this desk
   network: () =>
     "What an outsider can see: how much is going on and the public supply of the stablecoin. Nothing about who, what or how much.",
@@ -73,6 +99,8 @@ export const business = {
   },
   footerSplit:
     "This desk holds its own credentials and exchanges signed, encrypted messages with other desks. Payments settle on the demo network.",
+  footerPool:
+    "This desk holds no credentials and sends nothing. It shows what anyone can read about the lending pool on the demo network.",
   footerSingle:
     "One system runs all the desks and holds their credentials. Each desk shows its party’s view. Restarting resumes the active loans.",
 
@@ -120,6 +148,10 @@ const actionLabels = {
   "accept-repayment": "Accept the repayment",
   "offer-sale": "Offer the bond for sale",
   "buy-bond": "Buy the bond",
+  "pledge-bond": "Borrow against the CCB",
+  "redeem-bond": "Redeem the CCB",
+  "buy-from-pool": "Buy the CCB from the pool",
+  "collect-from-pool": "Receive from the lending pool",
   pay: "Send a confidential payment",
   claim: "Accept incoming payments",
   "auto-claim": "Accept payments automatically",
@@ -168,6 +200,23 @@ export function refusal(message) {
   const range = /must be between 1 and ([0-9]+)/.exec(message ?? "");
   if (range) return `The amount must be between 1 and ${units(BigInt(range[1]))}.`;
   if (/in use by|Sign in at this desk/.test(message ?? "")) return message;
+  // the lending pool's limits, which the backend checks against the pool's public terms
+  const cap = /lending pool lends between 1 and ([0-9]+)/.exec(message ?? "");
+  if (cap) return `The lending pool lends at most ${units(BigInt(cap[1]))} against one CCB.`;
+  const short = /lending pool holds ([0-9]+) stablecoins and cannot lend/.exec(message ?? "");
+  if (short) return `The lending pool has only ${units(BigInt(short[1]))} stablecoins to lend right now.`;
+  if (/deadline has passed/.test(message ?? "")) {
+    return "The deadline has passed. The CCB now goes to whoever pays the lending pool.";
+  }
+  if (/Until the deadline/.test(message ?? "")) {
+    return "Until the deadline only the fund that pledged the CCB can take it back.";
+  }
+  if (/already with the lending pool|already under way/.test(message ?? "")) {
+    return "This CCB is already with the lending pool.";
+  }
+  if (/reserved for repayment collection/.test(message ?? "")) {
+    return "This CCB is reserved for collecting its repayment.";
+  }
   return "This could not be started. Check the amount and try again.";
 }
 
@@ -187,6 +236,9 @@ const statuses = {
     "mint-sent": "Bond requested. Waiting for the registry to confirm.",
     issued: "Bond and principal delivered.",
     funded: "Funded. The bond is with its holder.",
+    pledged: "The bond is pledged to the lending pool.",
+    pledging: "The bond is on its way to the lending pool.",
+    "leaving-pool": "The bond is on its way back from the lending pool.",
     "changing-hands": "The bond is changing hands.",
     repaid: "Repaid. The bond is being cancelled.",
     burned: "Repaid. The bond is cancelled.",
@@ -212,6 +264,15 @@ const statuses = {
     funded: "Holds the bond. Waiting for the repayment.",
     "repayment-available": "Holds the bond. The repayment is ready to collect.",
     "sale-offered": "The bond is offered for sale, waiting for the buyer.",
+    pledging: "Sent to the lending pool. Waiting for its loan.",
+    "pledge-refused": "The lending pool has not lent. The CCB is coming back.",
+    pledged: "Pledged to the lending pool.",
+    "pool-paying": "Payment sent to the lending pool. Waiting for the CCB.",
+    "pool-payment-refused": "The lending pool has not accepted the payment. It is coming back.",
+    "pool-released": "The lending pool released the CCB to this fund.",
+    "pool-held": "Pledged to the lending pool by the other fund.",
+    "pool-forfeited": "Not redeemed in time. The lending pool sold the CCB, and this fund keeps the loan.",
+    "pool-notice": "The other fund pledged this CCB to the lending pool.",
     sold: "Sold the bond. The buyer collects the repayment.",
     repaid: "Repaid. The bond is being cancelled.",
     burned: "Repaid with interest. The bond is cancelled.",
@@ -227,9 +288,14 @@ export function bondPlace(bond) {
     case "awaiting-claim":
       return ["Bond", "Ready for the fund to claim"];
     case "held":
-      return ["Bond holder", from];
+      return ["Bond holder", bond.pool ? `${names.pool}, as security for a loan` : from];
+    case "to-pool":
+      return ["Bond is changing hands", `From ${from} to the ${names.pool.toLowerCase()}, not yet accepted`];
     case "in-transit":
-      return ["Bond is changing hands", `From ${from} to ${who(bond.toRole)}, not yet received`];
+      return [
+        "Bond is changing hands",
+        `From ${bond.pool ? `the ${names.pool.toLowerCase()}` : from} to ${who(bond.toRole)}, not yet received`,
+      ];
     case "offered":
       return ["Bond is changing hands", `Offered for sale by ${from}, not yet bought`];
     case "returning":
@@ -264,6 +330,13 @@ const done = {
   "accept-repayment.confirmed": () => "Principal and interest collected. The bond was returned to SCD.",
   "offer-sale.confirmed": (facts) => `Bond offered to ${party(facts.target)} for ${units(facts.amount)} stablecoins.`,
   "buy-bond.confirmed": () => "Bond bought. The price was paid to the seller.",
+  "pledge-bond.confirmed": (facts) =>
+    `CCB sent to the lending pool for a loan of ${units(facts.amount)} stablecoins. The pool lends by its own rules, usually within a minute or two.`,
+  "redeem-bond.confirmed": (facts) =>
+    `${units(facts.amount)} stablecoins sent to the lending pool to take the CCB back.`,
+  "buy-from-pool.confirmed": (facts) =>
+    `${units(facts.amount)} stablecoins sent to the lending pool to buy the CCB.`,
+  "collect-from-pool.confirmed": () => "Received what the lending pool sent, or took back what it did not accept.",
   "pay.confirmed": (facts) =>
     `${units(facts.amount)} stablecoins sent to ${party(facts.target)} as a confidential payment.`,
   "claim.confirmed": () => "Incoming payments accepted.",
@@ -300,6 +373,9 @@ function settled(step) {
   const own = shape.transactions === 1 && shape.kinds?.[0] === "own";
   if (own && action === "issue-bond") return "Bond and principal were delivered in one operation.";
   if (own && action === "buy-bond") return "Bond received and price paid in a single, indivisible operation.";
+  if (["pledge-bond", "redeem-bond", "buy-from-pool"].includes(action)) {
+    return "Sent publicly. The lending pool settles its side by itself, in one indivisible operation.";
+  }
   if (shape.second === "network" && action === "accept-repayment") {
     return "Repayment received and bond handed back in a single, indivisible operation; the registry cancelled the bond a moment later.";
   }
