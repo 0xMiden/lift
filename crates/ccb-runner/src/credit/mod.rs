@@ -611,7 +611,7 @@ impl Net {
     /// Deploy a network account: its owner funds it with the fee asset in a public P2ID note,
     /// and the account's first transaction consumes that note. The node accepts this one
     /// transaction of a network account from a user. Afterwards only the network transaction
-    /// builder executes against it.
+    /// builder executes against it. A retry with the same account reuses the funding note.
     pub async fn deploy_network_account(
         &mut self,
         label: &str,
@@ -620,17 +620,18 @@ impl Net {
     ) -> Result<AccountId> {
         let id = account.id();
         let mut deployer = self.network_account(label, account).await?;
-        let funding = p2id(
-            owner.id,
-            id,
-            FungibleAsset::new(self.fee_faucet, FAUCET_FEES)?,
-            NoteType::Public,
-        )?;
-        let request = send_request(std::slice::from_ref(&funding), owner.id, &[])?;
-        self.submit(&format!("fund-{label}"), owner, request)
+        let (operation, funding) = deployment_funding(owner.id, id, self.fee_faucet)?;
+        let funding = self
+            .post_loan_note(&format!("fund-{label}"), operation, owner, &funding)
             .await?;
-        self.claim(&format!("deploy-{label}"), &mut deployer, &[funding])
-            .await?;
+        self.take_credit_note(
+            &format!("deploy-{label}"),
+            operation,
+            &mut deployer,
+            &funding,
+            &[],
+        )
+        .await?;
         let deployed = self
             .rpc()
             .get_account_details(id)
@@ -1100,14 +1101,51 @@ pub(crate) fn p2id(
     asset: FungibleAsset,
     note_type: NoteType,
 ) -> Result<Note> {
+    p2id_with_serial(sender, target, asset, note_type, rand::random())
+}
+
+fn p2id_with_serial(
+    sender: AccountId,
+    target: AccountId,
+    asset: FungibleAsset,
+    note_type: NoteType,
+    serial: Word,
+) -> Result<Note> {
     Ok(P2idNote::builder()
         .sender(sender)
         .target(target)
         .asset(asset)
         .note_type(note_type)
-        .serial_number(rand::random())
+        .serial_number(serial)
         .build()?
         .into())
+}
+
+fn deployment_funding(
+    owner: AccountId,
+    account: AccountId,
+    fee_faucet: AccountId,
+) -> Result<(Word, Note)> {
+    use miden_protocol::Hasher;
+
+    let domain = Hasher::hash(b"drex::network-account-deployment");
+    let id = Word::from([
+        account.prefix().as_felt(),
+        account.suffix(),
+        Felt::ZERO,
+        Felt::ZERO,
+    ]);
+    let operation = Hasher::hash_double_word(&[domain, id]);
+    let serial = Hasher::hash_double_word(&[domain, operation]);
+    // The deployer submits the first transaction itself, so the note needs no network target.
+    let note = p2id_with_serial(
+        owner,
+        account,
+        FungibleAsset::new(fee_faucet, FAUCET_FEES)?,
+        NoteType::Public,
+        serial,
+    )?;
+    Ok((operation, note))
 }
 
 /// Public faucets whose state a transaction reads.
@@ -1257,5 +1295,117 @@ pub(crate) fn check<T: PartialEq + std::fmt::Debug>(
         "{what}: expected {expected:?}, found {actual:?}"
     );
     println!("check  {what}: {actual:?}");
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn retry_reuses_original_deployment_funding() -> Result<()> {
+    use drex_credit::pool::{PoolTerms, create_pool};
+    use drex_participant::wallet::decode_transaction;
+    use miden_protocol::{
+        note::PartialNote,
+        testing::account_id::{ACCOUNT_ID_FEE_FAUCET, ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET},
+    };
+    use miden_standards::tx_script::SendNotesTransactionScript;
+    use miden_testing::{Auth, MockChain};
+
+    let dir = tempfile::tempdir()?;
+    let pool_file = dir.path().join("pool.mac");
+    let fee_faucet = AccountId::try_from(ACCOUNT_ID_FEE_FAUCET)?;
+    let fee_id = AssetId::new_fungible(fee_faucet);
+    let terms = PoolTerms {
+        stablecoin_faucet_id: fee_faucet,
+        collateral_faucet_id: AccountId::try_from(ACCOUNT_ID_PUBLIC_NON_FUNGIBLE_FAUCET)?,
+        term: 20,
+        fee: 100,
+        max_loan: 1000,
+    };
+    let pool = create_pool([1; 32], terms, fee_faucet)?;
+    let mut builder = MockChain::builder();
+    let distributor = builder.add_existing_wallet_with_assets(
+        Auth::IncrNonce,
+        [FungibleAsset::new(fee_faucet, 2 * FAUCET_FEES)?.into()],
+    )?;
+    let mut chain = builder.build()?;
+    let journal_keys = |operation, pool| {
+        (
+            Net::loan_stage(distributor.id(), operation, "fund-pool"),
+            Net::loan_stage(pool, operation, "deploy-pool"),
+        )
+    };
+    let (operation, funding) = deployment_funding(distributor.id(), pool.id(), fee_faucet)?;
+    let keys = journal_keys(operation, pool.id());
+    assert_ne!(keys.0, keys.1);
+    assert!(funding.metadata().is_public());
+    assert!(funding.attachments().is_empty());
+
+    save(&pool_file, &AccountFile::new(pool, vec![]).to_bytes())?;
+    let send = SendNotesTransactionScript::new(
+        &distributor.code_interface(),
+        &[PartialNote::from(funding.clone())],
+    )?;
+    let sent = chain
+        .build_transaction(distributor.id())
+        .send_notes_script(&send)
+        .expected_output_note(RawOutputNote::Full(funding.clone()))
+        .build()?
+        .execute()
+        .await?;
+    let sent = TransactionResult::new(sent, vec![]);
+    let journal_path = |stage: &str| dir.path().join(format!("{stage}.transaction"));
+    save(&journal_path(&keys.0), &encode_transaction(&sent))?;
+    chain.add_pending_executed_transaction(sent.executed_transaction())?;
+    chain.prove_next_block()?;
+    assert!(chain.is_note_committed(&funding.id()));
+    assert!(chain.is_note_unspent(&funding.nullifier()));
+    assert!(!journal_path(&keys.1).try_exists()?);
+
+    // Restart between the committed send and the claim, using the saved account and journal.
+    let pool = AccountFile::read(&pool_file)?.account().clone();
+    let (operation, retry) = deployment_funding(distributor.id(), pool.id(), fee_faucet)?;
+    let retry_keys = journal_keys(operation, pool.id());
+    assert_eq!(retry.id(), funding.id());
+    assert_eq!(retry_keys, keys);
+    let replay = decode_transaction(&std::fs::read(journal_path(&retry_keys.0))?)?;
+    assert_eq!(replay.id(), sent.id());
+    let original = sealed_by(&retry, &replay)?;
+    assert_eq!(original.id(), funding.id());
+    let claimed = chain
+        .build_transaction(pool.clone())
+        .authenticated_input_note(original.id())
+        .build()?
+        .execute()
+        .await?;
+    let claimed = TransactionResult::new(claimed, vec![]);
+    assert!(
+        claimed
+            .consumed_notes()
+            .iter()
+            .map(InputNote::id)
+            .eq([funding.id()])
+    );
+    save(&journal_path(&retry_keys.1), &encode_transaction(&claimed))?;
+    chain.add_pending_executed_transaction(claimed.executed_transaction())?;
+    chain.prove_next_block()?;
+    assert!(chain.is_note_consumed(&original.nullifier()));
+
+    let distributor = chain.committed_account(distributor.id())?;
+    assert_eq!(
+        distributor.vault().get_balance(fee_id)?.as_u64(),
+        FAUCET_FEES
+    );
+    let deployed = chain.committed_account(pool.id())?;
+    assert!(deployed.is_public());
+    assert_eq!(deployed.nonce(), Felt::ONE);
+    assert_eq!(deployed.vault().get_balance(fee_id)?.as_u64(), FAUCET_FEES);
+
+    let other = create_pool([2; 32], terms, fee_faucet)?;
+    let (operation, other_funding) = deployment_funding(distributor.id(), other.id(), fee_faucet)?;
+    let other_keys = journal_keys(operation, other.id());
+    assert_ne!(other_funding.serial_num(), funding.serial_num());
+    assert_ne!(other_funding.id(), funding.id());
+    assert_ne!(other_keys.0, keys.0);
+    assert_ne!(other_keys.1, keys.1);
     Ok(())
 }
