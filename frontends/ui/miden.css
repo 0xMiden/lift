@@ -910,19 +910,12 @@
   font-weight: 500;
 }
 
-/* Headings in Miden Sans, the Miden title face. Only the Medium exists. */
-@font-face {
-  font-family: "Miden Sans";
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-  src: url("./assets/MidenSans-Medium.otf") format("opentype");
-}
+/* Headings in the medium weight. The Miden title face is not in this repository: its licence
+   does not allow publishing the file. */
 .desk h1,
 .desk h2,
 .desk h3,
 .desk .hero-label {
-  font-family: "Miden Sans", "Inter Variable", Inter, Arial, sans-serif;
   font-weight: 500;
 }
 .desk .page-heading h1 {
@@ -937,7 +930,6 @@
   letter-spacing: 0;
 }
 .desk .empty h3 {
-  font-family: inherit;
   font-weight: 500;
 }
 
@@ -1040,7 +1032,7 @@
   }
 }
 
-/* Miden Sans has one weight: no heading asks for a bolder one, which the browser would fake */
+/* Headings keep one weight */
 .desk .page-heading h1,
 .desk .account h2,
 .desk .hero-label,
@@ -1049,27 +1041,6 @@
 .desk .record h3 {
   font-weight: 500;
   font-synthesis: none;
-}
-
-/* Body text in Söhne Buch, the Miden text face. Only the Buch (regular) is licensed, so the
-   medium and semibold in this family are still Inter: add Söhne Kräftig and Halbfett here
-   when there are files for them. */
-@font-face {
-  font-family: "Desk Sans";
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-  src: url("./assets/soehne-buch.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Desk Sans";
-  font-weight: 500 900;
-  font-style: normal;
-  font-display: swap;
-  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
-}
-.desk {
-  font-family: "Desk Sans", "Inter Variable", Inter, Arial, sans-serif;
 }
 
 /* One Miden orange for the interface on every desk. ui/parties.js still gives each desk an
