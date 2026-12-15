@@ -1271,6 +1271,8 @@ impl Fund {
                             "Sale offered. Waiting for its note to confirm.",
                         )
                     }
+                } else if l.claimable && l.replacement.is_some() {
+                    ("replacement-issued", "Replacement CCB ready to claim.")
                 } else if l.claimable {
                     ("issued", "Bond ready to claim.")
                 } else if l.reclaimed {

@@ -80,6 +80,10 @@ fn rejection_messages_are_the_protocol_ones() {
         drex_credit::faucets::ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
         ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE.message()
     );
+    assert_eq!(
+        drex_credit::faucets::ERR_SEND_RESTRICTED_CCB,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED.message()
+    );
 }
 
 fn fee_faucet() -> AccountId {
@@ -1562,7 +1566,9 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     let frozen_fill = try_consume(&chain, buyer, &listing, vec![price_note.clone()], &both).await?;
     assert_transaction_executor_error!(
         frozen_fill,
-        miden_protocol::errors::MasmError::from_static_str("cannot receive a restricted CCB")
+        miden_protocol::errors::MasmError::from_static_str(
+            drex_credit::faucets::ERR_RECEIVE_RESTRICTED_CCB
+        )
     );
     assert_eq!(ledger(&chain, &notes)?, before_purchase);
     assert_eq!(

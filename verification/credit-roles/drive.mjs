@@ -728,6 +728,10 @@ for (const stage of stages) {
     await until("creditor", "previous token retired", (v) => mine(v).bondGeneration === 1 && !mine(v).holdsBond && !mine(v).repaymentSeen);
     await refused("creditor", "accept-repayment", id, "does not hold");
     await until("investor", "replacement available to claim", (v) => mine(v)?.bondClaimable);
+    const delivery = mine(await until("originator", "the private replacement delivery",
+      (v) => mine(v)?.statusCode === "replacement-issued"));
+    check("only the replacement is pending for the receiving fund", [delivery.bond.toRole, delivery.bond.toAccount],
+      ["investor", (await view("investor")).account]);
     check("no borrower in the replacement delivery", mine(await view("investor")).repaymentSender ?? null, null);
     await fundsBlind("seizure before the new payment");
     await until("borrower", "an outstanding payment for the superseded CCB", (v) => mine(v).reclaimAt != null);
@@ -737,7 +741,8 @@ for (const stage of stages) {
     const loan = await latestLoan();
     const id = { loan: loan.id };
     const mine = (v) => loanOf(v, loan.id);
-    await until("investor", "restored replacement", (v) => mine(v)?.bondClaimable);
+    const restored = await until("investor", "restored replacement", (v) => mine(v)?.bondClaimable);
+    check("the new fund is claiming a replacement", mine(restored).statusCode, "replacement-issued");
     await act("investor", "claim-bond", id);
     await bondIs(loan.id, "held", "investor");
     const [cash, old, buyer] = await Promise.all(["borrower", "creditor", "investor"].map(balance));

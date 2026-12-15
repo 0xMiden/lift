@@ -236,6 +236,7 @@ export function refusal(message) {
 const statuses = {
   originator: {
     "bond-frozen": "CCB frozen",
+    "replacement-issued": "Replacement CCB issued",
     proposed: "Awaiting borrower authorization",
     authorized: "Authorized · choose a fund",
     offered: "Offered to the fund",
@@ -269,6 +270,7 @@ const statuses = {
   },
   fund: {
     "bond-frozen": "CCB frozen · transfers and collection paused",
+    "replacement-issued": "Replacement CCB ready to claim",
     "bond-replaced": "Previous CCB cancelled",
     offered: "Offered for funding",
     reserved: "Funds reserved for issuance",
@@ -305,7 +307,7 @@ export function bondPlace(bond) {
   const from = who(bond.role);
   switch (bond.state) {
     case "awaiting-claim":
-      return ["Bond", "Ready for the fund to claim"];
+      return ["Bond", `Ready for ${bond.toRole ? who(bond.toRole) : "the fund"} to claim`];
     case "held":
       return ["Bond holder", bond.pool ? `${names.pool}, as security for a loan` : from];
     case "to-pool":
@@ -381,6 +383,7 @@ const done = {
 // The status line already says "refused", so these say why.
 const refused = {
   "account-blocked": "This account is blocked. Nothing was sent.",
+  "ccb-restricted": "SCD has frozen or replaced this CCB. Nothing was sent.",
   "exceeds-unrestricted-balance":
     "The amount is more than this account may spend, because part of its balance is frozen or confiscated. Nothing was sent.",
   other: "The network's rules did not allow it. Nothing was sent.",

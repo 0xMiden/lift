@@ -233,7 +233,7 @@ function bondPlace(bond) {
   const from = who(bond.role, bond.account);
   switch (bond.state) {
     case "awaiting-claim":
-      return ["Bond", "Ready for the fund to claim"];
+      return ["Bond", <>Ready for {bond.toRole ? who(bond.toRole, bond.toAccount) : "the fund"} to claim</>];
     case "held":
       return ["Bond holder", bond.pool ? <AccountLink value={bond.account} label={names.pool} /> : from];
     case "to-pool":
@@ -340,7 +340,7 @@ function Loan({ loan, role, submit, automatic, pool }) {
               <AccountLink value={loan.borrower} />
             </Fact>
           )}
-          {loan.creditor && <Fact label="Fund account"><AccountLink value={loan.creditor} /></Fact>}
+          {loan.creditor && <Fact label={loan.bondGeneration ? "Original fund account" : "Fund account"}><AccountLink value={loan.creditor} /></Fact>}
           {loan.repaymentSender && <Fact label="Repayment sender"><Identifier value={loan.repaymentSender} /></Fact>}
           {loan.accepted != null && <Fact label="Authorized by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
           {loan.bondStatus && <Fact label="Bond in the faucet's public record">{capitalized(loan.bondStatus)}</Fact>}

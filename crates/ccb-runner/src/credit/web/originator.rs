@@ -596,6 +596,8 @@ impl Originator {
             },
             Whereabouts::InNote(note) if note.sender == self.nft_faucet => BondView {
                 state: "awaiting-claim",
+                to_account: note.target.map(|account| account.to_hex()),
+                to_role: note.target.and_then(|account| self.role_of(account)),
                 block: Some(note.created),
                 ..BondView::default()
             },
@@ -650,6 +652,9 @@ impl Originator {
                             ("changing-hands", "Bond transfer in progress.")
                         }
                         "returning" => ("repaid", "Repayment collected."),
+                        "awaiting-claim" if l.position.generation() > 0 => {
+                            ("replacement-issued", "Replacement CCB issued.")
+                        }
                         _ => ("issued", "Bond and principal issued."),
                     }
                 } else if l.reclaimed {

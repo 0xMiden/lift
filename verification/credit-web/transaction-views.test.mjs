@@ -808,6 +808,36 @@ test("only the SCD sees the seizure destination, decision history and confirmati
   assert.ok(!scd.business.text.includes(token));
 });
 
+test("a replacement names the receiving fund without announcing a second principal", async (t) => {
+  const replacement = pooledLoan(4, {
+    stage: "issued", statusCode: "replacement-issued", status: "Replacement CCB issued.",
+    bondStatus: "issued", bondGeneration: 1, bond: {
+      state: "awaiting-claim", toRole: "investor", toAccount: "0x" + "5".repeat(30),
+    },
+  });
+  const scd = await bothViews(t, "originator", "originator", {
+    account: "0x" + "1".repeat(30), loans: [replacement], actions: [{ name: "propose-loan", available: true }],
+  });
+  for (const { text } of [scd.business, scd.advanced]) {
+    shows(text, ["Replacement CCB issued", "Ready for FIDC 2 (second fund) to claim"], "replacement");
+    assert.doesNotMatch(text, /Bond and principal (delivered|issued)/);
+  }
+  shows(scd.advanced.text, ["Original fund account"], "financing");
+});
+
+test("the fund sees why a restriction stopped a transfer already in progress", async (t) => {
+  const state = roleState("creditor", wallet());
+  state.results = [{
+    id: 8, role: "creditor", action: "accept-repayment", code: "accept-repayment.rejected",
+    outcome: "rejected", facts: { rejectionCode: "ccb-restricted" },
+    shape: { transactions: 0, rejected: 1, kinds: [] },
+  }];
+  const page = await serve(t, state, "fund");
+  const { text } = await page("/?view=business");
+  shows(text, ["SCD has frozen or replaced this CCB. Nothing was sent."], "rejected collection");
+  assert.deepEqual(offences(text), []);
+});
+
 test("a borrower distinguishes a pending payment from recovery after seizure", async (t) => {
   const borrower = await bothViews(t, "borrower", "borrower", {
     account: "0x" + "4".repeat(30), balance: 0, unclaimed: [], autoClaim: true,

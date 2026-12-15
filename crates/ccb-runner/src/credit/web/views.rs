@@ -87,7 +87,7 @@ pub(super) struct PoolDealView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BondView {
-    /// `not-issued`; `issue-note`: minted into the note the first fund fills; `held`: in an
+    /// `not-issued`; `awaiting-claim`: original or replacement awaiting its fund; `held`: in an
     /// account's vault, which is the lending pool's if `pool` is set; `in-transit`: in a payment
     /// note, private between wallets and public from the pool; `offered`: in a private swap
     /// note that whoever holds its details can take; `to-pool`: in the public note that

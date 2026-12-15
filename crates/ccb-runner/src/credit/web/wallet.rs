@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
 use drex_credit::faucets::{
-    ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
+    ERR_ACCOUNT_IS_BLOCKED, ERR_RECEIVE_RESTRICTED_CCB, ERR_SEND_RESTRICTED_CCB,
+    ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE, restricted_amounts,
 };
 use miden_protocol::{
     account::{Account, AccountId},
@@ -67,6 +68,8 @@ pub(super) fn rejection(net: &Net, label: &str, account: AccountId, error: &anyh
     let known = [
         ERR_ACCOUNT_IS_BLOCKED,
         ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+        ERR_SEND_RESTRICTED_CCB,
+        ERR_RECEIVE_RESTRICTED_CCB,
     ]
     .into_iter()
     .find(|reason| is_rejection(error, reason));

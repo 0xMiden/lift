@@ -36,6 +36,10 @@ pub const ERR_ACCOUNT_IS_BLOCKED: &str = "account is blocked";
 pub const ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE: &str =
     "transfer exceeds the balance of the account that is neither frozen nor confiscated";
 
+/// Policy errors when a restriction lands between the desk's check and execution.
+pub const ERR_SEND_RESTRICTED_CCB: &str = "output note holds a restricted token";
+pub const ERR_RECEIVE_RESTRICTED_CCB: &str = "cannot receive a restricted CCB";
+
 /// A fee policy manager that prices every note the account accepts at zero, in the chain's
 /// native fee asset.
 ///
