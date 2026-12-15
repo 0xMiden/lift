@@ -528,6 +528,13 @@ impl Backend {
         Ok(vec![])
     }
 
+    fn transferring_bond(pending: Option<&Request>, loan: Word) -> bool {
+        pending.is_some_and(|request| {
+            matches!(request.action, Action::OfferSale | Action::PledgeBond)
+                && request.loan == Some(loan)
+        })
+    }
+
     async fn receive_message(
         &mut self,
         id: Word,
@@ -539,19 +546,26 @@ impl Backend {
             self.check_message(from, &message)
                 .map_err(MessageError::Rejected)?;
             if let Message::ReserveCollection { loan } = &message
-                && self.pending.as_ref().is_some_and(|request| {
-                    matches!(request.action, Action::OfferSale | Action::PledgeBond)
-                        && request.loan == Some(*loan)
-                })
+                && Self::transferring_bond(self.pending.as_ref(), *loan)
             {
                 return Err(MessageError::Retry(anyhow::anyhow!(
-                    "reconciling bond sale"
+                    "reconciling bond transfer"
                 )));
             }
             let tip = self.net.tip().await.map_err(MessageError::Retry)?.as_u32();
-            let outbox = self
-                .apply(from, message, tip)
-                .map_err(MessageError::Rejected)?;
+            let outbox =
+                if let (Party::Originator(originator), Message::CollectionReserved { loan }) =
+                    (&self.party, &message)
+                    && !originator
+                        .collection_ready(&self.net, from, *loan)
+                        .await
+                        .map_err(MessageError::Retry)?
+                {
+                    vec![]
+                } else {
+                    self.apply(from, message, tip)
+                        .map_err(MessageError::Rejected)?
+                };
             self.processed.insert(id);
             self.stage_handoffs(&outbox);
         }
@@ -622,8 +636,18 @@ impl Backend {
                     wallet(&mut fund.wallet).await?;
                     fund.observe(net, tip).await?;
                     let faucet = net.public_account(fund.wallet.stablecoin).await.ok();
-                    let view = fund.view(faucet.as_ref()).await?;
-                    snapshot.parties.insert(role, view);
+                    // The processed request survives restarts and duplicate deliveries. Save
+                    // the reservation with its reply even when rendering the view fails.
+                    let out = fund.reserve_collections(|loan| {
+                        self.processed
+                            .contains(&Messenger::collection_request_id(loan))
+                    });
+                    let view = fund.view(faucet.as_ref()).await;
+                    if !out.is_empty() {
+                        self.stage_handoffs(&out);
+                        self.flush_outgoing()?;
+                    }
+                    snapshot.parties.insert(role, view?);
                     SyncView::at_block(tip)
                 }
                 Party::Borrower(borrower) => {
@@ -1483,5 +1507,19 @@ mod tests {
         applied?;
         assert_eq!(status, StatusCode::NO_CONTENT);
         Ok(())
+    }
+
+    #[test]
+    fn a_collection_request_waits_only_for_a_pending_transfer_of_that_bond() {
+        let id = Word::from([1u32, 2, 3, 4]);
+        for action in [Action::OfferSale, Action::PledgeBond] {
+            let request = Request {
+                loan: Some(id),
+                ..Request::new(action, Role::Creditor)
+            };
+            assert!(Backend::transferring_bond(Some(&request), id));
+            assert!(!Backend::transferring_bond(Some(&request), Word::empty()));
+        }
+        assert!(!Backend::transferring_bond(None, id));
     }
 }

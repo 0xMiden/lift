@@ -242,6 +242,28 @@ impl Loan {
         self.collection_reserved || self.repayment.is_some()
     }
 
+    fn collection_reply(&mut self, role: Role) -> Envelope {
+        self.collection_reserved = true;
+        Envelope {
+            from: role,
+            to: Role::Originator,
+            message: Message::CollectionReserved {
+                loan: self.terms.id,
+            },
+        }
+    }
+
+    // Called after the wallet sync. A sale or pledge can outlive the transfer of the
+    // bond back into this vault, including while the loan still awaits a manual claim.
+    fn reserve_if_held(
+        &mut self,
+        role: Role,
+        requested: &impl Fn(Word) -> bool,
+    ) -> Option<Envelope> {
+        (self.holds && !self.reserved_for_collection() && requested(self.terms.id))
+            .then(|| self.collection_reply(role))
+    }
+
     fn slot(&mut self, side: Side) -> &mut Option<Sent> {
         match side {
             Side::Pledge => &mut self.pledge,
@@ -360,6 +382,13 @@ impl Fund {
         }
         Ok(())
     }
+    pub fn reserve_collections(&mut self, requested: impl Fn(Word) -> bool) -> Vec<Envelope> {
+        self.loans
+            .iter_mut()
+            .filter_map(|loan| loan.reserve_if_held(self.wallet.role, &requested))
+            .collect()
+    }
+
     pub fn receive(&mut self, from: Role, message: Message, tip: u32) -> Result<Vec<Envelope>> {
         let me = self.wallet.id();
         let role = self.wallet.role;
@@ -372,18 +401,12 @@ impl Fund {
                 self.loan(loan)?.cancelled = true;
             }
             (Role::Originator, Message::ReserveCollection { loan }) => {
+                let shared = self.pool.is_none();
                 let l = self.loan(loan)?;
-                // A fund that offered the bond for sale or pledged it does not hold it and
-                // leaves collection to whoever does.
-                if !l.sale.as_ref().is_some_and(|s| s.terms.seller_id == me)
-                    && l.open(Side::Pledge).is_none()
-                {
-                    l.collection_reserved = true;
-                    return Ok(vec![Envelope {
-                        from: role,
-                        to: Role::Originator,
-                        message: Message::CollectionReserved { loan },
-                    }]);
+                // The shared desk dispatches the reply synchronously. With the pool, the
+                // split backend checkpoints this request and answers after its next sync.
+                if shared && !l.sale.as_ref().is_some_and(|s| s.terms.seller_id == me) {
+                    return Ok(vec![l.collection_reply(role)]);
                 }
             }
             (
@@ -1063,6 +1086,100 @@ mod tests {
             closed: false,
             redeems: false,
         })
+    }
+
+    #[test]
+    fn a_filled_sale_does_not_prevent_collection_after_a_pool_buyback() -> Result<()> {
+        let mut l = loan();
+        let sale = BondSale {
+            seller_id: l.terms.creditor_id,
+            buyer_id: AccountId::try_from(FUND_AND_POOL.1)?,
+            bond: l.terms.bond(),
+            stablecoin_faucet_id: l.terms.cash,
+            price: AssetAmount::from(1000u32),
+            salt: Word::from([3u32, 1, 4, 1]),
+        };
+        l.sale = Some(Sale {
+            note: Some(sale.sale_note()?),
+            terms: sale,
+            cursor: 50,
+            filled: true,
+        });
+        let id = l.terms.id;
+        let requested = |loan| loan == id;
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
+
+        l.payment = sent(&l, Side::Payment, 1, 115);
+        let p = l.payment.as_mut().unwrap();
+        (p.executed, p.received, p.closed) = (true, true, true);
+        l.holds = true;
+        let reply = l
+            .reserve_if_held(Role::Creditor, &requested)
+            .context("buyback reply")?;
+        assert!(
+            matches!(reply.message, Message::CollectionReserved { loan } if loan == l.terms.id)
+        );
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_redeemed_bond_can_be_reserved_while_the_pool_loan_awaits_manual_claim() -> Result<()> {
+        let mut l = loan();
+        l.pledge = sent(&l, Side::Pledge, 1, 115);
+        l.pledge.as_mut().unwrap().executed = true;
+        l.payment = sent(&l, Side::Payment, 2, 120);
+        let p = l.payment.as_mut().unwrap();
+        (p.executed, p.received, p.closed, p.redeems) = (true, true, true, true);
+        let id = l.terms.id;
+        let requested = |loan| loan == id;
+        l.holds = true;
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_some());
+        assert_eq!(l.pool_step(120), Some((Side::Pledge, true)));
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn collection_after_a_refused_pledge_survives_a_restart() -> Result<()> {
+        use super::super::{messages::Handoff, transport::Messenger};
+        use std::collections::BTreeSet;
+
+        // Submission has finished and the pledge is still open when the request arrives.
+        let mut l = loan();
+        l.pledge = sent(&l, Side::Pledge, 1, 115);
+        l.rounds = 1;
+        let id = l.terms.id;
+        let mut processed = BTreeSet::new();
+        let saved = serde_json::to_vec(&l)?;
+        assert!(processed.insert(Messenger::collection_request_id(id)));
+        assert!(!processed.insert(Messenger::collection_request_id(id)));
+        let saved_ids = serde_json::to_vec(&processed)?;
+        let mut l: Loan = serde_json::from_slice(&saved)?;
+        let processed: BTreeSet<String> = serde_json::from_slice(&saved_ids)?;
+        let requested = |loan| processed.contains(&Messenger::collection_request_id(loan));
+        l.pledge.as_mut().unwrap().refusal = Some("pool refused the pledge".into());
+        assert_eq!(l.pool_step(115), Some((Side::Pledge, false)));
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
+        l.pledge.as_mut().unwrap().closed = true;
+        // Claiming (automatically or manually) precedes the next confirmed observation.
+        assert!(l.reserve_if_held(Role::Creditor, &requested).is_none());
+        l.holds = true;
+        assert!(l.reserve_if_held(Role::Creditor, &|_| false).is_none());
+        let reply = l
+            .reserve_if_held(Role::Creditor, &requested)
+            .context("missing reservation after reclaim")?;
+        let saved = serde_json::to_vec(&(l, Handoff::capture(&reply)))?;
+        let (mut restored, handoff): (Loan, Handoff) = serde_json::from_slice(&saved)?;
+        assert!(
+            matches!(handoff.envelope()?.message, Message::CollectionReserved { loan } if loan == id)
+        );
+        assert!(
+            restored
+                .reserve_if_held(Role::Creditor, &requested)
+                .is_none()
+        );
+        Ok(())
     }
 
     #[test]

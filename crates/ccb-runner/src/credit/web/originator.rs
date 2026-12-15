@@ -306,6 +306,40 @@ impl Originator {
         }
         Ok(SyncView::scanned(self.first, self.ledger.next_block(), tip))
     }
+    /// A fund can reply to an earlier request just after it regains the bond. A retry
+    /// lets refresh catch the tracker up and record the current recipient in settle.
+    pub async fn collection_ready(&self, net: &Net, from: Role, loan: Word) -> Result<bool> {
+        let Some(l) = self.loans.iter().find(|l| l.terms.id == loan) else {
+            return Ok(true); // receive reports the unknown proposal
+        };
+        let (Some(offer), Some(note)) = (l.offer, &l.repayment) else {
+            return Ok(true);
+        };
+        let unspent = Self::repayment_unspent(net, self.first, note).await?;
+        ensure!(
+            self.ledger.next_block() > net.tip().await?.as_u32(),
+            "catching up the bond tracker"
+        );
+        if unspent
+            && let Whereabouts::Held(holder) = self.ledger.whereabouts(offer.bond().to_value_word())
+            && self.role_of(holder) == Some(from)
+        {
+            ensure!(
+                l.delivered == Some(from),
+                "reconciling collection recipient"
+            );
+        }
+        Ok(unspent)
+    }
+
+    async fn repayment_unspent(net: &Net, first: u32, note: &Note) -> Result<bool> {
+        net.rpc().get_note_by_id(note.id()).await?;
+        Ok(net
+            .spent_at(note.nullifier(), first.into())
+            .await?
+            .is_none())
+    }
+
     /// Called after scanning. Unsettled sale and delivery notes have no current wallet holder.
     pub async fn settle(&mut self, net: &mut Net) -> Result<Vec<Envelope>> {
         if self.ledger.next_block() <= net.tip().await?.as_u32() {
@@ -340,12 +374,7 @@ impl Originator {
                     let role = role_of(id)?;
                     if l.delivered != Some(role) {
                         let note = l.repayment.as_ref().context("missing repayment")?;
-                        net.rpc().get_note_by_id(note.id()).await?;
-                        if net
-                            .spent_at(note.nullifier(), self.first.into())
-                            .await?
-                            .is_none()
-                        {
+                        if Self::repayment_unspent(net, self.first, note).await? {
                             out.push(Envelope {
                                 from: Role::Originator,
                                 to: role,

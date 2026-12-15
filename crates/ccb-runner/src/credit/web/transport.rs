@@ -360,9 +360,17 @@ impl Messenger {
         let message = Message::from_bytes(kind, &payload)?;
         // Retries may have a new encryption nonce. Identify the authenticated logical
         // message within this recipient's chain-specific store.
-        let mut identity = vec![message.tag(sender)];
-        identity.extend_from_slice(&payload);
-        Ok((Hasher::hash(&identity), sender, message))
+        Ok((
+            Self::received_id(message.tag(sender), &payload),
+            sender,
+            message,
+        ))
+    }
+
+    fn received_id(tag: u8, payload: &[u8]) -> Word {
+        let mut identity = vec![tag];
+        identity.extend_from_slice(payload);
+        Hasher::hash(&identity)
     }
 
     /// Keep the authenticated message, by kind, next to the role's state.
@@ -373,6 +381,13 @@ impl Messenger {
             &dir.join(format!("{}.bin", id.to_hex())),
             &message.to_bytes(),
         )
+    }
+
+    /// Look up the original authenticated request in the fund's durable processed set,
+    /// including requests acknowledged by an older backend while the bond was away.
+    pub fn collection_request_id(loan: Word) -> String {
+        let message = Message::ReserveCollection { loan };
+        Self::received_id(message.tag(Role::Originator), &message.to_bytes()).to_hex()
     }
 }
 
@@ -445,6 +460,15 @@ pub(super) mod tests {
         assert_eq!((sender, opened.kind()), (Role::Originator, "funding"));
         assert!(role(Role::Investor).open(&envelope).is_err());
         assert!(role(Role::Borrower).open(&envelope).is_err());
+
+        // A saved receipt identifies the same collection request across delivery attempts.
+        let request = Message::ReserveCollection { loan: terms.id };
+        for _ in 0..2 {
+            let sealed =
+                role(Role::Originator).seal_as(Role::Originator, Role::Creditor, &request)?;
+            let (id, _, _) = role(Role::Creditor).open(&sealed)?;
+            assert_eq!(id.to_hex(), Messenger::collection_request_id(terms.id));
+        }
 
         // the account holder cannot do so, under its own role or claiming the originator's
         for claimed in [Role::Holder, Role::Originator] {
