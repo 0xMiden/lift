@@ -5,6 +5,10 @@
 # keys, its message identity and its API token. No container mounts another role's volume. A
 # desk reaches only its own backend, on a network the two share with nobody, and presents that
 # backend's token, which it reads from a volume only the two mount.
+#
+# The lending pool is no role: it is a public network account without a key. The provisioner
+# deploys it and the issuer's bootstrap funds it. `credit-pool` serves its public state to a
+# read-only desk. It holds no wallet, no key and no message identity, and mounts no role's volume.
 
 x-credit-runner: &credit-runner
   build: {context: ., dockerfile: Dockerfile.roles, target: credit-role}
@@ -25,6 +29,8 @@ x-credit-bootstrap: &credit-bootstrap
     <<: *credit-wallet-environment
     # The roles claim their funding one after the other, because each proof needs memory.
     CREDIT_BOOTSTRAP_STAGGER_SECONDS: ${CREDIT_BOOTSTRAP_STAGGER_SECONDS:-15}
+    # What the issuer gives the lending pool to lend. Only the issuer's bootstrap reads it.
+    CREDIT_POOL_BALANCE: ${CREDIT_POOL_BALANCE:-1000}
   entrypoint:
     - sh
     - -ec
@@ -283,13 +289,55 @@ services:
     volumes:
       - credit-recovery-token:/run/credit-token:ro
 
+  # The lending pool's desk backend. It reads the pool's public state from the node and holds
+  # nothing but its own API token: no wallet, no key, no message identity. The provisioner
+  # leaves it a file of public account IDs, which it mounts read-only.
+  credit-pool:
+    <<: *credit-role
+    user: "11018:11010"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        umask 077
+        drex-credit-role pool-token --state /var/lib/lift/credit-roles/pool
+        install -m 0444 /var/lib/lift/credit-roles/pool/api.token /var/lib/lift/credit-token/pool/api.token
+        exec drex-credit-role serve-pool --rpc "$$LIFT_RPC_URL" \
+          --state /var/lib/lift/credit-roles/pool \
+          --directory /var/lib/lift/credit-enrollment/pool/pool.json
+    networks: [default, credit-desk-pool]
+    volumes:
+      - credit-pool-state:/var/lib/lift/credit-roles/pool
+      - credit-pool-token:/var/lib/lift/credit-token/pool
+      - credit-pool-enrollment:/var/lib/lift/credit-enrollment/pool:ro
+
+  credit-pool-web:
+    <<: *credit-desk
+    environment:
+      CREDIT_DESK: pool
+      PARTICIPANT_API_URL: http://credit-pool:57331
+      PARTICIPANT_API_TOKEN_FILE: /run/credit-token/api.token
+      MIDENSCAN_URL:
+      CREDIT_VIEW_DEFAULT: ${CREDIT_VIEW_DEFAULT:-}
+      CREDIT_VIEW_LOCK: ${CREDIT_VIEW_LOCK:-}
+    networks: [credit-desk-pool]
+    ports: ["127.0.0.1:${CREDIT_POOL_PORT:-3129}:3000"]
+    volumes:
+      - credit-pool-token:/run/credit-token:ro
+
   # Funds the enrolled wallets from the genesis distributor and hands every role the same
-  # directory of public contacts. It holds the distributor's key and no role's key.
+  # directory of public contacts. It also creates and deploys the lending pool, a network
+  # account without a key. It holds the distributor's key and no role's key.
   credit-provision:
     <<: *credit-runner
     user: "10001:11010"
+    environment:
+      <<: *credit-wallet-environment
+      # The most the pool lends against one bond. Fixed when the pool is created.
+      CREDIT_POOL_MAX_LOAN: ${CREDIT_POOL_MAX_LOAN:-900}
     volumes:
       - credit-provision-state:/var/lib/lift/credit-provision
+      - credit-pool-enrollment:/var/lib/lift/credit-enrollment/pool
       - credit-originator-enrollment:/var/lib/lift/credit-enrollment/originator
       - credit-creditor-enrollment:/var/lib/lift/credit-enrollment/creditor
       - credit-investor-enrollment:/var/lib/lift/credit-enrollment/investor
@@ -320,6 +368,7 @@ networks:
   credit-desk-authority:
   credit-desk-holder:
   credit-desk-recovery:
+  credit-desk-pool:
 
 volumes:
   credit-provision-state:
@@ -344,3 +393,6 @@ volumes:
   credit-recovery-state:
   credit-recovery-token:
   credit-recovery-enrollment:
+  credit-pool-state:
+  credit-pool-token:
+  credit-pool-enrollment:

@@ -3,13 +3,14 @@
 #
 # Drives every role's API with that role's own token through the protocol test's scenarios and
 # a secondary sale, restarts four backends after automatic issuance and continues the loan, and shows
-# that the backends reject messages a role may not send.
+# that the backends reject messages a role may not send. The last stage takes a bond through the
+# lending pool, whose read-only backend the driver reads with that backend's own token.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 parties="originator creditor investor borrower authority holder recovery"
 
 tokens="{"
-for role in $parties; do
+for role in $parties pool; do
     token=$("$@" exec -T "credit-$role" cat "/var/lib/lift/credit-roles/$role/api.token")
     tokens="$tokens\"$role\":\"$token\","
 done
@@ -69,5 +70,5 @@ done
 
 drive reclaim-open
 with_scd_offline reclaim-cancel
-drive reclaim-close sale confiscation private-controls
+drive reclaim-close sale confiscation private-controls pool
 echo "passed: all stages"

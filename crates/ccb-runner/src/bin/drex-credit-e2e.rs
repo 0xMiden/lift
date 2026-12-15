@@ -42,6 +42,8 @@ enum Run {
     BondTracking,
     /// A bond pledged to a lending pool and sold after the fund defaults.
     Collateral,
+    /// A bond pledged to a lending pool that is a network account whose rules are its code.
+    Pool,
     /// All credit scenarios.
     All,
 }
@@ -56,6 +58,7 @@ async fn main() -> Result<()> {
         Run::Tracking => &[Scenario::Tracking],
         Run::BondTracking => &[Scenario::BondTracking],
         Run::Collateral => &[Scenario::Collateral],
+        Run::Pool => &[Scenario::Pool],
         Run::All => &Scenario::ALL,
     };
     credit::run(

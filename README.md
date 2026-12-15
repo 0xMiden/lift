@@ -1,6 +1,6 @@
 # LIFT · Credit issuance
 
-The borrower authorizes the loan on-chain, the fund reserves the principal, and SCD signs one transaction to deliver the bond and pay the borrower. Start the seven isolated role desks and the shared demo in the `lift-credit-v2` Compose project.
+The borrower authorizes the loan on-chain, the fund reserves the principal, and SCD signs one transaction to deliver the bond and pay the borrower. Start the seven isolated role desks, the lending pool's desk and the shared demo in the `lift-credit-v2` Compose project.
 
 ```sh
 ./scripts/credit-v2 build-node    # once for this protocol revision
@@ -17,7 +17,7 @@ There are three kinds of tests.
 
 - **In-process tests** run the notes and the faucets on Miden's in-process chain. They need no network. [Tests](crates/credit/tests)
 - **Network scenarios** run the same flows as proven transactions against the local test network. [Runner](crates/ccb-runner/src/credit)
-- **Role tests** drive the seven role backends through their own APIs. [Drivers](verification/credit-roles)
+- **Role tests** drive the seven role backends through their own APIs and read the lending pool's public state. [Drivers](verification/credit-roles)
 
 ```sh
 git submodule update --init deps/protocol
@@ -25,7 +25,7 @@ git submodule update --init deps/protocol
 cargo +1.99.1 test --locked -p drex-credit    # in-process tests
 
 ./scripts/credit-v2 build-node                # once for this protocol revision
-./scripts/credit-v2 credit-e2e                # all six network scenarios
+./scripts/credit-v2 credit-e2e                # all seven network scenarios
 ./scripts/credit-v2 credit-roles-up
 ./scripts/credit-v2 credit-roles-check
 ./scripts/credit-v2 credit-roles-verify
@@ -34,13 +34,13 @@ cargo +1.99.1 test --locked -p drex-credit    # in-process tests
 | Deliverable | In-process tests | Network scenarios (`CREDIT_SCENARIO`) | Role tests |
 | --- | --- | --- | --- |
 | D8, atomic delivery versus payment | `flow.rs`: `signed_scd_issues_the_fund_bond_and_the_exact_private_principal`, `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing` | `bond`: missing and mismatched inputs, exact payout, duplicate issuance. `escrow-reclaim`. `bond-tracking`: an underfunded purchase and a second purchase are refused | `credit-roles-verify`: automatic issuance, duplicate issuance refused after a restart, cancellation and escrow reclaim |
-| D8, composability | `composability.rs`: `a_bond_is_pledged_redeemed_and_liquidated`, `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`, `the_pool_releases_a_bond_only_by_its_rules`, `only_listed_accounts_take_the_bond` | `collateral`: a bond pledged to a lending pool and sold after the deadline | None |
+| D8, composability | `composability.rs`: `a_bond_is_pledged_redeemed_and_liquidated`, `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`, `the_pool_releases_a_bond_only_by_its_rules`, `only_listed_accounts_take_the_bond` | `collateral`: a bond pledged to a lending pool and sold after the deadline. `pool`: the pool as a network account without a key, with a pledge redeemed, an early purchase refused and a purchase from the deadline on | `credit-roles-verify`: stage `pool`, a pledge redeemed, two pledges the pool refuses, and a purchase by the second fund after the deadline, with the originator's and the issuer's ledgers checked at each step |
 | D9, supervision and controls | `flow.rs`: `issuer_blocks_confiscates_and_remints_through_notes`, `issuer_controls_bind_a_private_holder`, `rejection_messages_are_the_protocol_ones`, `a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers`. `tracking.rs`: `originator_tracks_private_bond_transfers`, `ledgers_match_the_wallets_and_the_supply` | `confiscation`, `tracking`, `bond-tracking` | `credit-roles-check`: keys, storage, API and desk isolation. `credit-roles-verify`: stages `confiscation` and `private-controls` |
 | D10, payment reconciliation | `flow.rs`: `credit_issuance_and_repayment_with_the_policy_stablecoin`, `sale_and_repayment_are_all_or_nothing`. `tracking.rs`: `originator_tracks_private_bond_transfers` | `bond`: a repayment is refused to an account without the bond. `bond-tracking`: repayment to the new holder after a sale, refused to the seller | `credit-roles-verify`: repayment to a second fund after a sale |
 
-The local network runs a node, three validators, a prover, the explorer and seven role backends, each of which proves its own transactions. We run Docker with 16 GB for all of them together.
+The local network runs a node, three validators, a prover, the explorer, seven role backends, each of which proves its own transactions, and the lending pool's read-only backend. We run Docker with 16 GB for all of them together.
 
-**Not built.** Blocking, freezing, confiscation and re-minting act on the stablecoin. Nothing yet freezes, forcibly transfers or redeems a single bond. The demo's bond faucet has no receive policy, so any account can receive a bond. The allowlist runs in a test only, on a copy of the faucet (`only_listed_accounts_take_the_bond`).
+**Not built.** Blocking, freezing, confiscation and re-minting act on the stablecoin. Nothing yet freezes, forcibly transfers or redeems a single bond. The demo's bond faucet has no receive policy, so any account can receive a bond. The allowlist runs in a test only, on a copy of the faucet (`only_listed_accounts_take_the_bond`). The lending pool does not value a bond: the loan terms are private, so it lends up to a fixed amount per bond whatever the bond is worth. The issuer's desk does not mint to the pool, and the single-process demo has no pool. [The lending pool](#the-lending-pool)
 
 ## Older atomic CCB demo
 
@@ -292,9 +292,9 @@ CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e
 ./scripts/credit-v2 credit-browser-walks
 ```
 
-The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
+The shared demo opens at [localhost:3210](http://localhost:3210). The seven isolated desks listen on 3221–3226 and 3228, and the lending pool's desk on 3229. Midenscan listens on 3227 and the RPC endpoint on 57494. The regular Make targets still accept the project and port variables.
 
-`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation`, `collateral` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance, a repayment refused to an account without the bond and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn, and checks that an underfunded purchase, a second purchase and a repayment to the seller are refused. The confiscation scenario freezes, blocks, confiscates and re-mints on a public holder and on a private one. The collateral scenario pledges the bond to a lending pool for a loan in one transaction, and after the deadline the pool sells the bond to a buyer, who collects the repayment.
+`CREDIT_SCENARIO` accepts `bond`, `escrow-reclaim`, `bond-tracking`, `tracking`, `confiscation`, `collateral`, `pool` and `all`. The bond runner checks missing and mismatched inputs, exact payout, duplicate issuance, a repayment refused to an account without the bond and stablecoin supply. The reclaim scenario cancels a funded request and returns the escrow to the fund. Bond tracking follows a secondary sale through repayment to the new holder and the final burn, and checks that an underfunded purchase, a second purchase and a repayment to the seller are refused. The confiscation scenario freezes, blocks, confiscates and re-mints on a public holder and on a private one. The collateral scenario pledges the bond to a lending pool for a loan in one transaction, and after the deadline the pool sells the bond to a buyer, who collects the repayment. The pool scenario deploys the pool as a public network account without a key: the fund pledges and redeems, pledges again, a buyer's payment is refused before the deadline and executed from it, and the buyer collects.
 
 ### How an authority follows accounts
 
@@ -340,6 +340,7 @@ Open each desk in its own window. A desk shows only what its role knows and can 
 | Stablecoin issuer (token authority) | `authority` | The cash leg's token authority: it sees every operation in its token and can freeze, force a transfer or redeem. | red `#a3201d` |
 | Company B (account holder) | `holder` | A holder of the stablecoin outside the loan, the subject of a freeze or a seizure. | magenta `#96226f` |
 | Recovery account (forced transfer) | `recovery` | The account a forced transfer goes to: it receives what the authority re-mints after a confiscation. | olive `#6a5f0c` |
+| Lending pool | none (`pool` as the target of the issuer's controls and as a desk, with a backend per role only) | Not a party of the CCB flow: an account without an operator that lends stablecoins against a CCB. | teal `#0a6b7c` |
 | Network (observer) | none (`network` desk of the single-process demo) | What the network and anybody watching it sees. With a backend per role it is Midenscan. | slate `#3d4b5e` |
 
 **Loan tabs.** Each desk opens on loans in progress. Repaid loans, sales, and cancelled or reclaimed loans appear under Repaid, Sold and Closed as applicable. SCD also shows Proposed and Issued. The selected tab stays open as the desk refreshes.
@@ -372,6 +373,7 @@ Business shows the proposal, authorization, funds reserved, issuance and collect
 | `collection-reserved` | Current holder → SCD | Confirmation that the fund has reserved the bond for collection |
 | `repayment` | Borrower → SCD → reserving holder | Sealed repayment and the information to return the bond |
 | `payment` | Issuer or payer → payee | Transfer details for the receiving wallet |
+| `pledge-notice` | Fund that pledges a bond → the other fund | What a buyer of the bond gets in a `sale-offer`, without a sale: the fund's offer, which holds a commitment to the borrower and not its account, and the block of the pledge |
 
 The fund’s offer, saved terms and issuance-stage cards omit the borrower’s account, mint serial and identifying transaction links. SCD tracks the bond from its initial note through encrypted transfer attachments. When repayment is ready, SCD asks the current holder to reserve its bond for collection. A fund that has already offered the bond for sale leaves collection to the buyer. A fund that reserves it can no longer sell it. Only then does SCD send that fund the repayment note, whose metadata identifies the borrower.
 
@@ -387,11 +389,13 @@ The fund’s offer, saved terms and issuance-stage cards omit the borrower’s a
 | `issue-bond` | originator | `loan` |
 | `fund-loan`, `reclaim-escrow`, `claim-bond`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |
 | `offer-sale` | a fund | `actor`, `loan`, `price` |
+| `pledge-bond` | a fund, with a backend per role | `actor`, `loan`, `amount` (default: 80% of the principal, at most the pool's cap) |
+| `redeem-bond`, `buy-from-pool`, `collect-from-pool` | a fund, with a backend per role | `actor`, `loan` |
 | `pay` | any account holder | `actor`, `amount`, `target` (without it, an account outside the demo). Refused between a fund and the borrower. |
 | `claim` | any account holder | `actor` |
 | `auto-claim`, `manual-claim` | any account holder | `actor`: whether the account consumes the notes addressed to it by itself (the default) or only when asked |
 | `mint` | authority | `target`, `amount` |
-| `block`, `unblock` | authority | `target` |
+| `block`, `unblock` | authority | `target`: a role, or `pool` |
 | `freeze`, `unfreeze`, `confiscate` | authority | `target`, `amount` |
 | `remint` | authority | `amount` (default: everything confiscated and not re-minted) |
 | `decrypt` | authority | none: every block from the first to the chain tip, and from then on every new block |
@@ -417,10 +421,10 @@ node verification/credit-web/ui.mjs http://localhost:3210 <directory for screens
 `./scripts/credit-v2 credit-roles-up` runs the same flow with one backend process and one desk per role. Each backend runs under its own user with its own private volume and holds only its own keys: its wallet, its message identity and its API token. The stablecoin authority alone holds the issuer's decryption key and the wallet that controls the stablecoin faucet. The originator alone holds the key that opens private notes carrying a bond (`bond.key`) and the wallet that controls the bond faucet. Behaviour at the desks is the same as in the single-process demo above, which stays available as `./scripts/credit-v2 credit-web-up`.
 
 ```sh
-./scripts/credit-v2 credit-roles-up       # network, enrolment, seven role desks and Midenscan
+./scripts/credit-v2 credit-roles-up       # network, enrolment, seven role desks, the pool's desk and Midenscan
 ./scripts/credit-v2 credit-roles-claim    # waits until every starting balance arrived; claims for an account that claims by hand
 ./scripts/credit-v2 credit-roles-check    # keys, storage, API and desk isolation
-./scripts/credit-v2 credit-roles-verify   # every scenario through the role APIs, with a restart and forged messages
+./scripts/credit-v2 credit-roles-verify   # every scenario through the role APIs, with a restart, forged messages and the lending pool
 ./scripts/credit-v2 credit-roles-down
 ./scripts/credit-v2 credit-roles-reset    # discard every role's wallet and state; the next up enrols fresh roles
 ```
@@ -434,8 +438,9 @@ node verification/credit-web/ui.mjs http://localhost:3210 <directory for screens
 | Stablecoin issuer (token authority) | [3225](http://localhost:3225) | `credit-authority` | 11015 |
 | Company B (account holder) | [3226](http://localhost:3226) | `credit-holder` | 11016 |
 | Recovery account (forced transfer) | [3228](http://localhost:3228) | `credit-recovery` | 11017 |
+| Lending pool (read-only) | [3229](http://localhost:3229) | `credit-pool` | 11018 |
 
-Each backend runs `drex-credit-role serve <role>`. A desk runs the `credit` app with `CREDIT_DESK` set and serves its role at the root. It uses a dedicated network and a read-only API token to reach its backend. The backends publish no host port. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs)
+Each backend runs `drex-credit-role serve <role>`. A desk runs the `credit` app with `CREDIT_DESK` set and serves its role at the root. It uses a dedicated network and a read-only API token to reach its backend. The backends publish no host port. The lending pool's backend runs `drex-credit-role serve-pool`: it is no role and holds no wallet, key or message identity. [Compose file](compose.credit-roles.yaml) · [Role backend](crates/ccb-runner/src/credit/web/role.rs) · [Pool backend](crates/ccb-runner/src/credit/web/pooldesk.rs)
 
 Account IDs at the role desks open the corresponding record in a new tab. The single-process demo's timeline and the participant frontends' transaction receipts also link to their Midenscan records. [Local Midenscan](http://explorer.localhost:3227)
 
@@ -443,15 +448,39 @@ Account IDs at the role desks open the corresponding record in a new tab. The si
 
 Each role prepares itself in a one-shot container (`drex-credit-role bootstrap <role>`): it creates its wallet, message keys and API token in its own volume and publishes its contact. A provisioner that holds the genesis distributor and no role's key funds the seven wallets in one transaction and hands every role its directory of contacts: all seven for the originator, the authority, the account holder and the recovery account, and for a fund and the borrower all but each other. The authority deploys the stablecoin faucet and mints the starting balances. SCD’s transaction account is the public NFT faucet. Its enrollment keeps both signing and bond-tracking keys at SCD. A role and the provisioner exchange files in that role's enrolment volume, which no other role and no running backend mounts. [Enrolment](crates/ccb-runner/src/credit/web/enroll.rs)
 
+The provisioner also creates the lending pool, deploys it with the distributor's fee asset and puts its account ID in every role's directory. The authority's bootstrap mints the pool's starting balance (`CREDIT_POOL_BALANCE`) to its own wallet and sends it on in a note addressed to the pool, because the network executes no minted note against the pool. `CREDIT_POOL_MAX_LOAN` is fixed when the pool is created: a different value needs `credit-roles-reset`. The pool's backend reads `pool.json`, which the provisioner leaves in a volume the backend mounts read-only: the pool, the two faucets and the two funds' accounts.
+
 ### Messages between backends
 
 A role tells another something by `POST /messages` on the recipient's backend, with the envelope the LIFT participants use: signed with the sender's Ed25519 key and encrypted to the recipient's X25519 key, under its own domain. The envelope's tag names the kind of message and the role that claims to send it, and the signature covers the chain, the tag, the recipient's key and the payload. A backend opens an envelope only if that role may send that kind to it and the signature verifies under the key enrolled for that role. It then checks that the content is about the enrolled accounts. [Transport](crates/ccb-runner/src/credit/web/transport.rs)
 
 The sender and recipient matrix is listed under **Roles and private messages**. Each recipient checks the signed sender and message kind. Receiving the same authenticated message twice leaves one business event. A **Fund loan** confirmation places the sealed escrow in the fund’s outbox. SCD verifies it against the selected fund and private offer, checks that both the borrower’s authorization and the escrow are confirmed and unspent, and issues automatically.
 
+### The lending pool
+
+The pool is a public network account. Nobody holds a key for it and nobody operates it: the network executes the notes addressed to it, and its code decides. Its terms are in its public storage and cannot change. [Pool](crates/credit/src/pool.rs) · [Rules](crates/credit/asm/collateral_pool.masm)
+
+| Term | In the demo |
+| --- | --- |
+| Collateral | CCBs of SCD's faucet only |
+| Time to redeem | 20 blocks from the reference block of the loan, about 4 minutes at 12 seconds a block |
+| Fee | 2% of the loan (200 basis points), rounded down |
+| Most it lends against one CCB | 900 (`CREDIT_POOL_MAX_LOAN`) |
+| Starting balance | 1,000 stablecoins (`CREDIT_POOL_BALANCE`) |
+
+A fund that holds a CCB chooses **Borrow against the CCB** and an amount. Its backend posts one public note with the CCB, the network executes it, and the pool takes the CCB, records the deal and pays the loan in a public note, which the fund's backend claims by itself. Until the deadline only that fund can pay the loan plus the fee and take the CCB back (**Redeem the CCB**). From the deadline on the pool sends the CCB to whoever pays that amount, and the other fund's desk offers **Buy the CCB from the pool**. The buyer then holds the CCB as after a sale and collects the borrower's repayment. The fund that pledged keeps the loan. The other fund knows the loan from a `pledge-notice`, and still learns the borrower's account only when it collects.
+
+While the pool holds a CCB, SCD's desk names the pool as its holder and asks nobody to collect: a repayment waits until a fund holds the CCB again. The stablecoin issuer's ledger has the pool like any account holder, and the issuer can block or unblock it and freeze or confiscate within its balance.
+
+A fund's backend refuses a pledge above the pool's cap or balance before it sends anything. If the pool refuses on the ledger, for example because the issuer blocked it or froze its balance, the fund's desk shows the reason and the fund's backend takes the CCB back 15 blocks after the request, about 3 minutes. A payment the pool refuses returns the same way. A desk with manual claiming shows a button for each of these steps.
+
+**What is public.** A sale between the funds is private. A pledge is not: the notes to and from the pool, the pool's balance, each deal with the account that pledged, the redemption amount and the deadline are public, and the fund's desk says so before it sends the CCB. The loan the CCB stands for and its borrower stay private.
+
+**Limits.** The pool cannot value a CCB, because the loan terms are private: the cap per CCB stands in for a valuation. A loan must fit 32 bits. A purchase sent before the deadline is not lost: the network retries it and executes it a few blocks after the deadline, so the desks offer the purchase only from the deadline on. The pool's desk reads the chain and has no actions.
+
 ### State and restarts
 
-Each isolated role keeps its own signing material, SDK store, private notes and message queues on its volume. The shared process keeps the same role state in its active run directory. A generated serial is saved before the transaction is submitted. The submission journal records the exact transaction, and restart reconciliation checks the SDK store and chain before submitting again. Envelopes enter the outbox with the role state and recipients recognize repeated delivery of the same authenticated message.
+Each isolated role keeps its own signing material, SDK store, private notes and message queues on its volume. The shared process keeps the same role state in its active run directory. A generated serial is saved before the transaction is submitted. The submission journal records the exact transaction, and restart reconciliation checks the SDK store and chain before submitting again. Envelopes enter the outbox with the role state and recipients recognize repeated delivery of the same authenticated message. A pledge or a payment to the lending pool derives its note from the fund's saved serial, a counter per loan and the saved request, so a restarted backend posts the same note and follows it on the chain.
 
 Use the fresh project launcher for this migration. Previous wallet data and open loans belong to the deployment that created them.
 
@@ -459,7 +488,7 @@ When rolling out collection reservations to existing v2 desks, update both funds
 
 ### Desks on the internet
 
-The local desks open on loopback. The v2 launcher can also serve the seven desks and Midenscan over HTTPS. On a host shared with the previous demo, give the new deployment its own hostname and free HTTP and HTTPS ports using `CREDIT_PUBLIC_HTTP_PORT` and `CREDIT_PUBLIC_HTTPS_PORT`. Keep the old URL available for its open loans. [Compose overlay](compose.credit-public.yaml)
+The local desks open on loopback. The v2 launcher can also serve the seven role desks, the pool's desk and Midenscan over HTTPS. On a host shared with the previous demo, give the new deployment its own hostname and free HTTP and HTTPS ports using `CREDIT_PUBLIC_HTTP_PORT` and `CREDIT_PUBLIC_HTTPS_PORT`. Keep the old URL available for its open loans. [Compose overlay](compose.credit-public.yaml)
 
 ```sh
 export CREDIT_PUBLIC_DOMAIN=credit-v2.example.org
@@ -470,7 +499,7 @@ export CREDIT_DESK_ENV_FILE=/path/to/credit-v2-desk.env
 ./scripts/credit-v2 credit-public-down  # restore this project's loopback desks
 ```
 
-`CREDIT_PUBLIC_DOMAIN` is the parent domain for the seven desk hostnames (listed as `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, and `recovery.`) and the `network.` hostname for Midenscan. An sslip.io hostname such as `<a-b-c-d>.sslip.io` resolves to the server's public IPv4 address `a.b.c.d`. One Caddy container terminates TLS and obtains a certificate per hostname (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact and lets Caddy fall back to ZeroSSL. `CREDIT_CADDY_OPTIONS=local_certs` uses Caddy's CA for local checks. [Caddyfile](frontends/Caddyfile.credit)
+`CREDIT_PUBLIC_DOMAIN` is the parent domain for the eight desk hostnames (listed as `originator.`, `fund.`, `investor.`, `borrower.`, `authority.`, `holder.`, `recovery.` and `pool.`) and the `network.` hostname for Midenscan. An sslip.io hostname such as `<a-b-c-d>.sslip.io` resolves to the server's public IPv4 address `a.b.c.d`. One Caddy container terminates TLS and obtains a certificate per hostname (HTTP-01 on port 80, Let's Encrypt first). `CREDIT_CADDY_OPTIONS="email you@example.org"` registers a contact and lets Caddy fall back to ZeroSSL. `CREDIT_CADDY_OPTIONS=local_certs` uses Caddy's CA for local checks. [Caddyfile](frontends/Caddyfile.credit)
 
 `CREDIT_DESK_ENV_FILE` points to a file outside the repository with these two settings.
 
@@ -491,8 +520,8 @@ CREDIT_PRESENTER_PASSWORD=...   # to take over a desk somebody holds
 
 | Reachable | Protection |
 | --- | --- |
-| Caddy on ports 80 and 443 | Port 80 handles the certificate challenge and redirects to HTTPS. Caddy serves the eight hostnames over TLS with HSTS and reaches the desks and Midenscan over dedicated networks. |
-| The seven desks, through Caddy | Sign-in, one seat per desk, an attempt limit, and a 64 KB request limit. Desk pages have `Cache-Control: no-store`. |
+| Caddy on ports 80 and 443 | Port 80 handles the certificate challenge and redirects to HTTPS. Caddy serves the nine hostnames over TLS with HSTS and reaches the desks and Midenscan over dedicated networks. |
+| The eight desks, through Caddy | Sign-in, one seat per desk, an attempt limit, and a 64 KB request limit. Desk pages have `Cache-Control: no-store`. |
 | Midenscan and its GraphQL endpoint, through Caddy | HTTP Basic authentication over HTTPS with the explorer's own password, of which Caddy holds an Argon2id hash, and a 256 KB request limit. There is no limit on wrong attempts, which is why the password is not a desk's. |
 
 Not reachable: the role backends and their tokens (a token goes from a backend to its own desk through a volume the two share and never leaves the server), the node's RPC, the provisioner, and every other service. The desks lose their host ports in this mode, so Caddy is the only container that publishes anything.
@@ -501,12 +530,13 @@ Whoever knows the desk password can take any free desk and act as that role, wit
 
 ### Verification
 
-`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
+`./scripts/credit-v2 credit-roles-check` verifies role keys, storage, API authorization and peer isolation. For the lending pool's backend it checks that it holds no wallet, key or message identity, that it answers only its own token and has no action, and that nothing it serves or keeps holds the borrower's account. It inspects raw offers, saved state and each fund’s API, and checks the fund’s offer separately from the identity disclosed to the collecting holder.
 
-`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. Its last two stages compare the authority's ledger with the wallets and token supply while exercising the account controls.
+`./scripts/credit-v2 credit-roles-verify` exercises automatic issuance when SCD restarts after funding, refusal of duplicate issuance after a second restart, cancellation while SCD is offline, escrow reclaim, and repayment to a second fund after a sale. Its last three stages compare the authority's ledger with the wallets and token supply. Two exercise the account controls and the third takes a bond through the lending pool.
 
 - `confiscation` blocks Company B's public account, confiscates part of its balance, re-mints the seized amount to the recovery account, and unblocks Company B. The driver reconciles the ledger after confiscation, after the recovery account claims the re-mint, and after Company B's final payment.
 - `private-controls` applies the same controls to the borrower's private account and adds freeze and unfreeze. The driver reconciles at the initial mint and claim, after the freeze, unfreeze and block, after the authority re-decrypts the chain, after confiscation and the recovery claim, and when the borrower claims after unblock. It also reconciles after both of the borrower's successful payments.
+- `pool` takes one bond through the lending pool four times. The first fund pledges and redeems. The issuer freezes the pool's balance and then blocks the pool: each time the pool refuses the pledge on the ledger and the fund's backend takes the bond back. The fund pledges again, the borrower repays and the repayment waits, the deadline passes, the second fund buys the bond from the pool and collects the repayment, and SCD burns the bond. The driver checks the holder SCD names at each step and reconciles the issuer's ledger, the pool included, after each ending. It waits for one deadline (20 blocks) and two refused pledges (15 blocks each).
 
 In the fresh Compose project, the shared Advanced walk restarts the shared backend after automatic issuance and checks the loan’s full message history after the burn. The browser walks allow ten minutes for each transaction to be proved, confirmed and shown on its desk. Set `CREDIT_WALK_PROOF_SECONDS` to adjust that deadline.
 
@@ -514,7 +544,7 @@ The credit view regression tests render the production frontend against local st
 
 ```sh
 npm --prefix frontends run build -w @lift/credit
-node --test verification/credit-web/transaction-views.test.mjs
+node --test verification/credit-web/transaction-views.test.mjs   # includes the lending pool at the desks
 ```
 
 With both web modes running, the browser walks exercise real loans through the Business and Advanced views. Advanced inspects the SCD issuance card, both inputs and both outputs. Business follows authorization through collection. Screenshots are saved in the project’s private `CREDIT_WALK_DIR`, which defaults to `.drex/credit-v2/roles/browser-walks` under the fresh launcher.

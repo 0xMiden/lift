@@ -160,6 +160,7 @@ impl Wallet {
             balance: Some(balance),
             restrictions: faucet.and_then(|faucet| restricted_amounts(faucet, self.id()).ok()),
             loans,
+            pool: None,
             unclaimed: unclaimed(&self.inbox, self.stablecoin),
             auto_claim: Some(self.auto_claim),
         })

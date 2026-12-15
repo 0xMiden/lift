@@ -20,8 +20,9 @@ import { proofWaitSeconds } from "../credit-web/proof-wait.mjs";
 import { offences } from "./banned-terms.mjs";
 const [base, out, layout] = process.argv.slice(2);
 const single = layout === "single";
-const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
-const desks = Object.keys(ports).filter((desk) => !(single && desk === "recovery"));
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128, pool: process.env.CREDIT_POOL_PORT || 3129 };
+// the demo that plays every party in one process has no recovery desk of its own and no lending pool
+const desks = Object.keys(ports).filter((desk) => !(single && ["recovery", "pool"].includes(desk)));
 const { send, close } = await launchChrome(`${out}/chrome-profile-business`,
   process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));

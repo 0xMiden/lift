@@ -471,3 +471,15 @@
     margin-bottom: 8px;
   }
 }
+
+/* A bond's passage through the lending pool, on a fund's loan, and the pool's terms. */
+.pool-deal {
+  margin-top: 12px;
+}
+.pool-deal .hint,
+.hint.pool-terms {
+  display: block;
+  max-width: 68ch;
+  margin: 8px 0 0;
+  line-height: 1.45;
+}

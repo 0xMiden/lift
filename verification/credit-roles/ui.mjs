@@ -247,7 +247,7 @@ if (base === "--receipt") {
   await checkReceipts();
   process.exit(0);
 }
-const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128 };
+const ports = { originator: process.env.CREDIT_ORIGINATOR_PORT || 3121, fund: process.env.CREDIT_CREDITOR_PORT || 3122, investor: process.env.CREDIT_INVESTOR_PORT || 3123, borrower: process.env.CREDIT_BORROWER_PORT || 3124, authority: process.env.CREDIT_AUTHORITY_PORT || 3125, holder: process.env.CREDIT_HOLDER_PORT || 3126, recovery: process.env.CREDIT_RECOVERY_PORT || 3128, pool: process.env.CREDIT_POOL_PORT || 3129 };
 const { send, close } = await launchChrome(`${out}/chrome-profile`,
   process.env.CREDIT_INSECURE_TLS ? ["--ignore-certificate-errors"] : []);
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -428,6 +428,8 @@ const names = {
   originator: "SCD (originator)", fund: "FIDC 1 (first fund)", investor: "FIDC 2 (second fund)",
   borrower: "Company A (borrower)", authority: "Stablecoin issuer (token authority)",
   holder: "Company B (account holder)", recovery: "Recovery account (forced transfer)",
+  // no role: an account without an operator, whose desk is read-only
+  pool: "Lending pool",
 };
 // A regular expression for text with a name in it.
 const quoted = (literal) => literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
