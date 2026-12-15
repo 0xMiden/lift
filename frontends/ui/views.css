@@ -491,22 +491,26 @@
   background: #fff3e5;
   color: #774018;
 }
-.step label.seizure-consent {
+.desk .step label.seizure-consent {
   display: flex;
   align-items: flex-start;
   gap: 9px;
   max-width: 62ch;
   font-size: 13px;
+  font-weight: 500;
   line-height: 1.5;
   color: var(--ink);
+  cursor: pointer;
 }
 .seizure-consent input {
   flex: none;
-  margin: 3px 0;
-  accent-color: var(--green);
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
+  accent-color: var(--bad);
 }
-.step:has(.seizure-consent) .primary {
-  background: #922f26;
+.desk .step:has(.seizure-consent) .primary {
+  background: var(--bad);
 }
 
 /* A bond's passage through the lending pool, on a fund's loan, and the pool's terms. */

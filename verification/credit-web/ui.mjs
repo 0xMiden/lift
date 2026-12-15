@@ -104,6 +104,14 @@ try {
   await until("the fund reserved the principal", /Principal reserved for issuance|Bond ready to claim|Bond held in this wallet/, loanText);
   await open("/originator");
   await verifyNewIssuanceCard(js, previousIssuance);
+  // The timeline belongs to this process. Check automatic issuance and receipt
+  // here, then check the loan's persisted handoffs after the optional restart.
+  await open("/network");
+  const timeline = () => js(`document.querySelector('[aria-label="Timeline"]')?.innerText ?? ""`, true);
+  const issuance = /SCD \(originator\): issues the bond and the principal/;
+  await until("timeline names SCD as issuer", issuance, timeline);
+  await until("the borrower took this loan without a click", /Company A \(borrower\): takes the loan/,
+    async () => (await timeline()).split(issuance)[0]);
   const project = process.env.CREDIT_WALK_RESTART_PROJECT;
   if (project) {
     const containers = execFileSync("docker", ["ps", "--quiet",
@@ -145,16 +153,17 @@ try {
   await shot("originator-burned");
 
   await open("/network");
-  expect("timeline lists the steps, with the parties' names", /issue.credit/.test(await text()));
-  expect("the borrower took the loan without a click", /take.loan/.test(await text()));
+  await until("timeline names the collecting fund and SCD",
+    /SCD \(originator\): burns the bond[\s\S]*FIDC 2 \(second fund\): accepts the repayment/, timeline);
   const subject = proposal.slice(0, 10) + "…" + proposal.slice(-6);
   const route = await js(`Array.from(document.querySelectorAll('[aria-label="Messages"] .activity-row'))
     .filter(row => row.querySelector(".identifier")?.textContent === ${JSON.stringify(subject)})
     .map(row => row.querySelector("h3").textContent.trim()).reverse()`);
   const scd = "SCD (originator)", borrower = "Company A (borrower)", fund = "FIDC 2 (second fund)";
   expect("the timeline retains every handoff for this loan in order", JSON.stringify(route) === JSON.stringify([
-    `${scd} → ${borrower}: terms`, `${borrower} → ${scd}: acceptance`, `${scd} → ${fund}: funding`,
-    `${fund} → ${scd}: escrow`, `${borrower} → ${scd}: repayment`, `${scd} → ${fund}: repayment`,
+    `${scd} → ${borrower}: Terms`, `${borrower} → ${scd}: Acceptance`, `${scd} → ${fund}: Funding`,
+    `${fund} → ${scd}: Escrow`, `${borrower} → ${scd}: Repayment`, `${scd} → ${fund}: Reserve collection`,
+    `${fund} → ${scd}: Collection reserved`, `${scd} → ${fund}: Repayment`,
   ]));
   const receipt = await js(`Array.from(document.querySelectorAll('[aria-label="Timeline"] a'), (link) =>
     ({ href: link.href, target: link.target, text: link.textContent.trim() })).find(({ text }) => /^0x[0-9a-f]{64}$/.test(text)) ?? null`);
