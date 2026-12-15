@@ -1,0 +1,1057 @@
+/* The Miden look of the credit desks: white page, pill controls and one orange accent. It
+   restyles the classes of style.css and views.css and changes no markup. Everything is under
+   `.desk`, so it wins over both files in any order. miden-clean.css, loaded after it, replaces
+   the grey panels of the sections here with hairline cards. */
+.desk {
+  --ink: #151515;
+  --ink-2: #4a4a4a;
+  --muted: #757575;
+  --line: #ececec;
+  --paper: #ffffff;
+  --panel: #f8f8f7;
+  --ok: #23824a;
+  --bad: #b3261e;
+  --pill-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.04);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1, "cv11" 1;
+}
+.desk button:focus-visible,
+.desk summary:focus-visible,
+.desk a:focus-visible,
+.desk input:focus-visible,
+.desk select:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.desk button:disabled {
+  opacity: 0.5;
+}
+
+/* Header */
+.desk header {
+  border-bottom: 1px solid var(--line);
+}
+.desk .band {
+  display: none;
+}
+.desk .bar {
+  max-width: none;
+  min-height: 88px;
+  padding: 16px 28px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.desk .logo {
+  height: 34px;
+  width: auto;
+}
+.desk .divider {
+  height: 28px;
+}
+.desk .desk-role {
+  display: inline-flex;
+  align-items: center;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.desk .participant {
+  font-size: 15px;
+  font-weight: 500;
+}
+.desk .view-switch {
+  height: 42px;
+  padding: 4px;
+  gap: 2px;
+  align-items: center;
+  border: 0;
+  border-radius: 21px;
+  background: var(--panel);
+  overflow: visible;
+}
+.desk .view-switch button {
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 17px;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.desk .view-switch button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--pill-shadow);
+}
+.desk .view-switch button:focus-visible {
+  outline-offset: 2px;
+}
+.desk .connection {
+  height: 42px;
+  padding: 0 16px 0 14px;
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.desk .connection i {
+  width: 9px;
+  height: 9px;
+  background: #b9b9b9;
+}
+.desk .online i {
+  background: var(--ok);
+}
+.desk .seat {
+  height: 42px;
+  padding: 0 6px 0 16px;
+  gap: 10px;
+  border-radius: 21px;
+  background: var(--panel);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.desk .seat b {
+  font-weight: 600;
+}
+
+/* Page */
+.desk main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  padding: 40px 28px;
+}
+.desk footer {
+  max-width: 1120px;
+  width: 100%;
+  padding: 0 28px 40px;
+  font-size: 13px;
+}
+.desk .page-heading {
+  margin: 0 0 12px;
+}
+.desk .page-heading h1 {
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.desk .lede {
+  max-width: 640px;
+  margin: 0 0 28px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.desk h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.desk h3 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.desk code {
+  color: var(--muted);
+}
+.desk .explorer-link {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: none;
+}
+.desk .explorer-link:hover {
+  text-decoration: underline;
+}
+
+/* Notices: a hairline box, the state carried by the icon */
+.desk .notice {
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.desk .notice svg {
+  margin-top: 2px;
+  color: var(--green);
+}
+.desk .notice b,
+.desk .notice strong,
+.desk .settled {
+  color: var(--ink);
+  font-weight: 600;
+}
+.desk .notice.running svg {
+  color: var(--ok);
+}
+.desk .notice.failed {
+  border-color: var(--bad);
+  color: var(--ink);
+}
+.desk .notice.failed svg {
+  color: var(--bad);
+}
+.desk .overview + .notice {
+  margin: 16px 0 0;
+}
+
+/* Overview: the figure and the account's details, both grey panels */
+.desk .overview {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.desk .hero,
+.desk .account {
+  border: 0;
+  border-radius: 24px;
+  background: var(--panel);
+  color: var(--ink);
+}
+.desk .hero {
+  min-height: 0;
+}
+.desk .hero-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 22px 22px 24px;
+}
+/* the engraving becomes a soft glow in the corner */
+.desk .engraving {
+  inset: -40px;
+  opacity: 1;
+  mask-image: none;
+  filter: blur(34px);
+  background:
+    radial-gradient(38% 60% at 88% 96%, rgb(var(--glow-1) / 0.62) 0, rgb(var(--glow-1) / 0) 100%),
+    radial-gradient(34% 55% at 62% 118%, rgb(var(--glow-2) / 0.55) 0, rgb(var(--glow-2) / 0) 100%),
+    radial-gradient(30% 50% at 104% 34%, rgb(var(--glow-3) / 0.36) 0, rgb(var(--glow-3) / 0) 100%);
+}
+/* One glow per desk, in the hue the desk had before. The shape is the same on all of them,
+   and everything else on the page stays in the Miden orange. */
+.desk {
+  --glow-1: 188 84 39;
+  --glow-2: 240 158 64;
+  --glow-3: 226 112 96;
+}
+.desk[data-desk="originator"],
+.desk .desks a[href^="/originator"] {
+  --glow-1: 17 98 78;
+  --glow-2: 110 190 140;
+  --glow-3: 60 150 160;
+}
+.desk[data-desk="fund"],
+.desk .desks a[href^="/fund"] {
+  --glow-1: 16 120 190;
+  --glow-2: 70 200 235;
+  --glow-3: 60 160 215;
+}
+.desk[data-desk="investor"],
+.desk .desks a[href^="/investor"] {
+  --glow-1: 104 52 200;
+  --glow-2: 150 110 245;
+  --glow-3: 185 120 240;
+}
+.desk[data-desk="borrower"],
+.desk .desks a[href^="/borrower"] {
+  --glow-1: 214 138 24;
+  --glow-2: 246 196 72;
+  --glow-3: 236 160 60;
+}
+.desk[data-desk="authority"],
+.desk .desks a[href^="/authority"] {
+  --glow-1: 196 30 40;
+  --glow-2: 236 84 74;
+  --glow-3: 226 60 96;
+}
+.desk[data-desk="holder"],
+.desk .desks a[href^="/holder"] {
+  --glow-1: 150 34 111;
+  --glow-2: 235 130 180;
+  --glow-3: 240 150 120;
+}
+.desk[data-desk="recovery"],
+.desk .desks a[href^="/recovery"] {
+  --glow-1: 106 95 12;
+  --glow-2: 215 190 80;
+  --glow-3: 170 160 60;
+}
+.desk[data-desk="network"],
+.desk .desks a[href^="/network"] {
+  --glow-1: 61 75 94;
+  --glow-2: 140 160 190;
+  --glow-3: 110 130 150;
+}
+.desk .hero-label,
+.desk .account h2 {
+  gap: 10px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+/* an icon in a white disc */
+.desk .hero-label svg,
+.desk .account h2 svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+  color: var(--green);
+}
+.desk .amount {
+  margin: 0;
+  font-size: 56px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.desk .hero .balance-with-restrictions {
+  margin: 0;
+  align-items: baseline;
+  gap: 8px 14px;
+}
+.desk .hero-foot,
+.desk .hero .balance-restrictions {
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.desk .account {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 18px 18px;
+}
+.desk .account h2 {
+  margin: 0 4px;
+}
+.desk .account dl {
+  gap: 0;
+  padding: 4px 16px;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+}
+.desk .account dl > div {
+  padding: 12px 0;
+}
+.desk .account dl > div + div {
+  border-top: 1px solid var(--line);
+}
+.desk .account dt {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.desk .account dd {
+  font-size: 14px;
+  font-weight: 600;
+}
+.desk .account dd code,
+.desk .account dd .explorer-link {
+  font-size: 13px;
+}
+
+/* A section is a grey panel. What it holds are white cards. */
+.desk main section:not(.overview) {
+  position: relative;
+  margin-top: 16px;
+  padding: 20px 18px;
+  border-radius: 24px;
+  background: var(--panel);
+  min-width: 0;
+}
+.desk main section:not(.overview) section {
+  margin-top: 12px;
+  padding: 0;
+  background: none;
+}
+.desk .section-heading {
+  margin: 0 4px 14px;
+  min-height: 38px;
+}
+.desk .panel,
+.desk .record,
+.desk .empty,
+.desk .activity,
+.desk .tx-card,
+.desk .tx-earlier {
+  border: 0;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+}
+.desk .panel {
+  padding: 16px;
+}
+.desk .panel > p {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.desk .panel > p a,
+.desk .hint a {
+  color: var(--green);
+  font-weight: 600;
+}
+.desk .record {
+  padding: 18px 16px;
+}
+.desk .empty,
+.desk .activity-row {
+  padding: 18px 16px;
+}
+.desk .empty h3 {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.desk .tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--green);
+}
+.desk .caption,
+.desk .details dt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+}
+.desk .record-main {
+  gap: 36px;
+  margin: 18px 0 16px;
+}
+.desk .record-main strong {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.desk .record-main b {
+  font-size: 14px;
+  font-weight: 500;
+}
+.desk summary {
+  color: var(--ink);
+  font-weight: 600;
+}
+.desk .hint,
+.desk .facts,
+.desk .reconciliation,
+.desk ol.guide,
+.desk .desks p {
+  font-size: 13px;
+}
+
+/* Pills: a hairline outline, and a dot where the state is a good one */
+.desk .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.desk .pill.ready::before,
+.desk .pill.warn::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.desk .pill.warn::before {
+  background: var(--green);
+}
+.desk .pill.sealed,
+.desk .pill.tx-shape {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.desk .pill.tx-shape::before {
+  display: none;
+}
+
+/* Buttons and fields: pills */
+.desk .refresh,
+.desk .primary {
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.desk .refresh:hover {
+  background: var(--line);
+}
+.desk .primary {
+  height: 48px;
+  padding: 0 22px;
+  border-radius: 24px;
+  background: var(--green);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.desk .primary:hover {
+  background: var(--green);
+  filter: brightness(1.06);
+}
+/* on a grey panel or in the header, a quiet button is a white pill */
+.desk .seat .refresh,
+.desk .tx-replay,
+.desk main section:not(.overview) > .operation .refresh {
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+}
+.desk .seat .refresh {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: 13px;
+}
+.desk .step {
+  gap: 12px;
+}
+.desk .step label {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+}
+.desk .step input[type="number"],
+.desk .step input[type="text"],
+.desk .step input[type="password"],
+.desk .step select {
+  height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  width: 140px;
+}
+.desk .step select {
+  width: auto;
+  min-width: 140px;
+  padding: 0 14px;
+}
+.desk .step input[type="password"] {
+  width: 200px;
+}
+.desk .ledger .row-actions .step input[type="number"] {
+  width: 96px;
+}
+.desk .ledger .primary,
+.desk .ledger .refresh,
+.desk .ledger .step input,
+.desk .row-actions .primary,
+.desk .row-actions .refresh {
+  height: 40px;
+  border-radius: 20px;
+  font-size: 13.5px;
+}
+.desk .row-actions .primary {
+  padding: 0 16px;
+}
+.desk .switch-row {
+  padding-bottom: 14px;
+  color: var(--ink-2);
+}
+
+/* Tabs: a pill group at the right of the section's heading */
+.desk .tablist {
+  position: absolute;
+  top: 20px;
+  right: 18px;
+  height: 38px;
+  padding: 4px;
+  gap: 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 19px;
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+  flex-wrap: nowrap;
+}
+.desk .tablist button {
+  height: 30px;
+  padding: 0 12px;
+  gap: 7px;
+  margin: 0;
+  border: 0;
+  border-radius: 15px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.desk .tablist button[aria-selected="true"] {
+  background: var(--green);
+  color: #fff;
+}
+.desk .tablist .count,
+.desk .tablist button[aria-selected="true"] .count {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+/* Tables */
+.desk .ledger th {
+  padding: 12px 16px;
+  border-bottom: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+}
+.desk .ledger td {
+  padding: 12px 16px;
+  font-weight: 500;
+}
+.desk .ledger th:first-child,
+.desk .ledger td:first-child {
+  padding-left: 16px;
+}
+.desk .ledger tbody tr:first-child td {
+  border-top: 1px solid var(--line);
+}
+.desk .ledger tbody tr:hover td {
+  background: var(--panel);
+}
+.desk .movements .activity-row {
+  padding: 12px 16px;
+}
+
+/* The index of desks */
+.desk .desks a:hover .record {
+  box-shadow: 0 0 0 1px var(--green), var(--pill-shadow);
+}
+
+/* Transaction cards */
+.desk .tx-section {
+  margin-bottom: 0;
+}
+.desk .tx-replay {
+  top: -52px;
+  right: 4px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 19px;
+  font-size: 13px;
+}
+.desk .tx-group-top {
+  gap: 10px;
+  margin: 0 4px 12px;
+}
+.desk .tx-card {
+  grid-template-columns: minmax(0, 1fr) 28px minmax(150px, 0.75fr) 28px minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+}
+.desk .tx-card.rejected {
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--bad), var(--pill-shadow);
+}
+.desk .tx-frame rect {
+  rx: 16px;
+}
+.desk .tx-side {
+  gap: 10px;
+}
+.desk .tx-side h4 {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--green);
+}
+.desk .tx-note {
+  padding: 12px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.desk .tx-note > summary {
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.desk .tx-note.consumed {
+  background: var(--paper);
+}
+.desk .tx-note.consumed .tx-what {
+  text-decoration-color: var(--muted);
+}
+.desk .tx-note.fee {
+  padding: 0 14px;
+}
+.desk .tx-note.fee > summary {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.desk .tx-note.linked {
+  border-color: var(--green);
+  box-shadow: none;
+}
+.desk .tx-badge,
+.desk .tx-badge.private,
+.desk .tx-badge.public,
+.desk .tx-badge.network,
+.desk .tx-badge.unknown,
+.desk .tx-badge.fee {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.desk .tx-badge.private,
+.desk .tx-badge.public,
+.desk .tx-badge.network,
+.desk .tx-badge.unknown,
+.desk .tx-badge.fee {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.desk .tx-sealed {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.desk .tx-facts dt {
+  font-size: 12.5px;
+}
+.desk .tx-facts dd {
+  font-size: 13px;
+}
+.desk .tx-account {
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.desk .tx-caption {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.desk .tx-unknown,
+.desk .tx-none {
+  font-size: 13px;
+  font-style: normal;
+}
+.desk .tx-arrow {
+  width: 28px;
+}
+.desk .tx-arrow path,
+.desk .tx-connector path {
+  stroke: #c9c9c9;
+  stroke-width: 1.5;
+}
+.desk .tx-centre,
+.desk .tx-card.network .tx-centre {
+  gap: 6px;
+  padding: 18px 14px;
+  border-radius: 16px;
+  background: var(--green);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.desk .tx-card.network .tx-centre {
+  background: var(--ink);
+}
+.desk .tx-card.rejected .tx-centre {
+  background: var(--bad);
+}
+.desk .tx-kind {
+  font-size: 15px;
+  font-weight: 600;
+}
+.desk .tx-atomic {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  margin-top: 6px;
+  padding: 0 10px;
+  border-color: rgb(255 255 255 / 0.7);
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.desk .tx-connector {
+  font-size: 13px;
+}
+.desk .tx-earlier {
+  padding: 4px 14px;
+}
+.desk .tx-past > summary {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 6px;
+  gap: 10px;
+  font-size: 14px;
+}
+.desk .tx-past[open] {
+  padding-bottom: 14px;
+}
+.desk .tx-earlier .tx-card {
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+
+@media (max-width: 860px) {
+  .desk .tx-card {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .desk .bar {
+    min-height: 0;
+    padding: 12px 16px;
+  }
+  .desk main {
+    padding: 28px 16px;
+  }
+  .desk footer {
+    padding: 0 16px 28px;
+  }
+  .desk .page-heading h1 {
+    font-size: 34px;
+  }
+  .desk .overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desk .amount {
+    font-size: 44px;
+  }
+  .desk main section:not(.overview) {
+    padding: 16px 12px;
+  }
+  .desk .tablist {
+    position: static;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 0 12px;
+    overflow-x: auto;
+  }
+  .desk .tx-replay {
+    position: static;
+    margin: 0 0 8px;
+  }
+}
+
+/* identifiers take the colour of what they stand in */
+.desk .explorer-link code,
+.desk .tx-centre code,
+.desk .tx-centre .explorer-link {
+  color: inherit;
+}
+.desk main section.overview {
+  margin-top: 16px;
+}
+
+.desk .tx-past > summary .pill::before {
+  display: none;
+}
+.desk .tx-past > summary .pill {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+/* Headings in the medium weight. The Miden title face is not in this repository: its licence
+   does not allow publishing the file. */
+.desk h1,
+.desk h2,
+.desk h3,
+.desk .hero-label {
+  font-weight: 500;
+}
+.desk .page-heading h1 {
+  letter-spacing: -0.02em;
+}
+.desk h2,
+.desk .hero-label,
+.desk .account h2 {
+  letter-spacing: -0.01em;
+}
+.desk h3 {
+  letter-spacing: 0;
+}
+.desk .empty h3 {
+  font-weight: 500;
+}
+
+/* Miden + LiFT in the header */
+.desk .brand {
+  gap: 12px;
+  letter-spacing: 0;
+}
+.desk .brand-plus {
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1;
+}
+.desk .brand .logo + .brand-plus + .logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+}
+
+/* The grain over a figure card's glow, as fine noise in soft light */
+.desk .hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.22;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+/* The index of desks: a grey card per desk, with the desk's glow as a band across the top.
+   The icon sits on the band's lower edge, and the text is on the plain card below it. */
+.desk .desks {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.desk .desks a {
+  display: flex;
+}
+.desk .desks .record {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 1;
+  padding: 54px 20px 22px;
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: none;
+}
+.desk .desks .record::before,
+.desk .desks .record::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 76px;
+  z-index: -1;
+  pointer-events: none;
+}
+.desk .desks .record::before {
+  background:
+    radial-gradient(60% 120% at 85% 110%, rgb(var(--glow-1) / 0.5) 0, rgb(var(--glow-1) / 0) 100%),
+    radial-gradient(55% 110% at 40% 130%, rgb(var(--glow-2) / 0.45) 0, rgb(var(--glow-2) / 0) 100%),
+    radial-gradient(45% 90% at 105% 10%, rgb(var(--glow-3) / 0.3) 0, rgb(var(--glow-3) / 0) 100%);
+}
+.desk .desks .record::after {
+  opacity: 0.22;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+.desk .desks .record-name {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.desk .desks .tile {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  background: var(--paper);
+  box-shadow: var(--pill-shadow);
+}
+.desk .desks p {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+.desk .desks a:hover .record {
+  box-shadow: 0 0 0 1px var(--green);
+}
+@media (max-width: 1000px) {
+  .desk .desks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .desk .desks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Headings keep one weight */
+.desk .page-heading h1,
+.desk .account h2,
+.desk .hero-label,
+.desk .section-heading h2,
+.desk .tx-group-top h3,
+.desk .record h3 {
+  font-weight: 500;
+  font-synthesis: none;
+}
+
+/* One Miden orange for the interface on every desk. ui/parties.js still gives each desk an
+   accent of its own, set on `.desk` (and on each card of the index): the tab's icon uses it and
+   so does the check that eight windows can be told apart. The interface takes the orange from
+   here, one level down, and each desk keeps its own colour in the glow of its figure card. */
+.desk > *,
+.desk .desks a > * {
+  --green: #bc5427;
+  --accent-deep: #8f3d1a;
+  --accent-mid: #bc5427;
+  --accent-tint: #f8f8f7;
+  --accent-rule: #e58a5a;
+}
