@@ -762,6 +762,9 @@ for (const stage of stages) {
     ]) {
       const params = { target: "pool", ...(field === "frozen" && { amount: pool.balance }) };
       check(`${what}: the issuer's control took`, customer((await act("authority", restrict, params)).view, "pool")[field], restricted);
+      // Take the first refused pledge back by hand and let the second return automatically.
+      const manual = field === "frozen";
+      if (manual) await claiming("creditor", false);
       const before = await balance("creditor");
       await act("creditor", "pledge-bond", { ...id, amount: lent });
       await bondIs(loan.id, "to-pool", "creditor");
@@ -770,10 +773,18 @@ for (const stage of stages) {
       check(`${what}: the reason, as a code and in words`, [refusal.reasonCode, typeof refusal.reason, refusal.returnsAt > 0], [reason, "string", true]);
       const unchanged = await poolView();
       check(`${what}: the pool recorded no deal and paid nothing`, [unchanged.deals.length, unchanged.balance], [0, pool.balance]);
-      // the fund's backend takes the pledge back by itself once the pool can no longer accept it
+      if (manual) {
+        await until("creditor", "the refused pledge ready to take back",
+          (v, all) => mine(v).pool?.next === "pledge" && mine(v).actions.includes("collect-from-pool") && !all.running, stuck);
+        recorded("taking back the pledge", await act("creditor", "collect-from-pool", id), ["own"]);
+      }
       const returned = await back("creditor", stuck);
       check(`${what}: the fund holds the bond again and received no loan`, [returned.balance, mine(returned).statusCode], [before, "funded"]);
       await bondIs(loan.id, "held", "creditor");
+      if (manual) {
+        await refused("creditor", "collect-from-pool", id, "Nothing from the lending pool");
+        await claiming("creditor", true);
+      }
       check(`${what}: the issuer's control is lifted`, customer((await act("authority", release, params)).view, "pool")[field], released);
       await reconcile(what, inTransit);
     }
