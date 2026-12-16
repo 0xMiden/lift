@@ -637,13 +637,10 @@ impl Action {
             }
             (Self::OfferSale, Some(loan)) => {
                 needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                needs(loan.sale.is_none(), fund::ALREADY_LISTED)?;
                 needs(
                     !loan.collection_reserved,
                     "The bond is reserved for repayment collection.",
-                )?;
-                needs(
-                    !loan.sale.as_ref().is_some_and(|sale| sale.selling),
-                    "The fund already offered this bond.",
                 )?;
                 request.amount =
                     amount(params.price.or(Some(loan.principal)), "price", MAX_AMOUNT)?;
@@ -3868,6 +3865,43 @@ mod tests {
         assert!(!old.pool && old.deadline == 0);
         let again: Request = serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
         assert_eq!(again, block);
+    }
+
+    #[test]
+    fn a_buyer_cannot_relist_the_same_ccb_but_can_sell_a_replacement() {
+        for (buyer, generation) in [
+            (Role::Investor, 0),
+            (Role::Creditor, 1),
+            (Role::Investor, 2),
+        ] {
+            let mut snapshot = ready();
+            let params = on_loan(buyer.name());
+            snapshot.parties.get_mut(&buyer).unwrap().loans = vec![LoanView {
+                holds_bond: true,
+                bond_generation: generation,
+                sale: Some(SaleView {
+                    selling: false,
+                    filled: true,
+                    price: 121,
+                    on_chain: true,
+                    ..SaleView::default()
+                }),
+                ..loan()
+            }];
+            let view = role_json(&snapshot, buyer, false);
+            let actions = view["loans"][0]["actions"].as_array().unwrap();
+            assert!(!actions.contains(&json!("offer-sale")), "{actions:?}");
+            assert_eq!(
+                Action::OfferSale.request(&snapshot, &params).unwrap_err(),
+                "This CCB has already been offered for sale."
+            );
+
+            let next = the_loan(&mut snapshot, buyer);
+            next.bond_generation += 1;
+            next.sale = None;
+            let offer = Action::OfferSale.request(&snapshot, &params).unwrap();
+            assert_eq!(offer.round, generation + 1);
+        }
     }
 
     #[test]

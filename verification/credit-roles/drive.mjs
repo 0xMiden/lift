@@ -475,6 +475,8 @@ for (const stage of stages) {
     check("SCD waits while the sale is in flight", loanOf(await view("creditor"), loan.id).repaymentSeen, false);
     const bought = await act("investor", "buy-bond", id);
     check("investor holds the bond", loanOf(bought.view, loan.id).holdsBond, true);
+    check("the buyer cannot offer the same bond back", loanOf(bought.view, loan.id).actions.includes("offer-sale"), false);
+    await refused("investor", "offer-sale", id, "already been offered for sale");
     const held = await bondIs(loan.id, "held", "investor");
     check("originator's ledger: the bond's holder is the investor's account", held.account, (await view("investor")).account);
     // the seller finds the buyer's payment on-chain and claims it by itself

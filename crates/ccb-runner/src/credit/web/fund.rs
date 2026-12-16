@@ -25,6 +25,8 @@ use miden_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(super) const ALREADY_LISTED: &str = "This CCB has already been offered for sale.";
+
 #[derive(Deserialize, Serialize)]
 struct Sale {
     #[serde(with = "wire")]
@@ -245,6 +247,8 @@ struct Loan {
     repayment: Option<Repayment>,
     redeemed: bool,
     burned: bool,
+    /// Each token has one listing shared by the seller and buyer. Only a confirmed
+    /// replacement frees this slot, even if the buyer has already filled the swap.
     sale: Option<Sale>,
     /// This fund's open or last pledge of the bond to the lending pool, and its payment to the
     /// pool for the bond. Kept apart from `sale`: a bond bought in a sale can be pledged.
@@ -753,6 +757,9 @@ impl Fund {
         let me = self.wallet.id();
         let role = self.wallet.role;
         let l = self.loan(id)?;
+        // A restored request can reach the fund without going through the action menu.
+        ensure!(l.holds, "The fund does not hold the bond.");
+        ensure!(l.sale.is_none(), ALREADY_LISTED);
         ensure!(
             !l.reserved_for_collection(),
             "The bond is reserved for repayment collection."

@@ -362,7 +362,9 @@ if (stages.includes("ccb")) {
   const before = ["creditor", "investor"].map((role) => balance(current, role));
   await act("offer-sale", { ...investor, price: 121 });
   await waitLoan("creditor", loan.id, (l) => l?.actions.includes("buy-bond"));
-  await act("buy-bond", creditor);
+  current = await act("buy-bond", creditor);
+  check("the buyer cannot list the replacement again", mine("creditor").actions.includes("offer-sale"), false);
+  await refused("offer-sale", creditor, "already been offered for sale");
   await bondIs(loan.id, "held", "creditor");
   current = await act("claim", { actor: "investor" });
   check("the replacement seller received the price", balance(current, "investor"), before[1] + 121);

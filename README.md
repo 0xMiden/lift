@@ -404,7 +404,7 @@ The fund’s offer, saved terms and issuance-stage cards omit the borrower’s a
 | `freeze-bond`, `unfreeze-bond` | originator | `loan`, optional `decision` (next order number, starting at 1) |
 | `seize-bond` | originator | `loan`, `target` (the other fund), optional `decision` |
 | `fund-loan`, `reclaim-escrow`, `claim-bond`, `accept-repayment`, `buy-bond` | a fund | `actor` (`creditor` or `investor`), `loan` |
-| `offer-sale` | a fund | `actor`, `loan`, `price` |
+| `offer-sale` | a fund | `actor`, `loan`, `price`. Each CCB token can be listed once. A replacement gets its own listing. |
 | `pledge-bond` | a fund, with a backend per role | `actor`, `loan`, `amount` (default: 80% of the principal, at most the pool's cap) |
 | `redeem-bond`, `buy-from-pool`, `collect-from-pool` | a fund, with a backend per role | `actor`, `loan` |
 | `pay` | any account holder | `actor`, `amount`, `target` (without it, an account outside the demo). Refused between a fund and the borrower. |
