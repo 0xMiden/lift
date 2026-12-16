@@ -1451,9 +1451,9 @@ pub(super) mod tests {
             deadline: 120,
             redemption: AssetAmount::new(816)?,
         };
-        let (deal, term) = (Some(deal), 20);
-        let look = |hold, frozen, tip| Hold::observe(hold, deal, frozen, tip, term);
-        let open = |hold| Hold::open_from(hold, deal.unwrap());
+        let term = 20;
+        let look = |hold, frozen, tip| Hold::observe(hold, Some(deal), frozen, tip, term);
+        let open = |hold| Hold::open_from(hold, deal);
 
         // No freeze, or one lifted before the deadline, leaves the pool's deadline alone.
         let mut hold = look(None, false, 100);
@@ -1472,13 +1472,13 @@ pub(super) mod tests {
         assert_eq!(open(hold), None);
         hold = look(hold, true, 125);
         assert_eq!(open(hold), None);
-        assert!(!Hold::passed(hold, deal.unwrap(), 125));
+        assert!(!Hold::passed(hold, deal, 125));
         // The term runs again from the block the desk sees the freeze lifted, once.
         hold = look(hold, false, 131);
         assert_eq!(open(hold), Some(151));
-        assert!(!Hold::passed(hold, deal.unwrap(), 150));
-        assert!(Hold::passed(hold, deal.unwrap(), 151));
-        assert!(Hold::passed(None, deal.unwrap(), 120) && !Hold::passed(None, deal.unwrap(), 119));
+        assert!(!Hold::passed(hold, deal, 150));
+        assert!(Hold::passed(hold, deal, 151));
+        assert!(Hold::passed(None, deal, 120) && !Hold::passed(None, deal, 119));
         hold = look(hold, true, 140);
         hold = look(hold, false, 145);
         assert_eq!(open(hold), Some(151));
@@ -1486,13 +1486,13 @@ pub(super) mod tests {
         // It is saved with the loan, and belongs to one deal only.
         let saved: Option<Hold> = serde_json::from_value(serde_json::to_value(hold)?)?;
         assert_eq!(saved, hold);
-        let next = Some(Deal {
+        let next = Deal {
             deadline: 200,
-            ..deal.unwrap()
-        });
-        let fresh = Hold::observe(hold, next, false, 160, term);
-        assert_eq!(Hold::open_from(fresh, next.unwrap()), Some(200));
-        assert_eq!(Hold::open_from(hold, next.unwrap()), Some(200));
+            ..deal
+        };
+        let fresh = Hold::observe(hold, Some(next), false, 160, term);
+        assert_eq!(Hold::open_from(fresh, next), Some(200));
+        assert_eq!(Hold::open_from(hold, next), Some(200));
         assert_eq!(Hold::observe(hold, None, true, 160, term), None);
         Ok(())
     }
