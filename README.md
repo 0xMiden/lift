@@ -243,7 +243,7 @@ The role tests cannot run a single stage. The stages build on each other and on 
 
 ### Evidence for the LIFT review (D8 to D10)
 
-This is part 3: where to find the tests LIFT asked for. The left column quotes LIFT's Development Scope v0.6. Each row names one test, the command that runs it and what it asserts. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network). The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
+This is part 3: where to find the tests LIFT asked for. The left column quotes LIFT's Development Scope v0.6. Each row names one test and what it asserts. The command that runs it is in the list under each table, by row number. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network). The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 
 How to read the commands:
 
@@ -255,67 +255,132 @@ A failure case passes when the transaction is refused and nothing has changed. T
 
 **D8: atomic delivery versus payment**
 
-| What LIFT asked for | Test | Command | What the test asserts |
+| # | What LIFT asked for | Test | What the test asserts |
 | --- | --- | --- | --- |
-| "either all required legs settle together or none is finalized" | [`signed_scd_issues_the_fund_bond_and_the_exact_private_principal`](crates/credit/tests/flow.rs#L1048) | `cargo +1.99.1 test --locked -p drex-credit --test flow signed_scd_issues_the_fund_bond_and_the_exact_private_principal` | One transaction signed by SCD consumes the borrower's request and the fund's escrow. It creates exactly two outputs: the CCB for the fund and the exact principal for the borrower. SCD keeps no cash. |
-| The same, with the supervised stablecoin, through repayment | [`credit_issuance_and_repayment_with_the_policy_stablecoin`](crates/credit/tests/flow.rs#L797) | `cargo +1.99.1 test --locked -p drex-credit --test flow credit_issuance_and_repayment_with_the_policy_stablecoin` | Issuance, the borrower's repayment and the return of the CCB each settle in one transaction. The fund never learns the borrower's account and cannot take the principal back. |
-| The same, on the network | [`bond`](crates/ccb-runner/src/credit/bond.rs#L284) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | The proven issuance transaction is included in a block. The fund holds the CCB, the borrower holds the exact principal, and SCD's balance is unchanged. |
-| The same, through the role backends | [stage `bond-issue`](verification/credit-roles/drive.mjs#L252) | `./scripts/credit-v2 credit-roles-verify` | SCD issues once, by itself, after a restart. The transaction has the two inputs in order and two private outputs. |
-| "failure scenarios, including incomplete ... transaction bundles": a request without an escrow | [`bond`, case `single-input-issuance`](crates/ccb-runner/src/credit/bond.rs#L228) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | SCD's transaction with only the borrower's request is rejected. The request stays unspent and is used for the real issuance afterwards. |
-| An incomplete bundle: an escrow without its request | [`bond`, case `single-input-issuance`](crates/ccb-runner/src/credit/bond.rs#L232) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | SCD's transaction with only the fund's escrow is rejected. The escrow stays unspent. |
-| "inconsistent, or unrelated transaction bundles": an escrow paired with another request | [`bond`, case `mismatched-escrow`](crates/ccb-runner/src/credit/bond.rs#L269) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | The escrow of one loan together with the request of another loan is rejected. The escrow commits to its own request. |
-| A second issuance of the same CCB | [`bond`, check `replayed Issue`](crates/ccb-runner/src/credit/bond.rs#L298) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | Asking SCD to issue the same loan again returns the first transaction. No second transaction is made. |
-| A second issuance, through the role backends | [stage `bond-close`](verification/credit-roles/drive.mjs#L376) | `./scripts/credit-v2 credit-roles-verify` | After a restart of SCD's backend, a request to issue the loan again is refused. |
-| The fund reclaims its escrow when the loan is cancelled | [`escrow-reclaim`](crates/ccb-runner/src/credit/bond.rs#L189) | `CREDIT_SCENARIO=escrow-reclaim ./scripts/credit-v2 credit-e2e` | The borrower cancels a funded request. The fund takes its escrow back, and the CCB stays unissued. The role stages `reclaim-open`, `reclaim-cancel` and `reclaim-close` do the same through the backends, with SCD offline during the cancellation. |
-| "invalid bundles must fail or revert without partial settlement": a repayment offered to an account without the CCB | [`sale_and_repayment_are_all_or_nothing`, case 1](crates/credit/tests/flow.rs#L1443) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | An account with enough cash and no CCB cannot take the repayment. Nothing changes. |
-| A repayment offered to the holder of another CCB | [`sale_and_repayment_are_all_or_nothing`, case 2](crates/credit/tests/flow.rs#L1457) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | A fund that holds a different CCB of the same issuer cannot take the repayment. Nothing changes. |
-| A buyer one unit short of the price | [`sale_and_repayment_are_all_or_nothing`, underfunded buyer](crates/credit/tests/flow.rs#L1559) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | A buyer that holds the price less one unit cannot fill the sale. The CCB stays in the sale note and no cash moves. |
-| The same, on the network | [`bond-tracking`, case `underfunded-purchase`](crates/ccb-runner/src/credit/bond.rs#L425) | `CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e` | The underfunded purchase is rejected, and the CCB is still in the sale note. |
-| A second fill of a sale note | [`sale_and_repayment_are_all_or_nothing`, case 5](crates/credit/tests/flow.rs#L1626) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | A second buyer with enough cash fills the sale note that is already spent. The chain refuses the block. Nothing changes. |
-| The same, on the network | [`bond-tracking`, case `second-purchase`](crates/ccb-runner/src/credit/bond.rs#L470) | `CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e` | The node refuses the proven second purchase because the sale note is spent. |
-| A second collection of a repayment | [`sale_and_repayment_are_all_or_nothing`, case 6](crates/credit/tests/flow.rs#L1655) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | The holder cannot collect twice. It no longer holds the CCB, and the chain refuses the same collection submitted again. |
-| A seizure with a payment outstanding | [`seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder`](crates/credit/tests/flow.rs#L1767) | `cargo +1.99.1 test --locked -p drex-credit --test flow seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder` | SCD seizes a CCB while the borrower's payment for it is waiting. Neither the old fund nor an early reclaim gets that cash. The borrower takes it back and pays the holder of the replacement once. |
-| The same, through the role backends | [stages `ccb-freeze`, `ccb-seize` and `ccb-recover`](verification/credit-roles/drive.mjs#L675) | `./scripts/credit-v2 credit-roles-verify` | A freeze with a payment outstanding, a seizure, four backends restarted, the borrower's recovery of the first payment and one payment to the new holder. |
-| "an assessment of composability", with "collateralization" and "controlled liquidation" | [`a_bond_is_pledged_redeemed_and_liquidated`](crates/credit/tests/composability.rs#L1125) | `cargo +1.99.1 test --locked -p drex-credit --test composability a_bond_is_pledged_redeemed_and_liquidated` | A fund pledges two CCBs to a pool. Deposit and loan happen in one transaction. It redeems the first. It defaults on the second, the pool sells it, and the buyer collects the borrower's repayment. |
-| Composability: a pool whose rules are its code | [`the_pool_releases_a_bond_only_by_its_rules`](crates/credit/tests/composability.rs#L1419) | `cargo +1.99.1 test --locked -p drex-credit --test composability the_pool_releases_a_bond_only_by_its_rules` | The pool has no key and no operator. A CCB leaves it only by redemption or by a purchase from the deadline on, not through a script, a swap or the borrower's repayment. |
-| A pledge the pool refuses | [`an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`, refused pledges](crates/credit/tests/composability.rs#L1345) | `cargo +1.99.1 test --locked -p drex-credit --test composability an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor` | The pool refuses a loan above its limit, a loan in another currency, a loan above what it holds and collateral that is not a CCB of SCD. A pool the issuer blocked cannot lend. An unfilled pledge returns to the fund. |
-| A purchase from the pool before the deadline | [`the_pool_releases_a_bond_only_by_its_rules`, before the deadline](crates/credit/tests/composability.rs#L1543) | `cargo +1.99.1 test --locked -p drex-credit --test composability the_pool_releases_a_bond_only_by_its_rules` | Before the deadline a buyer who pays the full amount is refused, and so is the depositor one unit short. Nothing changes. |
-| The pool on the network | [`pool`](crates/ccb-runner/src/credit/pool.rs) and [`collateral`](crates/ccb-runner/src/credit/collateral.rs) | `CREDIT_SCENARIO=pool ./scripts/credit-v2 credit-e2e` and `CREDIT_SCENARIO=collateral ./scripts/credit-v2 credit-e2e` | `pool`: the pool is a network account without a key. A pledge is redeemed, an early purchase is refused, and a purchase from the deadline on succeeds. `collateral`: a CCB is pledged for a loan in one transaction and sold after the deadline. |
-| The pool, through the role backends | [stage `pool`](verification/credit-roles/drive.mjs#L768) | `./scripts/credit-v2 credit-roles-verify` | One CCB goes through four pledges. One is redeemed, the pool refuses two, and the second fund buys the CCB after the deadline. Every account is reconciled at each step. |
-| Composability under SCD's controls | [`freezing_a_bond_stops_pending_pool_deposits_and_redemptions`](crates/credit/tests/composability.rs#L1654) | `cargo +1.99.1 test --locked -p drex-credit --test composability freezing_a_bond_stops_pending_pool_deposits_and_redemptions` | A frozen CCB cannot enter the pool or leave it, even when the pledge or the redemption was already posted. |
-| Composability with a list of allowed holders | [`only_listed_accounts_take_the_bond`](crates/credit/tests/composability.rs#L1693) | `cargo +1.99.1 test --locked -p drex-credit --test composability only_listed_accounts_take_the_bond` | On a separate copy of the CCB contract with an allowlist, only listed accounts can receive a CCB. The demo does not use this. |
+| 1 | "either all required legs settle together or none is finalized" | [`flow.rs`](crates/credit/tests/flow.rs#L1048) | One transaction signed by SCD consumes the borrower's request and the fund's escrow. It creates exactly two outputs: the CCB for the fund and the exact principal for the borrower. SCD keeps no cash. |
+| 2 | The same, with the supervised stablecoin, through repayment | [`flow.rs`](crates/credit/tests/flow.rs#L797) | Issuance, the borrower's repayment and the return of the CCB each settle in one transaction. The fund never learns the borrower's account and cannot take the principal back. |
+| 3 | The same, on the network | [`bond`](crates/ccb-runner/src/credit/bond.rs#L284) | The proven issuance transaction is included in a block. The fund holds the CCB, the borrower holds the exact principal, and SCD's balance is unchanged. |
+| 4 | The same, through the role backends | [stage `bond-issue`](verification/credit-roles/drive.mjs#L252) | SCD issues once, by itself, after a restart. The transaction has the two inputs in order and two private outputs. |
+| 5 | "failure scenarios, including incomplete ... transaction bundles": a request without an escrow | [`bond`, case `single-input-issuance`](crates/ccb-runner/src/credit/bond.rs#L228) | SCD's transaction with only the borrower's request is rejected. The request stays unspent and is used for the real issuance afterwards. |
+| 6 | An incomplete bundle: an escrow without its request | [`bond`, case `single-input-issuance`](crates/ccb-runner/src/credit/bond.rs#L232) | SCD's transaction with only the fund's escrow is rejected. The escrow stays unspent. |
+| 7 | "inconsistent, or unrelated transaction bundles": an escrow paired with another request | [`bond`, case `mismatched-escrow`](crates/ccb-runner/src/credit/bond.rs#L269) | The escrow of one loan together with the request of another loan is rejected. The escrow commits to its own request. |
+| 8 | A second issuance of the same CCB | [`bond`, check `replayed Issue`](crates/ccb-runner/src/credit/bond.rs#L298) | Asking SCD to issue the same loan again returns the first transaction. No second transaction is made. |
+| 9 | A second issuance, through the role backends | [stage `bond-close`](verification/credit-roles/drive.mjs#L376) | After a restart of SCD's backend, a request to issue the loan again is refused. |
+| 10 | The fund reclaims its escrow when the loan is cancelled | [`escrow-reclaim`](crates/ccb-runner/src/credit/bond.rs#L189) | The borrower cancels a funded request. The fund takes its escrow back, and the CCB stays unissued. The role stages `reclaim-open`, `reclaim-cancel` and `reclaim-close` do the same through the backends, with SCD offline during the cancellation. |
+| 11 | "invalid bundles must fail or revert without partial settlement": a repayment offered to an account without the CCB | [`flow.rs`, case 1](crates/credit/tests/flow.rs#L1443) | An account with enough cash and no CCB cannot take the repayment. Nothing changes. |
+| 12 | A repayment offered to the holder of another CCB | [`flow.rs`, case 2](crates/credit/tests/flow.rs#L1457) | A fund that holds a different CCB of the same issuer cannot take the repayment. Nothing changes. |
+| 13 | A buyer one unit short of the price | [`flow.rs`, underfunded buyer](crates/credit/tests/flow.rs#L1559) | A buyer that holds the price less one unit cannot fill the sale. The CCB stays in the sale note and no cash moves. |
+| 14 | The same, on the network | [`bond-tracking`, case `underfunded-purchase`](crates/ccb-runner/src/credit/bond.rs#L425) | The underfunded purchase is rejected, and the CCB is still in the sale note. |
+| 15 | A second fill of a sale note | [`flow.rs`, case 5](crates/credit/tests/flow.rs#L1626) | A second buyer with enough cash fills the sale note that is already spent. The chain refuses the block. Nothing changes. |
+| 16 | The same, on the network | [`bond-tracking`, case `second-purchase`](crates/ccb-runner/src/credit/bond.rs#L470) | The node refuses the proven second purchase because the sale note is spent. |
+| 17 | A second collection of a repayment | [`flow.rs`, case 6](crates/credit/tests/flow.rs#L1655) | The holder cannot collect twice. It no longer holds the CCB, and the chain refuses the same collection submitted again. |
+| 18 | A seizure with a payment outstanding | [`flow.rs`](crates/credit/tests/flow.rs#L1767) | SCD seizes a CCB while the borrower's payment for it is waiting. Neither the old fund nor an early reclaim gets that cash. The borrower takes it back and pays the holder of the replacement once. |
+| 19 | The same, through the role backends | [stages `ccb-freeze`, `ccb-seize` and `ccb-recover`](verification/credit-roles/drive.mjs#L675) | A freeze with a payment outstanding, a seizure, four backends restarted, the borrower's recovery of the first payment and one payment to the new holder. |
+| 20 | "an assessment of composability", with "collateralization" and "controlled liquidation" | [`composability.rs`](crates/credit/tests/composability.rs#L1125) | A fund pledges two CCBs to a pool. Deposit and loan happen in one transaction. It redeems the first. It defaults on the second, the pool sells it, and the buyer collects the borrower's repayment. |
+| 21 | Composability: a pool whose rules are its code | [`composability.rs`](crates/credit/tests/composability.rs#L1419) | The pool has no key and no operator. A CCB leaves it only by redemption or by a purchase from the deadline on, not through a script, a swap or the borrower's repayment. |
+| 22 | A pledge the pool refuses | [`composability.rs`, refused pledges](crates/credit/tests/composability.rs#L1345) | The pool refuses a loan above its limit, a loan in another currency, a loan above what it holds and collateral that is not a CCB of SCD. A pool the issuer blocked cannot lend. An unfilled pledge returns to the fund. |
+| 23 | A purchase from the pool before the deadline | [`composability.rs`, before the deadline](crates/credit/tests/composability.rs#L1543) | Before the deadline a buyer who pays the full amount is refused, and so is the depositor one unit short. Nothing changes. |
+| 24 | The pool on the network | [`pool`](crates/ccb-runner/src/credit/pool.rs) and [`collateral`](crates/ccb-runner/src/credit/collateral.rs) | `pool`: the pool is a network account without a key. A pledge is redeemed, an early purchase is refused, and a purchase from the deadline on succeeds. `collateral`: a CCB is pledged for a loan in one transaction and sold after the deadline. |
+| 25 | The pool, through the role backends | [stage `pool`](verification/credit-roles/drive.mjs#L768) | One CCB goes through four pledges. One is redeemed, the pool refuses two, and the second fund buys the CCB after the deadline. Every account is reconciled at each step. |
+| 26 | Composability under SCD's controls | [`composability.rs`](crates/credit/tests/composability.rs#L1654) | A frozen CCB cannot enter the pool or leave it, even when the pledge or the redemption was already posted. |
+| 27 | Composability with a list of allowed holders | [`composability.rs`](crates/credit/tests/composability.rs#L1693) | On a separate copy of the CCB contract with an allowlist, only listed accounts can receive a CCB. The demo does not use this. |
+
+Commands, by row number:
+
+```sh
+cargo +1.99.1 test --locked -p drex-credit --test flow signed_scd_issues_the_fund_bond_and_the_exact_private_principal  # 1
+cargo +1.99.1 test --locked -p drex-credit --test flow credit_issuance_and_repayment_with_the_policy_stablecoin  # 2
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 3
+./scripts/credit-v2 credit-roles-verify  # 4
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 5
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 6
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 7
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 8
+./scripts/credit-v2 credit-roles-verify  # 9
+CREDIT_SCENARIO=escrow-reclaim ./scripts/credit-v2 credit-e2e  # 10
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 11
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 12
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 13
+CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e  # 14
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 15
+CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e  # 16
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 17
+cargo +1.99.1 test --locked -p drex-credit --test flow seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder  # 18
+./scripts/credit-v2 credit-roles-verify  # 19
+cargo +1.99.1 test --locked -p drex-credit --test composability a_bond_is_pledged_redeemed_and_liquidated  # 20
+cargo +1.99.1 test --locked -p drex-credit --test composability the_pool_releases_a_bond_only_by_its_rules  # 21
+cargo +1.99.1 test --locked -p drex-credit --test composability an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor  # 22
+cargo +1.99.1 test --locked -p drex-credit --test composability the_pool_releases_a_bond_only_by_its_rules  # 23
+CREDIT_SCENARIO=pool ./scripts/credit-v2 credit-e2e  # 24
+CREDIT_SCENARIO=collateral ./scripts/credit-v2 credit-e2e  # 24
+./scripts/credit-v2 credit-roles-verify  # 25
+cargo +1.99.1 test --locked -p drex-credit --test composability freezing_a_bond_stops_pending_pool_deposits_and_redemptions  # 26
+cargo +1.99.1 test --locked -p drex-credit --test composability only_listed_accounts_take_the_bond  # 27
+```
 
 **D9: supervision and controls**
 
-| What LIFT asked for | Test | Command | What the test asserts |
+| # | What LIFT asked for | Test | What the test asserts |
 | --- | --- | --- | --- |
-| The token authority can "query token operations and wallet balances" | [`ledgers_match_the_wallets_and_the_supply`](crates/credit/tests/tracking.rs#L699) | `cargo +1.99.1 test --locked -p drex-credit --test tracking ledgers_match_the_wallets_and_the_supply` | With its key and the public chain alone, the issuer rebuilds every account's balance. The balances match each wallet and add up to the supply. |
-| The same, on the network | [`tracking`](crates/ccb-runner/src/credit/tracking.rs) | `CREDIT_SCENARIO=tracking ./scripts/credit-v2 credit-e2e` | The issuer follows private stablecoin transfers between accounts from the blocks. |
-| The same, through the role backends | [stage `tracking`](verification/credit-roles/drive.mjs#L289) | `./scripts/credit-v2 credit-roles-verify` | The issuer decrypts nothing until asked. Then its ledger matches every wallet's own balance and the supply. |
-| "exceptional forced transfers or redemptions with detailed records" | [`issuer_blocks_confiscates_and_remints_through_notes`](crates/credit/tests/flow.rs#L348) | `cargo +1.99.1 test --locked -p drex-credit --test flow issuer_blocks_confiscates_and_remints_through_notes` | The issuer blocks a holder, confiscates part of its balance and re-issues it to a recovery account. The supply falls and returns by exactly that amount. A blocked holder cannot send, and the confiscated amount cannot be spent. |
-| The same, on the network | [`confiscation`](crates/ccb-runner/src/credit/confiscation.rs) | `CREDIT_SCENARIO=confiscation ./scripts/credit-v2 credit-e2e` | Freeze, block, confiscate and re-issue on a public holder and on a private one. |
-| The same, through the role backends | [stage `confiscation`](verification/credit-roles/drive.mjs#L505) | `./scripts/credit-v2 credit-roles-verify` | Company B is blocked, part of its balance is confiscated and re-issued to the recovery account. The issuer's ledger is reconciled after each step. |
-| "exercise freezing controls" | [`issuer_controls_bind_a_private_holder`](crates/credit/tests/flow.rs#L598) | `cargo +1.99.1 test --locked -p drex-credit --test flow issuer_controls_bind_a_private_holder` | Freeze, block and confiscation hold on an account of which the chain stores only a commitment. One unit of a frozen amount cannot be sent, and the rest can. |
-| The same, through the role backends | [stage `private-controls`](verification/credit-roles/drive.mjs#L546) | `./scripts/credit-v2 credit-roles-verify` | Freeze, unfreeze, block, confiscate and re-issue on the borrower's private account, with the ledger reconciled after each step. |
-| These powers are separate from transaction submission | [`issuer_blocks_confiscates_and_remints_through_notes`](crates/credit/tests/flow.rs#L344) | `cargo +1.99.1 test --locked -p drex-credit --test flow issuer_blocks_confiscates_and_remints_through_notes` | Each control is an instruction the issuer sends to the token contract from its own wallet. The issuer signs and submits nobody else's transaction. |
-| Separation of the roles' keys and data | [`check-isolation.sh`](verification/credit-roles/check-isolation.sh) | `./scripts/credit-v2 credit-roles-check` | Only the issuer's backend holds the key that opens stablecoin payments. Only SCD's backend holds the key that opens CCB transfers. Each backend answers only its own token, and each desk reaches only its own backend. |
-| Refusals are the protocol's own | [`rejection_messages_are_the_protocol_ones`](crates/credit/tests/flow.rs#L75) | `cargo +1.99.1 test --locked -p drex-credit --test flow rejection_messages_are_the_protocol_ones` | The messages by which the runner recognizes a refusal are the ones the protocol defines. |
-| The fund's offer hides the borrower | [`a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers`](crates/credit/tests/flow.rs#L1123) | `cargo +1.99.1 test --locked -p drex-credit --test flow a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers` | A fund can check everything it is offered without the borrower's account or the loan's private identifiers. |
-| SCD follows each CCB | [`originator_tracks_private_bond_transfers`](crates/credit/tests/tracking.rs#L246) | `cargo +1.99.1 test --locked -p drex-credit --test tracking originator_tracks_private_bond_transfers` | With its key and the public chain alone, SCD knows the holder of each CCB through private transfers. |
-| SCD freezes and seizes a single CCB | [`ccb_replacement_chain_preserves_issuance_order_and_final_restriction`](crates/credit/tests/flow.rs#L1726) and [`ccb_replacement_chain_rejects_cycles`](crates/credit/tests/flow.rs#L1749) | `cargo +1.99.1 test --locked -p drex-credit --test flow ccb_replacement_chain` | The record of replacements of a seized CCB is read in order up to the current CCB, and a record that loops is rejected. The role stages `ccb-freeze`, `ccb-seize` and `ccb-recover` exercise the controls themselves. |
+| 28 | The token authority can "query token operations and wallet balances" | [`tracking.rs`](crates/credit/tests/tracking.rs#L699) | With its key and the public chain alone, the issuer rebuilds every account's balance. The balances match each wallet and add up to the supply. |
+| 29 | The same, on the network | [`tracking`](crates/ccb-runner/src/credit/tracking.rs) | The issuer follows private stablecoin transfers between accounts from the blocks. |
+| 30 | The same, through the role backends | [stage `tracking`](verification/credit-roles/drive.mjs#L289) | The issuer decrypts nothing until asked. Then its ledger matches every wallet's own balance and the supply. |
+| 31 | "exceptional forced transfers or redemptions with detailed records" | [`flow.rs`](crates/credit/tests/flow.rs#L348) | The issuer blocks a holder, confiscates part of its balance and re-issues it to a recovery account. The supply falls and returns by exactly that amount. A blocked holder cannot send, and the confiscated amount cannot be spent. |
+| 32 | The same, on the network | [`confiscation`](crates/ccb-runner/src/credit/confiscation.rs) | Freeze, block, confiscate and re-issue on a public holder and on a private one. |
+| 33 | The same, through the role backends | [stage `confiscation`](verification/credit-roles/drive.mjs#L505) | Company B is blocked, part of its balance is confiscated and re-issued to the recovery account. The issuer's ledger is reconciled after each step. |
+| 34 | "exercise freezing controls" | [`flow.rs`](crates/credit/tests/flow.rs#L598) | Freeze, block and confiscation hold on an account of which the chain stores only a commitment. One unit of a frozen amount cannot be sent, and the rest can. |
+| 35 | The same, through the role backends | [stage `private-controls`](verification/credit-roles/drive.mjs#L546) | Freeze, unfreeze, block, confiscate and re-issue on the borrower's private account, with the ledger reconciled after each step. |
+| 36 | These powers are separate from transaction submission | [`flow.rs`](crates/credit/tests/flow.rs#L344) | Each control is an instruction the issuer sends to the token contract from its own wallet. The issuer signs and submits nobody else's transaction. |
+| 37 | Separation of the roles' keys and data | [`check-isolation.sh`](verification/credit-roles/check-isolation.sh) | Only the issuer's backend holds the key that opens stablecoin payments. Only SCD's backend holds the key that opens CCB transfers. Each backend answers only its own token, and each desk reaches only its own backend. |
+| 38 | Refusals are the protocol's own | [`flow.rs`](crates/credit/tests/flow.rs#L75) | The messages by which the runner recognizes a refusal are the ones the protocol defines. |
+| 39 | The fund's offer hides the borrower | [`flow.rs`](crates/credit/tests/flow.rs#L1123) | A fund can check everything it is offered without the borrower's account or the loan's private identifiers. |
+| 40 | SCD follows each CCB | [`tracking.rs`](crates/credit/tests/tracking.rs#L246) | With its key and the public chain alone, SCD knows the holder of each CCB through private transfers. |
+| 41 | SCD freezes and seizes a single CCB | [`flow.rs`](crates/credit/tests/flow.rs#L1726) and [`flow.rs`](crates/credit/tests/flow.rs#L1749) | The record of replacements of a seized CCB is read in order up to the current CCB, and a record that loops is rejected. The role stages `ccb-freeze`, `ccb-seize` and `ccb-recover` exercise the controls themselves. |
+
+Commands, by row number:
+
+```sh
+cargo +1.99.1 test --locked -p drex-credit --test tracking ledgers_match_the_wallets_and_the_supply  # 28
+CREDIT_SCENARIO=tracking ./scripts/credit-v2 credit-e2e  # 29
+./scripts/credit-v2 credit-roles-verify  # 30
+cargo +1.99.1 test --locked -p drex-credit --test flow issuer_blocks_confiscates_and_remints_through_notes  # 31
+CREDIT_SCENARIO=confiscation ./scripts/credit-v2 credit-e2e  # 32
+./scripts/credit-v2 credit-roles-verify  # 33
+cargo +1.99.1 test --locked -p drex-credit --test flow issuer_controls_bind_a_private_holder  # 34
+./scripts/credit-v2 credit-roles-verify  # 35
+cargo +1.99.1 test --locked -p drex-credit --test flow issuer_blocks_confiscates_and_remints_through_notes  # 36
+./scripts/credit-v2 credit-roles-check  # 37
+cargo +1.99.1 test --locked -p drex-credit --test flow rejection_messages_are_the_protocol_ones  # 38
+cargo +1.99.1 test --locked -p drex-credit --test flow a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers  # 39
+cargo +1.99.1 test --locked -p drex-credit --test tracking originator_tracks_private_bond_transfers  # 40
+cargo +1.99.1 test --locked -p drex-credit --test flow ccb_replacement_chain  # 41
+```
 
 **D10: payment reconciliation**
 
-| What LIFT asked for | Test | Command | What the test asserts |
+| # | What LIFT asked for | Test | What the test asserts |
 | --- | --- | --- | --- |
-| "a CCB ownership transfer followed by payment reconciliation" | [`sale_and_repayment_are_all_or_nothing`, the holder collects](crates/credit/tests/flow.rs#L1639) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | After a sale, the buyer collects principal and interest and returns the CCB in the same transaction. The borrower's balance and the buyer's balance match the repayment. |
-| The same, on the network | [`bond-tracking`](crates/ccb-runner/src/credit/bond.rs#L398) | `CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e` | A sale, the repayment to the new holder and the final burn, with SCD following the CCB to its burn. |
-| The same, through the role backends | [stage `sale`](verification/credit-roles/drive.mjs#L449) | `./scripts/credit-v2 credit-roles-verify` | FIDC 1 sells the CCB before repayment. SCD's ledger names FIDC 2 as the holder, and FIDC 2 collects. |
-| The payment "is attributed or routed to the CCB's current holder": refused to the seller after a sale | [`sale_and_repayment_are_all_or_nothing`, case 4](crates/credit/tests/flow.rs#L1612) | `cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing` | The fund that sold the CCB cannot take the repayment. Nothing changes. |
-| The same, on the network | [`bond-tracking`, case `repayment-to-seller`](crates/ccb-runner/src/credit/bond.rs#L452) | `CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e` | The seller's attempt to collect is rejected because it does not hold the CCB. |
-| The same, through the role backends | [stage `sale`, the seller is refused](verification/credit-roles/drive.mjs#L485) | `./scripts/credit-v2 credit-roles-verify` | FIDC 1's request to accept the repayment is refused after the sale. |
-| A repayment refused to an account without the CCB, on the network | [`bond`, case `repayment-without-bond`](crates/ccb-runner/src/credit/bond.rs#L393) | `CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e` | An account that does not hold the CCB cannot collect the repayment. |
-| The payment follows the CCB after a seizure | [`seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder`](crates/credit/tests/flow.rs#L1767) | `cargo +1.99.1 test --locked -p drex-credit --test flow seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder` | After SCD replaces a CCB, only the holder of the replacement is paid. |
+| 42 | "a CCB ownership transfer followed by payment reconciliation" | [`flow.rs`, the holder collects](crates/credit/tests/flow.rs#L1639) | After a sale, the buyer collects principal and interest and returns the CCB in the same transaction. The borrower's balance and the buyer's balance match the repayment. |
+| 43 | The same, on the network | [`bond-tracking`](crates/ccb-runner/src/credit/bond.rs#L398) | A sale, the repayment to the new holder and the final burn, with SCD following the CCB to its burn. |
+| 44 | The same, through the role backends | [stage `sale`](verification/credit-roles/drive.mjs#L449) | FIDC 1 sells the CCB before repayment. SCD's ledger names FIDC 2 as the holder, and FIDC 2 collects. |
+| 45 | The payment "is attributed or routed to the CCB's current holder": refused to the seller after a sale | [`flow.rs`, case 4](crates/credit/tests/flow.rs#L1612) | The fund that sold the CCB cannot take the repayment. Nothing changes. |
+| 46 | The same, on the network | [`bond-tracking`, case `repayment-to-seller`](crates/ccb-runner/src/credit/bond.rs#L452) | The seller's attempt to collect is rejected because it does not hold the CCB. |
+| 47 | The same, through the role backends | [stage `sale`, the seller is refused](verification/credit-roles/drive.mjs#L485) | FIDC 1's request to accept the repayment is refused after the sale. |
+| 48 | A repayment refused to an account without the CCB, on the network | [`bond`, case `repayment-without-bond`](crates/ccb-runner/src/credit/bond.rs#L393) | An account that does not hold the CCB cannot collect the repayment. |
+| 49 | The payment follows the CCB after a seizure | [`flow.rs`](crates/credit/tests/flow.rs#L1767) | After SCD replaces a CCB, only the holder of the replacement is paid. |
+
+Commands, by row number:
+
+```sh
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 42
+CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e  # 43
+./scripts/credit-v2 credit-roles-verify  # 44
+cargo +1.99.1 test --locked -p drex-credit --test flow sale_and_repayment_are_all_or_nothing  # 45
+CREDIT_SCENARIO=bond-tracking ./scripts/credit-v2 credit-e2e  # 46
+./scripts/credit-v2 credit-roles-verify  # 47
+CREDIT_SCENARIO=bond ./scripts/credit-v2 credit-e2e  # 48
+cargo +1.99.1 test --locked -p drex-credit --test flow seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder  # 49
+```
 
 ### What is not built
 
