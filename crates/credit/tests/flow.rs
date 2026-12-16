@@ -29,8 +29,8 @@ use drex_credit::payment;
 use drex_credit::sale::BondSale;
 use drex_credit::terms::{BondTerms, CreditTerms, same_contents, same_details, sealed};
 use miden_protocol::account::auth::{AuthScheme, AuthSecretKey};
-use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType};
-use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset};
+use miden_protocol::account::{Account, AccountBuilder, AccountId, AccountType, StorageMapKey};
+use miden_protocol::asset::{Asset, AssetAmount, AssetId, FungibleAsset, NonFungibleAsset};
 use miden_protocol::block::BlockNumber;
 use miden_protocol::crypto::ecdh::ecgfp5::SecretKey;
 use miden_protocol::errors::ProposedBlockError;
@@ -44,6 +44,7 @@ use miden_protocol::transaction::{ExecutedTransaction, RawOutputNote};
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::Approver;
+use miden_standards::account::faucets::NonFungibleFaucet;
 use miden_standards::account::policies::{
     TokenRestriction, TokenRestrictionManager, TokenRestrictionStorage,
 };
@@ -96,7 +97,7 @@ fn fee_asset() -> Asset {
         .into()
 }
 
-fn add_scd(builder: &mut MockChainBuilder) -> Result<(AccountId, AuthSecretKey, SecretKey)> {
+fn scd_faucet() -> Result<(Account, AuthSecretKey, SecretKey)> {
     let signing = AuthSecretKey::new_falcon512_eidos();
     let tracking = SecretKey::with_rng(&mut rand::rng());
     let mut faucet = create_scd_faucet(
@@ -106,6 +107,11 @@ fn add_scd(builder: &mut MockChainBuilder) -> Result<(AccountId, AuthSecretKey, 
     )?;
     faucet.set_nonce(1u32.into())?;
     faucet.vault_mut().add_asset(fee_asset())?;
+    Ok((faucet, signing, tracking))
+}
+
+fn add_scd(builder: &mut MockChainBuilder) -> Result<(AccountId, AuthSecretKey, SecretKey)> {
+    let (faucet, signing, tracking) = scd_faucet()?;
     let scd = faucet.id();
     builder.add_account(faucet)?;
     Ok((scd, signing, tracking))
@@ -1679,6 +1685,81 @@ async fn sale_and_repayment_are_all_or_nothing() -> Result<()> {
     assert_eq!(holders(&after.other_bond), [other]);
     assert_eq!(after.cash, before.cash);
 
+    Ok(())
+}
+
+// Populate the faucet maps directly so the reader sees a long history without executing
+// hundreds of seizures. Both registries key tokens by the first two limbs of the asset value.
+fn token_key(value: Word) -> StorageMapKey {
+    StorageMapKey::new(Word::new([value[0], value[1], Felt::ZERO, Felt::ZERO]))
+}
+
+fn replacement_chain(links: usize) -> Result<(Account, Vec<Word>)> {
+    let (mut faucet, ..) = scd_faucet()?;
+    let mut current = NonFungibleAsset::from_parts(faucet.id(), Word::from([1u32, 2, 3, 4]));
+    let mut values = vec![current.to_value_word()];
+    for _ in 0..links {
+        current = TokenRestrictionManager::replacement_token(
+            faucet.id(),
+            current.id().asset_class(),
+            Word::empty(),
+        );
+        values.push(current.to_value_word());
+    }
+    let storage = faucet.storage_mut();
+    let statuses = NonFungibleFaucet::asset_status_slot();
+    let restrictions = TokenRestrictionStorage::restrictions_slot();
+    let issued = Word::from([1u32, 0, 0, 0]);
+    let confiscated = Word::from([2u32, 0, 0, 0]);
+    for &value in &values {
+        storage.set_map_item(statuses, token_key(value), issued)?;
+    }
+    for pair in values.windows(2) {
+        let key = token_key(pair[0]);
+        storage.set_map_item(restrictions, key, confiscated)?;
+        storage.set_map_item(TokenRestrictionStorage::replacements_slot(), key, pair[1])?;
+    }
+    Ok((faucet, values))
+}
+
+#[test]
+fn ccb_replacement_chain_preserves_issuance_order_and_final_restriction() -> Result<()> {
+    let (mut faucet, values) = replacement_chain(1024)?;
+    let original = NonFungibleAsset::from_parts(faucet.id(), values[0]);
+    let (&last, previous) = values.split_last().unwrap();
+    let frozen = Word::from([1u32, 0, 0, 0]);
+    faucet.storage_mut().set_map_item(
+        TokenRestrictionStorage::restrictions_slot(),
+        token_key(last),
+        frozen,
+    )?;
+
+    let state = BondState::read(&faucet, original)?;
+    assert_eq!(state.previous, previous);
+    assert_eq!(
+        state.current,
+        NonFungibleAsset::from_parts(faucet.id(), last)
+    );
+    assert_eq!(state.status, "issued");
+    assert!(state.frozen);
+    Ok(())
+}
+
+#[test]
+fn ccb_replacement_chain_rejects_cycles() -> Result<()> {
+    let (mut faucet, values) = replacement_chain(64)?;
+    let original = NonFungibleAsset::from_parts(faucet.id(), values[0]);
+    // Redirect the last link to itself, the original or an intermediate replacement.
+    let source = token_key(values[63]);
+    for target in [values[63], values[0], values[32]] {
+        faucet.storage_mut().set_map_item(
+            TokenRestrictionStorage::replacements_slot(),
+            source,
+            target,
+        )?;
+        let error = BondState::read(&faucet, original).unwrap_err();
+        assert_eq!(error.to_string(), "cyclic CCB replacements");
+    }
     Ok(())
 }
 

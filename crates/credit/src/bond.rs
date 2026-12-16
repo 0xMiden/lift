@@ -1,6 +1,8 @@
 //! SCD's per-CCB powers. A confiscation issues a new NFT in the same transaction.
 //! The original loan and mint commitment stay unchanged throughout this chain.
 
+use std::collections::HashSet;
+
 use anyhow::{Result, ensure};
 use miden_protocol::{
     Word,
@@ -36,6 +38,7 @@ impl BondState {
         ensure!(faucet.id() == original.faucet_id(), "wrong CCB faucet");
         let mut current = original;
         let mut previous = Vec::new();
+        let mut seen = HashSet::new();
         loop {
             let value = current.to_value_word();
             let status = bond_status(faucet, value)?;
@@ -55,11 +58,12 @@ impl BondState {
                     frozen: restriction == TokenRestriction::Frozen,
                 });
             };
+            // Keep issuance order in `previous`. Allocate the cycle check only on the first link.
+            if previous.is_empty() {
+                seen.insert(value);
+            }
+            ensure!(seen.insert(replacement_value), "cyclic CCB replacements");
             previous.push(value);
-            ensure!(
-                !previous.contains(&replacement_value),
-                "cyclic CCB replacements"
-            );
             current = NonFungibleAsset::from_parts(faucet.id(), replacement_value);
         }
     }
