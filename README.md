@@ -496,7 +496,11 @@ A fund's backend refuses a pledge above the pool's cap or balance before it send
 
 ### State and restarts
 
-Each isolated role keeps its own signing material, SDK store, private notes and message queues on its volume. The shared process keeps the same role state in its active run directory. A generated serial is saved before the transaction is submitted. The submission journal records the exact transaction, and restart reconciliation checks the SDK store and chain before submitting again. Envelopes enter the outbox with the role state and recipients recognize repeated delivery of the same authenticated message. A pledge or a payment to the lending pool derives its note from the fund's saved serial, a counter per loan and the saved request, so a restarted backend posts the same note and follows it on the chain.
+Each isolated role keeps its own signing material, SDK store, private notes and message queues on its volume. The shared process keeps the same role state in its active run directory. A generated serial is saved before the transaction is submitted. The submission journal records the exact transaction, and restart reconciliation checks the SDK store and chain before submitting again.
+
+A pending payment can still confirm during a freeze. The desk reconciles it using the original journal. If the SDK discards a payment or an unrecorded payment expires, the desk checks the chain for inclusion before retiring the journal. It checks the current CCB and its restrictions again before creating a new payment.
+
+Envelopes enter the outbox with the role state and recipients recognize repeated delivery of the same authenticated message. A pledge or a payment to the lending pool derives its note from the fund's saved serial, a counter per loan and the saved request, so a restarted backend posts the same note and follows it on the chain.
 
 Use the fresh project launcher for this migration. Previous wallet data and open loans belong to the deployment that created them.
 

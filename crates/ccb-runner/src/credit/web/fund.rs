@@ -693,15 +693,12 @@ impl Fund {
             .map(|l| (l.terms.id, l.position.generation()))
     }
     pub async fn claim_bond(&mut self, net: &mut Net, id: Word, request: &Request) -> Result<Done> {
-        let me = self.wallet.id();
         let l = self.loan(id)?;
-        l.position
-            .transferable(net, l.terms.bond(), me, request)
-            .await?;
+        let transfer = l.position.transfer(l.terms.bond(), request)?;
         let note = l.delivery().context("missing CCB delivery")?;
         net.take_credit_note(
             &request.bond_label(),
-            id,
+            transfer.for_loan(id),
             &mut self.wallet.actor,
             &note,
             &[],
@@ -720,10 +717,8 @@ impl Fund {
     ) -> Result<Done> {
         let me = self.wallet.id();
         let l = self.loan(id)?;
-        let bond = l
-            .position
-            .transferable(net, l.terms.bond(), me, request)
-            .await?;
+        let transfer = l.position.transfer(l.terms.bond(), request)?;
+        let bond = transfer.current;
         let payment = l
             .repayment
             .as_ref()
@@ -736,7 +731,7 @@ impl Fund {
         let burn = burn_note(me, bond, payment.burn_serial)?;
         net.take_credit_note(
             &request.bond_label(),
-            id,
+            transfer.for_loan(id),
             &mut self.wallet.actor,
             &note,
             &[burn],
@@ -765,14 +760,11 @@ impl Fund {
             "The bond is reserved for repayment collection."
         );
         let terms = l.terms;
-        let bond = l
-            .position
-            .transferable(net, terms.bond(), me, request)
-            .await?;
+        let transfer = l.position.transfer(terms.bond(), request)?;
         let sale = BondSale {
             seller_id: me,
             buyer_id: buyer.1,
-            bond,
+            bond: transfer.current,
             stablecoin_faucet_id: terms.cash,
             price: AssetAmount::new(request.amount)?,
             salt: miden_protocol::Hasher::hash_double_word(&[
@@ -783,7 +775,7 @@ impl Fund {
         let note = net
             .post_loan_note(
                 &request.bond_label(),
-                id,
+                transfer.for_loan(id),
                 &mut self.wallet.actor,
                 &sale.sale_note()?,
             )
@@ -813,19 +805,18 @@ impl Fund {
         ))
     }
     pub async fn buy(&mut self, net: &mut Net, id: Word, request: &Request) -> Result<Done> {
-        let me = self.wallet.id();
         let l = self.loan(id)?;
-        let bond = l
-            .position
-            .transferable(net, l.terms.bond(), me, request)
-            .await?;
+        let transfer = l.position.transfer(l.terms.bond(), request)?;
         let sale = l.sale.as_ref().context("no sale offer")?;
-        ensure!(sale.terms.bond == bond, "the sale is for an obsolete CCB");
+        ensure!(
+            sale.terms.bond == transfer.current,
+            "the sale is for an obsolete CCB"
+        );
         let note = sale.note.clone().context("sale note has not confirmed")?;
         let payment = sale.terms.expected_payment_note()?;
         net.take_credit_note(
             &request.bond_label(),
-            id,
+            transfer.for_loan(id),
             &mut self.wallet.actor,
             &note,
             &[payment],
@@ -865,10 +856,7 @@ impl Fund {
         let posted = match known {
             Some(posted) => posted,
             None => {
-                let bond = l
-                    .position
-                    .transferable(net, terms.bond(), me, request)
-                    .await?;
+                let transfer = l.position.transfer(terms.bond(), request)?;
                 let label = PoolOperation::Send { round }.label(request.action);
                 ensure!(
                     l.open(Side::Payment).is_none(),
@@ -888,13 +876,19 @@ impl Fund {
                 );
                 let (note, _) = l.pool_notes((me, pool), side, (round, amount, until))?;
                 let (note, block) = net
-                    .post_network_note(&label, id, &mut self.wallet.actor, &note, pool)
+                    .post_network_note(
+                        &label,
+                        transfer.for_loan(id),
+                        &mut self.wallet.actor,
+                        &note,
+                        pool,
+                    )
                     .await?;
                 let l = self.loan(id)?;
                 l.rounds = round;
                 l.holds &= side == Side::Payment;
                 *l.slot(side) = Some(Sent {
-                    collateral: Some(bond.to_value_word()),
+                    collateral: Some(transfer.current.to_value_word()),
                     round,
                     amount,
                     until,

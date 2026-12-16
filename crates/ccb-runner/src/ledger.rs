@@ -233,6 +233,35 @@ impl Ledger {
     }
 
     pub async fn actor(&self, wallets: &Path, file: &AccountFile) -> Result<Actor> {
+        // Each SDK client caches its genesis handshake for its own SQLite store.
+        let builder = ClientBuilder::new().grpc_client(&self.endpoint, Some(90_000));
+        self.actor_with(wallets, file, builder).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn mock_actor(
+        dir: &Path,
+        rpc: Arc<dyn NodeRpcClient>,
+        file: &AccountFile,
+    ) -> Result<(Self, Actor)> {
+        let ledger = Self {
+            genesis: rpc.get_genesis_block_header().await?.0.commitment(),
+            rpc: rpc.clone(),
+            endpoint: Endpoint::localhost(),
+            journal: dir.to_owned(),
+        };
+        let actor = ledger
+            .actor_with(dir, file, ClientBuilder::new().rpc(rpc))
+            .await?;
+        Ok((ledger, actor))
+    }
+
+    async fn actor_with(
+        &self,
+        wallets: &Path,
+        file: &AccountFile,
+        builder: ClientBuilder<FilesystemKeyStore>,
+    ) -> Result<Actor> {
         let id = file.account().id();
         let dir = wallets.join(self.genesis.to_hex()).join(id.to_hex());
         private_dir(&dir)?;
@@ -241,9 +270,7 @@ impl Ledger {
             keys.store_key(key)?;
         }
         let store = Arc::new(SqliteStore::new(dir.join("wallet.sqlite3")).await?);
-        // Each SDK client caches its genesis handshake for its own SQLite store.
-        let mut client = ClientBuilder::new()
-            .grpc_client(&self.endpoint, Some(90_000))
+        let mut client = builder
             .store(store.clone())
             .authenticator(keys)
             .build()
@@ -327,6 +354,18 @@ impl Ledger {
         request: TransactionRequest,
         expected: &[Note],
     ) -> Result<(TransactionResult, Option<Duration>)> {
+        self.checked_transaction(stage, actor, request, expected, async { Ok(()) })
+            .await
+    }
+
+    pub(crate) async fn checked_transaction(
+        &self,
+        stage: &str,
+        actor: &mut Actor,
+        request: TransactionRequest,
+        expected: &[Note],
+        before_execute: impl Future<Output = Result<()>>,
+    ) -> Result<(TransactionResult, Option<Duration>)> {
         let path = self.journal.join(format!("{stage}.transaction"));
         let cached = match fs::read(&path) {
             Ok(bytes) => Some(decode_transaction(&bytes)?),
@@ -385,8 +424,16 @@ impl Ledger {
                     }
                     if status.is_none() && tip < expiry {
                         retry = Some(result);
-                    } else if matches!(status, Some(TransactionStatus::Discarded(_))) {
-                        self.release_discarded_inputs(actor, &result).await?;
+                    } else {
+                        if matches!(status, Some(TransactionStatus::Discarded(_))) {
+                            self.release_discarded_inputs(actor, &result).await?;
+                        }
+                        // Both desks keep a request pending while its journal exists.
+                        // Retire only a confirmed discard or an expired, unrecorded
+                        // transaction after the chain check above. A fresh attempt
+                        // can then fail validation without blocking the desk.
+                        let retired = self.journal.join(format!("{}.discarded", result.id()));
+                        fs::rename(&path, retired)?;
                     }
                 }
             }
@@ -394,6 +441,7 @@ impl Ledger {
         let result = match retry {
             Some(result) => result,
             None => {
+                before_execute.await?;
                 let result = actor.client.execute_transaction(actor.id, request).await?;
                 verify_result(stage, account, &inputs, expected, &result)?;
                 result

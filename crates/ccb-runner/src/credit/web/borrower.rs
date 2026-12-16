@@ -162,15 +162,12 @@ impl Borrower {
         let original = terms
             .mint_storage(l.mint.as_ref().context("missing confirmed authorization")?)?
             .asset();
-        let current = l
-            .position
-            .transferable(net, original, terms.borrower, request)
-            .await?;
-        let repayment = terms.repayment_for(current, request.deadline.into())?;
+        let transfer = l.position.transfer(original, request)?;
+        let repayment = terms.repayment_for(transfer.current, request.deadline.into())?;
         let note = net
             .post_loan_note(
                 &request.bond_label(),
-                id,
+                transfer.for_loan(id),
                 &mut self.wallet.actor,
                 &repayment,
             )
@@ -349,5 +346,245 @@ impl Borrower {
             })
             .collect::<Result<_>>()?;
         self.wallet.view(faucet, loans).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::super::{
+        Action, create_wallet, messages::test_proposal, new_issuer_key, scd_account,
+    };
+    use super::*;
+    use crate::{files::save, ledger::Ledger};
+    use drex_participant::wallet::{encode_transaction, transaction_status};
+    use miden_client::{
+        testing::mock::MockRpcApi,
+        transaction::{TransactionRequestBuilder, TransactionResult, TransactionStatus},
+    };
+    use miden_objects::account_file::AccountFile;
+    use miden_protocol::{
+        Felt,
+        account::{AccountType, StorageMapKey},
+        asset::FungibleAsset,
+    };
+    use miden_standards::{
+        account::{
+            faucets::NonFungibleFaucet,
+            policies::{TokenRestrictionManager, TokenRestrictionStorage},
+        },
+        note::EncryptedAssetsIssuerKey,
+    };
+    use miden_testing::MockChain;
+
+    enum Change {
+        Freeze,
+        Replace,
+    }
+
+    struct InterruptedRepayment {
+        net: Net,
+        borrower: Borrower,
+        rpc: Arc<MockRpcApi>,
+        request: Request,
+        saved: TransactionResult,
+        expected: miden_protocol::note::NoteId,
+        id: Word,
+        _dir: tempfile::TempDir,
+    }
+
+    impl InterruptedRepayment {
+        // The restored borrower still sees the original CCB. The public faucet now
+        // records a later SCD decision. Cash alone never invokes the CCB policies.
+        async fn new(change: Change) -> Result<Self> {
+            let dir = tempfile::tempdir()?;
+            let mut terms = test_proposal();
+            let (mut account, keys) =
+                create_wallet(rand::random(), AccountType::Private, None)?.into_parts();
+            account.set_nonce(1u32.into())?;
+            account.vault_mut().add_asset(
+                FungibleAsset::new(terms.cash, terms.repayment_amount()?.as_u64())?.into(),
+            )?;
+            terms.borrower = account.id();
+            let (mut faucet, _) =
+                scd_account(EncryptedAssetsIssuerKey::new(new_issuer_key().public_key()))?
+                    .into_parts();
+            faucet.set_nonce(1u32.into())?;
+            terms.faucet = faucet.id();
+            let mint = terms.mint_request(Word::from([1u32, 3, 2, 5]))?;
+            let bond = terms.mint_storage(&mint)?.asset();
+            let key = |v: Word| StorageMapKey::new(Word::new([v[0], v[1], Felt::ZERO, Felt::ZERO]));
+            let issued = Word::from([1u32, 0, 0, 0]);
+            let original = key(bond.to_value_word());
+            let status = NonFungibleFaucet::asset_status_slot();
+            let storage = faucet.storage_mut();
+            storage.set_map_item(status, original, issued)?;
+            let restriction = match change {
+                Change::Freeze => Word::from([1u32, 0, 0, 0]),
+                Change::Replace => {
+                    let next = TokenRestrictionManager::replacement_token(
+                        terms.faucet,
+                        bond.id().asset_class(),
+                        Word::empty(),
+                    )
+                    .to_value_word();
+                    storage.set_map_item(status, key(next), issued)?;
+                    storage.set_map_item(
+                        TokenRestrictionStorage::replacements_slot(),
+                        original,
+                        next,
+                    )?;
+                    Word::from([2u32, 0, 0, 0])
+                }
+            };
+            storage.set_map_item(
+                TokenRestrictionStorage::restrictions_slot(),
+                original,
+                restriction,
+            )?;
+
+            let mut chain = MockChain::builder();
+            chain.add_account(account.clone())?;
+            chain.add_account(faucet)?;
+            let rpc = Arc::new(MockRpcApi::new(chain.build()?));
+            let (ledger, actor) =
+                Ledger::mock_actor(dir.path(), rpc.clone(), &AccountFile::new(account, keys))
+                    .await?;
+            let net = Net {
+                fee_faucet: crate::setup::fee_faucet(&actor.client).await?,
+                ledger,
+                dir: dir.path().to_owned(),
+                distributor: None,
+                step: 0,
+                events: Default::default(),
+                scope: "repay".into(),
+                records: Default::default(),
+                blocks: Default::default(),
+            };
+
+            let request = Request {
+                loan: Some(terms.id),
+                deadline: drex_credit::bond::TRANSFER_EXPIRATION,
+                ..Request::new(Action::Repay, Role::Borrower)
+            };
+            let payment = terms.repayment_for(bond, request.deadline.into())?;
+            let expected = payment.id();
+            let tx = TransactionRequestBuilder::new()
+                .own_output_notes([payment])
+                .expiration_delta(2)
+                .build()?;
+            let saved = actor.client.execute_transaction(actor.id, tx).await?;
+            let stage = Net::loan_stage(actor.id, terms.id, &request.bond_label());
+            let path = dir.path().join(format!("{stage}.transaction"));
+            save(&path, &encode_transaction(&saved))?;
+            let mut borrower = Borrower::new(Wallet::new(Role::Borrower, actor, terms.cash));
+            borrower.receive(Role::Originator, Message::Terms { terms }, 0)?;
+            let loan = borrower.loan(terms.id)?;
+            loan.mint = Some(mint);
+            loan.drawn = true;
+            Ok(Self {
+                net,
+                borrower,
+                rpc,
+                request,
+                saved,
+                expected,
+                id: terms.id,
+                _dir: dir,
+            })
+        }
+
+        async fn record_pending(&self) -> Result<()> {
+            let client = &self.borrower.wallet.actor.client;
+            client
+                .apply_transaction(&self.saved, client.get_sync_height().await?)
+                .await?;
+            assert_eq!(
+                transaction_status(client, self.saved.id()).await?,
+                Some(TransactionStatus::Pending)
+            );
+            Ok(())
+        }
+
+        async fn expect_confirmation(&mut self) -> Result<()> {
+            let (_, outbox) = self
+                .borrower
+                .repay(&mut self.net, self.id, &self.request)
+                .await?;
+            assert_eq!(outbox.len(), 1);
+            let loan = self.borrower.loan(self.id)?;
+            assert_eq!(loan.payment.as_ref().map(Note::id), Some(self.expected));
+            let stage = Net::loan_stage(self.borrower.wallet.id(), self.id, "repay");
+            let path = self.net.dir.join(format!("{stage}.transaction"));
+            assert_eq!(std::fs::read(path)?, encode_transaction(&self.saved));
+            Ok(())
+        }
+
+        async fn expect_refusal(&mut self, reason: &str) -> Result<()> {
+            let result = self
+                .borrower
+                .repay(&mut self.net, self.id, &self.request)
+                .await;
+            let error = result.err().context("a new payment was posted")?;
+            assert!(error.to_string().contains(reason), "{error:#}");
+            assert!(self.borrower.loan(self.id)?.payment.is_none());
+            assert!(
+                !self
+                    .request
+                    .journal_exists(&self.net.dir, self.borrower.wallet.id())
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_discarded_repayment_rechecks_a_new_freeze() -> Result<()> {
+        let mut payment = InterruptedRepayment::new(Change::Freeze).await?;
+        payment.record_pending().await?;
+        payment.rpc.prove_block();
+        payment.rpc.prove_block();
+        payment.expect_refusal("frozen this CCB").await?;
+        let status =
+            transaction_status(&payment.borrower.wallet.actor.client, payment.saved.id()).await?;
+        assert!(matches!(status, Some(TransactionStatus::Discarded(_))));
+        // The next request has its own reclaim height and must not hit the old journal.
+        payment.request.deadline += 2;
+        payment.expect_refusal("frozen this CCB").await
+    }
+
+    #[tokio::test]
+    async fn an_expired_repayment_missing_from_the_wallet_rechecks_the_current_ccb() -> Result<()> {
+        let mut payment = InterruptedRepayment::new(Change::Replace).await?;
+        // Simulate a restart after saving the journal but before recording it in the wallet.
+        payment.rpc.prove_block();
+        payment.rpc.prove_block();
+        payment.expect_refusal("CCB is no longer active").await
+    }
+
+    #[tokio::test]
+    async fn a_committed_repayment_reconciles_despite_a_new_freeze() -> Result<()> {
+        let mut payment = InterruptedRepayment::new(Change::Freeze).await?;
+        payment.record_pending().await?;
+        payment
+            .rpc
+            .add_pending_executed_transaction(payment.saved.executed_transaction());
+        payment.rpc.prove_block();
+        payment.expect_confirmation().await
+    }
+
+    #[tokio::test]
+    async fn a_pending_repayment_can_still_commit_during_a_freeze() -> Result<()> {
+        let mut payment = InterruptedRepayment::new(Change::Freeze).await?;
+        payment.record_pending().await?;
+        let rpc = payment.rpc.clone();
+        rpc.add_pending_executed_transaction(payment.saved.executed_transaction());
+        // The saved transaction is within the node's two-block admission cutoff.
+        // Let the client wait for it while the mock node includes the original.
+        let (result, ()) = tokio::join!(payment.expect_confirmation(), async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            rpc.prove_block();
+        });
+        result
     }
 }
