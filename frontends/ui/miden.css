@@ -152,7 +152,8 @@
   color: var(--ink);
 }
 .desk .lede {
-  max-width: 640px;
+  max-width: 75%;
+  text-wrap: pretty;
   margin: 0 0 28px;
   font-size: 16px;
   line-height: 1.5;
@@ -910,12 +911,20 @@
   font-weight: 500;
 }
 
-/* Headings in the medium weight. The Miden title face is not in this repository: its licence
-   does not allow publishing the file. */
+/* Headings in Blot Sans Medium, which the SIL Open Font License lets this repository carry
+   (assets/BlotSans-OFL.txt). */
+@font-face {
+  font-family: "Blot Sans";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("./assets/BlotSans-Medium.woff2") format("woff2");
+}
 .desk h1,
 .desk h2,
 .desk h3,
 .desk .hero-label {
+  font-family: "Blot Sans", "Inter Variable", Inter, Arial, sans-serif;
   font-weight: 500;
 }
 .desk .page-heading h1 {
@@ -930,6 +939,7 @@
   letter-spacing: 0;
 }
 .desk .empty h3 {
+  font-family: inherit;
   font-weight: 500;
 }
 
