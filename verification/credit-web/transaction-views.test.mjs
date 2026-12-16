@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { offences } from "../credit-roles/banned-terms.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
+import { collectionAndBurn, issuanceAndReceipt, readTimeline, timelineSince } from "./timeline.mjs";
 
 // Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
 async function listen(server) {
@@ -88,6 +89,42 @@ function amountField(markup) {
   assert.ok(input, "missing payment amount field");
   return input.match(/\bvalue="([^"]*)"/)?.[1];
 }
+
+test("the browser walk requires both timeline events from the current loan in order", async (t) => {
+  const require = createRequire(new URL("../../frontends/package.json", import.meta.url));
+  const { parse } = require("next/dist/compiled/node-html-parser");
+  const roles = {
+    originator: { account: "0xscd" }, borrower: { account: "0xborrower" }, investor: { account: "0xfund" },
+    network: { block: 42, stablecoinFaucet: {}, nftFaucet: {}, publicAccounts: [], privateAccounts: [] },
+  };
+  const loan = [
+    ["originator", "issue-credit"], ["borrower", "take-loan"],
+    ["investor", "accept-repayment"], ["originator", "burn-bond"],
+  ];
+  const log = [...loan, ...loan].map(([role, label], step) => ({
+    step, label, account: roles[role].account, kind: "transaction", block: 42, transaction: "0x" + String(step).repeat(64),
+  }));
+  const page = await serve(t, {
+    service: "credit-demo", phase: "ready", roles, log, results: [], messages: [], presets: [],
+    system: { actions: [{ name: "reset", available: true }] },
+  });
+  const document = parse((await page("/network?view=advanced")).markup);
+  const rows = await readTimeline(expression => runInNewContext(expression, { document }));
+  assert.equal(rows.length, log.length);
+  const [burn, collect, take, issue, ...previous] = rows;
+  for (const [pattern, first, second, history] of [
+    [issuanceAndReceipt, issue, take, previous],
+    [collectionAndBurn, collect, burn, [take, issue, ...previous]],
+  ]) {
+    const matches = (...current) => pattern.test(timelineSince([...current, ...history], history[0].transaction));
+    assert.equal(matches(), false, "only the previous loan has the pair");
+    assert.equal(matches(first), false, "the second event is missing");
+    assert.equal(matches(second), false, "the first event is missing");
+    assert.equal(matches(first, second), false, "the events are reversed");
+    assert.equal(matches(second, first), true);
+  }
+  assert.equal(timelineSince(rows, "missing"), "", "a lost checkpoint cannot match old events");
+});
 
 test("every desk polls for the transaction cards its layout uses", async (t) => {
   const deskRoles = {

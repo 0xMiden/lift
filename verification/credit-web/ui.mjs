@@ -10,6 +10,7 @@ import { launchChrome } from "./chrome.mjs";
 import { proofWaitSeconds } from "./proof-wait.mjs";
 import { readIssuanceCard, verifyNewIssuanceCard } from "./issuance-card.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
+import { collectionAndBurn, issuanceAndReceipt, readTimeline, timelineSince } from "./timeline.mjs";
 const [base, out] = process.argv.slice(2);
 const { send, close } = await launchChrome(`${out}/chrome-profile`);
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -57,10 +58,19 @@ const press = async (label, values, loan) => {
 // Wait on the open page, which reloads itself, until its text matches.
 const until = async (what, pattern, read = text) => {
   for (let i = 0; i < proofWaitSeconds; i++) {
-    if (pattern.test(await read())) { console.log("ok   " + what); return; }
+    const value = await read();
+    if (pattern.test(value)) { console.log("ok   " + what); return value; }
     await sleep(1000);
   }
   throw new Error("timed out: " + what + "\n" + (await text()).slice(0, 1500));
+};
+// Each phase starts after a confirmed transaction (authorization or repayment).
+// Take a fresh checkpoint for collection because the optional restart clears the timeline.
+const timelineFromNow = async () => {
+  await open("/network");
+  const latest = await until("network shows a confirmed transaction", /^0x[0-9a-f]{64}$/,
+    async () => (await readTimeline(js))[0]?.transaction);
+  return async () => timelineSince(await readTimeline(js), latest);
 };
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
 try {
@@ -98,20 +108,15 @@ try {
   await until("the originator received the authorization", /Authorized · choose a fund/, loanText);
   await press("Offer loan", { creditor: "investor" }, proposal);
   const previousIssuance = await readIssuanceCard(js);
+  const sinceOffer = await timelineFromNow();
   await open("/investor");
   await until("the second fund received the offer", /Loan offered for funding/, loanText);
   await press("Fund the loan", {}, proposal);
   await until("the fund reserved the principal", /Principal reserved for issuance|Bond ready to claim|Bond held in this wallet/, loanText);
   await open("/originator");
   await verifyNewIssuanceCard(js, previousIssuance);
-  // The timeline belongs to this process. Check automatic issuance and receipt
-  // here, then check the loan's persisted handoffs after the optional restart.
   await open("/network");
-  const timeline = () => js(`document.querySelector('[aria-label="Timeline"]')?.innerText ?? ""`, true);
-  const issuance = /SCD \(originator\): issues the bond and the principal/;
-  await until("timeline names SCD as issuer", issuance, timeline);
-  await until("the borrower took this loan without a click", /Company A \(borrower\): takes the loan/,
-    async () => (await timeline()).split(issuance)[0]);
+  await until("SCD issued this loan and the borrower took it without a click", issuanceAndReceipt, sinceOffer);
   const project = process.env.CREDIT_WALK_RESTART_PROJECT;
   if (project) {
     const containers = execFileSync("docker", ["ps", "--quiet",
@@ -141,6 +146,7 @@ try {
   const borrowerAccount = await js('document.querySelector(".account .identifier").textContent.trim()');
   await press("Repay", {}, proposal);
   await until("borrower submitted repayment", /Repay: confirmed/);
+  const sinceRepayment = await timelineFromNow();
   await open("/investor");
   await until("the fund received the sealed repayment", /Repayment ready to collect/, loanText);
   const repayment = await loanText();
@@ -153,8 +159,7 @@ try {
   await shot("originator-burned");
 
   await open("/network");
-  await until("timeline names the collecting fund and SCD",
-    /SCD \(originator\): burns the bond[\s\S]*FIDC 2 \(second fund\): accepts the repayment/, timeline);
+  await until("the second fund collected this repayment and SCD burned the bond", collectionAndBurn, sinceRepayment);
   const subject = proposal.slice(0, 10) + "…" + proposal.slice(-6);
   const route = await js(`Array.from(document.querySelectorAll('[aria-label="Messages"] .activity-row'))
     .filter(row => row.querySelector(".identifier")?.textContent === ${JSON.stringify(subject)})
