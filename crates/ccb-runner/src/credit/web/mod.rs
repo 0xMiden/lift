@@ -1600,6 +1600,17 @@ struct Running {
     /// The values the step's message will name, from its request.
     #[serde(skip)]
     facts: Value,
+    /// An attempt to reconcile this step failed and the worker is trying it again. Until
+    /// that succeeds every other action waits, so a fresh scenario is the only way out.
+    #[serde(skip)]
+    stalled: bool,
+}
+
+/// Why a fresh scenario cannot start now. It can start over a step that is stalled.
+fn reset_blocked(running: Option<&Running>) -> Option<String> {
+    running
+        .is_some_and(|step| !step.stalled)
+        .then(|| "A step is running.".to_owned())
 }
 
 impl Running {
@@ -1622,6 +1633,7 @@ impl Running {
             id,
             automatic: request.automatic,
             facts,
+            stalled: false,
         }
     }
 }
@@ -1763,6 +1775,7 @@ impl Service {
                     id: inner.steps,
                     automatic: false,
                     facts: json!({}),
+                    stalled: false,
                 });
             }
             let active = restore.as_ref().map(|(dir, _)| dir.clone());
@@ -1868,8 +1881,12 @@ impl Service {
         if let Err(error) = &done
             && desk.pending.is_some()
         {
-            self.lock().snapshot.network_sync.error =
+            let mut inner = self.lock();
+            inner.snapshot.network_sync.error =
                 Some(format!("Reconciling interrupted loan action: {error:#}"));
+            if let Some(step) = &mut inner.running {
+                step.stalled = true;
+            }
             return false;
         }
         let snapshot = desk.refresh().await;
@@ -2001,6 +2018,17 @@ async fn act(
         .with_context(|| format!("There is no action `{name}`."))?;
     let mut inner = service.lock();
     if let Some(running) = &inner.running {
+        if action == Action::Reset && reset_blocked(Some(running)).is_none() {
+            // The worker replaces the stalled step when it provisions the new scenario.
+            service
+                .commands
+                .send(Request::new(action, Role::Originator))
+                .context("the worker stopped")?;
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({"started": action.name()})),
+            ));
+        }
         return Err(anyhow::anyhow!(
             "Another step is running: {}. One step runs at a time.",
             running.label
@@ -2373,7 +2401,7 @@ impl SharedState {
             let shown = advanced::shown_to(role, account, records);
             advanced::attach(view, shown);
         }
-        let reset = busy.then(|| "A step is running.".to_owned());
+        let reset = reset_blocked(running.as_ref());
         json!({
             "service": "credit-demo",
             "scenario": self.scenario,
@@ -2812,6 +2840,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_fresh_scenario_can_start_over_a_stalled_step_only() {
+        let request = Request {
+            loan: Some(Word::from([1u32, 0, 0, 0])),
+            ..Request::new(Action::Repay, Role::Borrower)
+        };
+        let mut inner = Inner {
+            snapshot: ready(),
+            running: Some(Running::for_request(&request, 7)),
+            ..Inner::default()
+        };
+        let reset = |inner: &Inner| view(inner)["system"]["actions"][0].clone();
+        assert_eq!(reset(&inner)["available"], false);
+        assert_eq!(reset(&inner)["reason"], "A step is running.");
+
+        // The worker marks the step once an attempt to reconcile it has failed.
+        inner.running.as_mut().unwrap().stalled = true;
+        assert_eq!(reset(&inner)["available"], true);
+        // Loan actions still wait for the step.
+        let roles = view(&inner)["roles"].clone();
+        assert!(roles["borrower"]["actions"].as_array().is_some());
+        assert!(reset_blocked(None).is_none());
+    }
+
     #[tokio::test]
     async fn shared_records_follow_step_owners_across_history_and_scenarios() {
         use super::super::record::tests::{register_sample_roles, sample};
@@ -2852,6 +2904,7 @@ mod tests {
                 id: 120,
                 automatic: false,
                 facts: json!({}),
+                stalled: false,
             }),
             ..Inner::default()
         };
