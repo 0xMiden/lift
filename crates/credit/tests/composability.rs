@@ -16,6 +16,8 @@
 //!   the notes addressed to it, and a bond leaves it no other way.
 //! - `an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor`: what that pool does not
 //!   lend against, and how the depositor takes an unfilled pledge back.
+//! - `freezing_a_bond_stops_pending_pool_deposits_and_redemptions`: the pool cannot execute
+//!   either note while the bond is frozen, even if the fund posted it before the freeze.
 //! - `only_listed_accounts_take_the_bond`: the same faucet with the protocol's allowlist as the
 //!   bond's receive policy. An account the originator has not listed cannot take the bond.
 
@@ -24,8 +26,10 @@ mod support;
 use support::allowlist::{allowlist_script, create_allowlisted_scd_faucet, is_allowed};
 
 use anyhow::{Context, Result};
+use drex_credit::bond::Control;
 use drex_credit::faucets::{
-    bond_status, create_scd_faucet, create_stablecoin_faucet, restricted_amounts, token_supply,
+    ERR_RECEIVE_RESTRICTED_CCB, bond_status, create_scd_faucet, create_stablecoin_faucet,
+    restricted_amounts, token_supply,
 };
 use drex_credit::issuance::{Offer, Proposal, burn_note};
 use drex_credit::issuer::{blocklist_note, decrypt_block, mint_note, supply_restriction_note};
@@ -57,6 +61,7 @@ use miden_standards::errors::standards::{
     ERR_ACCOUNT_IS_BLOCKED, ERR_ACCOUNT_IS_NOT_ALLOWED,
     ERR_NOTE_ACTIVE_ACCOUNT_IS_NOT_TARGET_ACCOUNT,
     ERR_SUPPLY_RESTRICTION_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+    ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
     ERR_TX_SCRIPT_ALLOWLIST_TX_SCRIPT_NOT_ALLOWED,
 };
 use miden_standards::note::config::{BlocklistConfig, SupplyRestrictionConfig};
@@ -1644,6 +1649,40 @@ async fn pool_releases_a_bond_only_by_its_rules() -> Result<()> {
 
 // CONTROLLED COMPOSABILITY
 // ================================================================================================
+
+#[tokio::test]
+async fn freezing_a_bond_stops_pending_pool_deposits_and_redemptions() -> Result<()> {
+    let mut w = World::new(None, &[Pool]).await?;
+    w.mint(Fund, PRINCIPAL + POOL_REDEMPTION - LOAN).await?;
+    w.mint(Borrower, INTEREST).await?;
+    w.fund_pool(LOAN).await?;
+    let bond = w.issue().await?.bond;
+
+    // Freeze after the fund posts the pledge but before the network executes it.
+    let (pledge, deposit) = w.pledge(bond, LOAN).await?;
+    w.scd_tx(&[], Some(Control::Freeze.script(bond)?)).await?;
+    assert!(w.tip() < pledge.accept_by);
+    w.refuses(
+        &deposit,
+        MasmError::from_static_str(ERR_RECEIVE_RESTRICTED_CCB),
+    )
+    .await?;
+    assert_eq!(w.deal(bond)?, None);
+    w.scd_tx(&[], Some(Control::Unfreeze.script(bond)?)).await?;
+    w.accept(&pledge, &deposit).await?;
+
+    // The send policy also binds the pool when the redemption is already pending.
+    let (release, payment) = w.bid(Fund, bond, POOL_REDEMPTION, w.tip() + 10).await?;
+    w.scd_tx(&[], Some(Control::Freeze.script(bond)?)).await?;
+    w.refuses(
+        &payment,
+        ERR_TOKEN_RESTRICTION_POLICY_SENT_TOKEN_IS_RESTRICTED,
+    )
+    .await?;
+    w.scd_tx(&[], Some(Control::Unfreeze.script(bond)?)).await?;
+    w.release(Fund, &release, &payment).await?;
+    Ok(())
+}
 
 /// The bond faucet with the protocol's allowlist as its receive policy: the bond goes into an
 /// account only if the originator has listed it.
