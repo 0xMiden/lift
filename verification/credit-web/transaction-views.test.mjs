@@ -961,6 +961,13 @@ test("a fund's desk words a CCB's way through the pool, with the deadline as tim
       ["has not lent", "has blocked an account", "comes back to this fund in about 2 minutes", "Take the CCB back"]],
     [{ statusCode: "pool-paying", pool: { ...pledged, state: "paying", returnsAt: 135, returnsInSeconds: 180 } },
       ["Payment sent to the lending pool", "hands the CCB over by itself"]],
+    // SCD had the CCB frozen when the pool's deadline passed: first still frozen, then lifted
+    [{ statusCode: "bond-frozen", bondFrozen: true, pool: { ...pledged, deadlineExtended: true, secondsLeft: null } },
+      ["Redeem by", "after the freeze is lifted", "gets the full time to redeem again"]],
+    [{ statusCode: "pledged", pool: { ...pledged, deadline: 165, deadlineExtended: true }, actions: ["redeem-bond"] },
+      ["Redeem by", "in about 4 minutes", "this fund gets the full time to redeem again", "Redeem the CCB"]],
+    [{ statusCode: "pool-held", pool: { ...pledged, deadline: 165, deadlineExtended: true, mine: false, loan: null } },
+      ["Can be bought", "in about 4 minutes", "FIDC 2 (second fund) gets the full time to redeem again"]],
   ];
   const view = {
     account: fundAccount, balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],

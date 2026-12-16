@@ -696,7 +696,8 @@ impl Action {
                     request.amount = asked;
                 } else {
                     // the fund that pledged redeems before the deadline, and from the deadline
-                    // on the other fund buys
+                    // on the other fund buys. A freeze that outlasted the pool's deadline
+                    // moves the one the desks apply: see `fund::Hold`.
                     let redeems = self == Self::RedeemBond;
                     let [no_deal, wrong_side, what] = match redeems {
                         true => [

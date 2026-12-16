@@ -911,7 +911,9 @@ for (const stage of stages) {
     }
     await act("borrower", "repay", id);
     await reconcile("the repayment waiting while the pool holds the bond", inTransit + loan.repayment);
-    // the deadline is the pool's own rule: nobody extends it and nobody enforces it by hand
+    // the deadline is the pool's own rule and nobody enforces it by hand. The freeze above was
+    // lifted before it, so the desks apply it unchanged. Had proving kept the CCB frozen across
+    // it, the desks would give the first fund the term again and this wait would take longer.
     const late = await until("investor", "the pool's deadline passed", (v) => mine(v).pool?.deadlinePassed, stuck);
     check("no fund was asked to collect while the pool held the bond",
       [mine(await view("creditor")).repaymentSeen, mine(late).repaymentSeen, mine(await view("originator")).bond.pool], [false, false, true]);

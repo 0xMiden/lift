@@ -65,6 +65,8 @@ pub(super) struct PoolDealView {
     /// The first block from which anyone who pays the redemption amount takes the bond.
     pub deadline: Option<u32>,
     pub deadline_passed: bool,
+    /// A freeze outlasted the pool's deadline, so the desks moved it. See `fund::Hold`.
+    pub deadline_extended: bool,
     /// Roughly how long until the deadline, from the block interval.
     pub seconds_left: Option<u64>,
     /// Whether the fund still has to receive the loan the pool paid out.

@@ -269,6 +269,7 @@ function PoolDeal({ deal }) {
         <Fact label="Deadline">
           Block {quantity.format(deal.deadline)}
           {deal.deadlinePassed ? ", reached" : ""}
+          {deal.deadlineExtended ? " · moved by the desks after a freeze outlasted the pool's deadline" : ""}
         </Fact>
       )}
       {deal.returnsAt != null && <Fact label="Reclaimable from">Block {quantity.format(deal.returnsAt)}</Fact>}

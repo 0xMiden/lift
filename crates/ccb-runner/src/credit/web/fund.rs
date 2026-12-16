@@ -265,10 +265,68 @@ struct Loan {
     /// The fund did not redeem its pledge, and somebody bought the bond from the pool.
     #[serde(default)]
     forfeited: bool,
+    /// A freeze this desk saw on the bond while the pool held it under a deal.
+    #[serde(default)]
+    hold: Option<Hold>,
     /// The deal under which the pool holds the bond now, from the pool's public state.
     #[serde(skip)]
     deal: Option<Deal>,
 }
+
+/// SCD can freeze a pledged bond. While it is frozen the pool cannot release it, so the fund
+/// that pledged it cannot redeem. If the freeze is still on when the deal's deadline passes,
+/// the desks give that fund the pool's term again from the block they see the freeze lifted,
+/// and offer the purchase to the other fund only after it. The pool itself keeps its deadline:
+/// this is a rule of the desks, from what each of them saw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+struct Hold {
+    /// The deadline of the deal this is about. Another deal starts afresh.
+    deadline: u32,
+    /// Whether the bond was frozen when this desk last looked before the deadline.
+    frozen: bool,
+    /// The first block from which the other fund may buy, once the freeze was seen lifted.
+    until: Option<u32>,
+}
+
+impl Hold {
+    /// Follow the bond of `deal` at `tip`. `term` is what the pool gives a fund to redeem.
+    fn observe(
+        hold: Option<Self>,
+        deal: Option<Deal>,
+        frozen: bool,
+        tip: u32,
+        term: u32,
+    ) -> Option<Self> {
+        let deal = deal?;
+        let mut hold = hold
+            .filter(|hold| hold.deadline == deal.deadline)
+            .unwrap_or(Self {
+                deadline: deal.deadline,
+                ..Self::default()
+            });
+        if tip < deal.deadline {
+            hold.frozen = frozen;
+        } else if hold.frozen && hold.until.is_none() && !frozen {
+            hold.until = Some(tip.saturating_add(term));
+        }
+        Some(hold)
+    }
+
+    /// From which block the deal's bond goes to whoever pays, as the desks apply it. `None`
+    /// while a freeze that outlasted the deadline is still on.
+    fn open_from(hold: Option<Self>, deal: Deal) -> Option<u32> {
+        match hold.filter(|hold| hold.deadline == deal.deadline && hold.frozen) {
+            Some(hold) => hold.until,
+            None => Some(deal.deadline),
+        }
+    }
+
+    /// Whether the fund that pledged no longer redeems and the other fund may buy.
+    fn passed(hold: Option<Self>, deal: Deal, tip: u32) -> bool {
+        Self::open_from(hold, deal).is_some_and(|at| tip >= at)
+    }
+}
+
 impl Loan {
     fn new(terms: Offer, serial: Word, first: u32) -> Self {
         Self {
@@ -294,6 +352,7 @@ impl Loan {
             rounds: 0,
             noticed: false,
             forfeited: false,
+            hold: None,
             deal: None,
         }
     }
@@ -333,6 +392,7 @@ impl Loan {
             self.holds = false;
             self.noticed = false;
             self.forfeited = false;
+            self.hold = None;
             self.deal = None;
         }
         Ok(())
@@ -1034,6 +1094,7 @@ impl Fund {
         });
         for l in &mut self.loans {
             l.deal = pool::deal(&account, l.bond())?;
+            l.hold = Hold::observe(l.hold, l.deal, l.position.frozen, tip, terms.term);
             let mine = l.deal.is_some_and(|deal| deal.depositor == me);
             // a fund that holds the bond again, or pledged it again, has not lost it
             l.forfeited &= !l.holds && l.open(Side::Pledge).is_none();
@@ -1065,6 +1126,7 @@ impl Fund {
         let mine = payment.map_or(pledge.is_some(), |q| q.redeems);
         // the deal the pool holds the bond under: this fund's, or the other fund's
         let held = l.deal.filter(|deal| (deal.depositor == me) == mine);
+        let open_from = |deal: Deal| Hold::open_from(l.hold, deal);
         if pledge.is_none() && payment.is_none() && (held.is_none() || l.holds) {
             return None;
         }
@@ -1075,9 +1137,10 @@ impl Fund {
             redemption: held
                 .map(|deal| deal.redemption.as_u64())
                 .or(payment.map(|q| q.amount)),
-            deadline: held.map(|deal| deal.deadline),
-            deadline_passed: held.is_some_and(|deal| tip >= deal.deadline),
-            seconds_left: held.and_then(|deal| seconds(deal.deadline)),
+            deadline: held.map(|deal| open_from(deal).unwrap_or(deal.deadline)),
+            deadline_passed: held.is_some_and(|deal| Hold::passed(l.hold, deal, tip)),
+            deadline_extended: held.is_some_and(|deal| open_from(deal) != Some(deal.deadline)),
+            seconds_left: held.and_then(open_from).and_then(seconds),
             loan_to_claim: payment.is_none() && pledge.is_some_and(|p| p.executed && !p.received),
             next: l
                 .pool_step(tip)
@@ -1379,6 +1442,59 @@ pub(super) mod tests {
         l.pledge.as_mut().unwrap().executed = true;
         l.payment = sent(&l, Side::Payment, 2, 125);
         l.pool_steps(tip).collect()
+    }
+
+    #[test]
+    fn a_freeze_across_the_deadline_gives_the_depositor_the_term_again() -> Result<()> {
+        let deal = Deal {
+            depositor: loan().terms.creditor_id,
+            deadline: 120,
+            redemption: AssetAmount::new(816)?,
+        };
+        let (deal, term) = (Some(deal), 20);
+        let look = |hold, frozen, tip| Hold::observe(hold, deal, frozen, tip, term);
+        let open = |hold| Hold::open_from(hold, deal.unwrap());
+
+        // No freeze, or one lifted before the deadline, leaves the pool's deadline alone.
+        let mut hold = look(None, false, 100);
+        assert_eq!(open(hold), Some(120));
+        hold = look(hold, true, 105);
+        hold = look(hold, false, 119);
+        hold = look(hold, false, 121);
+        assert_eq!(open(hold), Some(120));
+        // A freeze that starts after the deadline finds the bond already open to a buyer.
+        hold = look(hold, true, 122);
+        hold = look(hold, false, 130);
+        assert_eq!(open(hold), Some(120));
+
+        // Still frozen at the deadline: nobody is offered the bond until it is lifted.
+        let mut hold = look(None, true, 119);
+        assert_eq!(open(hold), None);
+        hold = look(hold, true, 125);
+        assert_eq!(open(hold), None);
+        assert!(!Hold::passed(hold, deal.unwrap(), 125));
+        // The term runs again from the block the desk sees the freeze lifted, once.
+        hold = look(hold, false, 131);
+        assert_eq!(open(hold), Some(151));
+        assert!(!Hold::passed(hold, deal.unwrap(), 150));
+        assert!(Hold::passed(hold, deal.unwrap(), 151));
+        assert!(Hold::passed(None, deal.unwrap(), 120) && !Hold::passed(None, deal.unwrap(), 119));
+        hold = look(hold, true, 140);
+        hold = look(hold, false, 145);
+        assert_eq!(open(hold), Some(151));
+
+        // It is saved with the loan, and belongs to one deal only.
+        let saved: Option<Hold> = serde_json::from_value(serde_json::to_value(hold)?)?;
+        assert_eq!(saved, hold);
+        let next = Some(Deal {
+            deadline: 200,
+            ..deal.unwrap()
+        });
+        let fresh = Hold::observe(hold, next, false, 160, term);
+        assert_eq!(Hold::open_from(fresh, next.unwrap()), Some(200));
+        assert_eq!(Hold::open_from(hold, next.unwrap()), Some(200));
+        assert_eq!(Hold::observe(hold, None, true, 160, term), None);
+        Ok(())
     }
 
     #[test]

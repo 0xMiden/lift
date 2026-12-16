@@ -124,7 +124,8 @@ const actionLabelOn = (name, role) =>
 // What a sale's price is called, by whether this fund sells or buys and whether it happened.
 const saleCaption = (sale) =>
   sale.selling ? (sale.filled ? "Sold for" : "Offered for") : sale.filled ? "Bought for" : "Offered to this fund for";
-const deadline = (deal) => (deal.deadlinePassed ? "passed" : within(deal.secondsLeft));
+const deadline = (deal) =>
+  deal.deadlinePassed ? "passed" : deal.deadlineExtended && deal.secondsLeft == null ? "after the freeze is lifted" : within(deal.secondsLeft);
 
 // A CCB's passage through the lending pool, on a fund's loan.
 function PoolDeal({ deal, role }) {
@@ -139,6 +140,7 @@ function PoolDeal({ deal, role }) {
     pledged && deal.mine && deal.deadlinePassed && `The deadline has passed: whoever pays the amount to redeem now gets the CCB, ${other} included.`,
     pledged && !deal.mine && deal.deadlinePassed && "The deadline has passed: this fund can buy the CCB for the price at the pool.",
     pledged && !deal.mine && !deal.deadlinePassed && `Until the deadline only ${other} can take the CCB back. After it this fund can buy the CCB.`,
+    pledged && deal.deadlineExtended && `SCD had frozen this CCB when the pool's deadline passed, so ${deal.mine ? "this fund" : other} gets the full time to redeem again once the freeze is lifted.`,
     deal.state === "paying" && "The lending pool hands the CCB over by itself, usually within a minute or two.",
     deal.state === "payment-refused" && `${deal.reason} If the pool still does not accept the payment, it comes back to this fund ${back}.`,
     deal.state === "released" && "The CCB is on its way to this fund.",
