@@ -113,7 +113,8 @@ impl Net {
             });
         if !recorded {
             self.step += 1;
-            self.record(
+            self.record_for(
+                Some(loan.id),
                 label,
                 "transaction",
                 actor.id,

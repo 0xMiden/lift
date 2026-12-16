@@ -70,7 +70,7 @@ const timelineFromNow = async () => {
   await open("/network");
   const latest = await until("network shows a confirmed transaction", /^0x[0-9a-f]{64}$/,
     async () => (await readTimeline(js))[0]?.transaction);
-  return async () => timelineSince(await readTimeline(js), latest);
+  return async () => timelineSince(await readTimeline(js), latest, proposal);
 };
 const expect = (what, condition) => { if (!condition) throw new Error("failed: " + what); console.log("ok   " + what); };
 try {

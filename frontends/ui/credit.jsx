@@ -350,7 +350,8 @@ function Loan({ loan, role, submit, automatic, pool }) {
             </Fact>
           )}
           {loan.bondGeneration > 0 && <Fact label="Replacement number">{loan.bondGeneration}</Fact>}
-          {loan.bondOrders?.map((order, index) => (
+          {/* SCD's own decisions. No other desk lists them, whatever its backend sends. */}
+          {role === "originator" && loan.bondOrders?.map((order, index) => (
             <Fact key={index} label={`${actionLabel(order.action)} · block ${order.block}`}>
               <Identifier value={order.token} />
               {order.replacement && (
@@ -1033,7 +1034,7 @@ function Network({ view, state, sync, submit }) {
         <Heading>Timeline</Heading>
         <div className="activity">
           {events.map((event) => (
-            <div className="activity-row" key={event.step}>
+            <div className="activity-row" key={event.step} data-loan={event.loan}>
               <span className="tile">{event.kind === "rejected" ? <CircleAlert size={18} /> : <ArrowDownLeft size={18} />}</span>
               <div>
                 <h3>

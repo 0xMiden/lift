@@ -2941,6 +2941,7 @@ mod tests {
             transaction: Some("0xtx".into()),
             block: Some(12),
             detail: None,
+            loan: None,
         });
         let (commands, _) = unbounded_channel();
         let service = Arc::new(Service {

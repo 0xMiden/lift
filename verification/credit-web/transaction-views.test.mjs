@@ -101,8 +101,10 @@ test("the browser walk requires both timeline events from the current loan in or
     ["originator", "issue-credit"], ["borrower", "take-loan"],
     ["investor", "accept-repayment"], ["originator", "burn-bond"],
   ];
+  const [earlier, current, other] = ["a", "b", "c"].map(digit => "0x" + digit.repeat(64));
   const log = [...loan, ...loan].map(([role, label], step) => ({
     step, label, account: roles[role].account, kind: "transaction", block: 42, transaction: "0x" + String(step).repeat(64),
+    loan: step < loan.length ? earlier : current,
   }));
   const page = await serve(t, {
     service: "credit-demo", phase: "ready", roles, log, results: [], messages: [], presets: [],
@@ -111,19 +113,27 @@ test("the browser walk requires both timeline events from the current loan in or
   const document = parse((await page("/network?view=advanced")).markup);
   const rows = await readTimeline(expression => runInNewContext(expression, { document }));
   assert.equal(rows.length, log.length);
+  assert.deepEqual(Array.from(rows, row => row.loan), [...Array(4).fill(current), ...Array(4).fill(earlier)]);
   const [burn, collect, take, issue, ...previous] = rows;
   for (const [pattern, first, second, history] of [
     [issuanceAndReceipt, issue, take, previous],
     [collectionAndBurn, collect, burn, [take, issue, ...previous]],
   ]) {
-    const matches = (...current) => pattern.test(timelineSince([...current, ...history], history[0].transaction));
+    const matches = (...recent) => pattern.test(timelineSince([...recent, ...history], history[0].transaction, current));
+    const another = row => ({ ...row, loan: other });
     assert.equal(matches(), false, "only the previous loan has the pair");
     assert.equal(matches(first), false, "the second event is missing");
     assert.equal(matches(second), false, "the first event is missing");
     assert.equal(matches(first, second), false, "the events are reversed");
     assert.equal(matches(second, first), true);
+    // Two loans in the same period: one loan's event cannot stand in for the other's.
+    assert.equal(matches(second, another(first)), false, "the first event is another loan's");
+    assert.equal(matches(another(second), first), false, "the second event is another loan's");
+    assert.equal(matches(another(second), another(first)), false, "the pair is another loan's");
+    assert.equal(matches(another(second), second, another(first), first), true, "interleaved loans keep their own pair");
+    assert.equal(matches(second, first.loan ? { ...first, loan: undefined } : first), false, "an event without a loan is not this loan's");
   }
-  assert.equal(timelineSince(rows, "missing"), "", "a lost checkpoint cannot match old events");
+  assert.equal(timelineSince(rows, "missing", current), "", "a lost checkpoint cannot match old events");
 });
 
 test("every desk polls for the transaction cards its layout uses", async (t) => {
@@ -843,6 +853,28 @@ test("only the SCD sees the seizure destination, decision history and confirmati
   }
   shows(scd.advanced.text, ["Freeze CCB · block 91", token], "decision history");
   assert.ok(!scd.business.text.includes(token));
+
+  // The same frozen CCB on the other desks, even if a backend sent SCD's history with it.
+  const seen = { ...loan, stage: "open", actions: [] };
+  const holder = {
+    balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],
+    actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
+  };
+  for (const [desk, role, view] of [
+    ["borrower", "borrower", { ...holder, account: "0x" + "4".repeat(30), loans: [{ ...seen, repaymentPending: true }] }],
+    ["fund", "creditor", { ...holder, account: fundAccount, loans: [{ ...seen, holdsBond: true }] }],
+    ["investor", "investor", { ...holder, account: "0x" + "5".repeat(30), loans: [seen] }],
+  ]) {
+    const other = await bothViews(t, desk, role, view);
+    for (const [name, { markup, text }] of Object.entries(other)) {
+      const what = `the ${desk} desk's ${name} view`;
+      assert.match(text, /In progress 1/, `${what} lacks the loan`);
+      for (const words of ["Unfreeze CCB", "Seize and replace CCB", "I confirm permanent seizure", "Freeze CCB · block 91", token, "block 111"]) {
+        assert.ok(!text.includes(words), `${what} shows "${words}"`);
+      }
+      assert.doesNotMatch(markup, /name="decision"|name="target" value="(creditor|investor)"|type="checkbox"[^>]*name="target"/, what);
+    }
+  }
 });
 
 test("a replacement names the receiving fund without announcing a second principal", async (t) => {
