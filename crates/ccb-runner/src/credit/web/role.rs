@@ -626,6 +626,14 @@ impl Backend {
         })
     }
 
+    /// A repayment is checked against the saved CCB of its loan. While a step on that
+    /// loan is still reconciling, the saved CCB can be one seizure behind the chain, so
+    /// the sender tries again instead of receiving a final refusal.
+    fn reconciling_loan(pending: Option<&Request>, message: &Message) -> bool {
+        matches!(message, Message::Repayment { loan, .. }
+            if pending.is_some_and(|request| request.loan == Some(*loan)))
+    }
+
     async fn receive_message(
         &mut self,
         id: Word,
@@ -641,6 +649,11 @@ impl Backend {
             {
                 return Err(MessageError::Retry(anyhow::anyhow!(
                     "reconciling bond transfer"
+                )));
+            }
+            if Self::reconciling_loan(self.pending.as_ref(), &message) {
+                return Err(MessageError::Retry(anyhow::anyhow!(
+                    "reconciling previous transaction"
                 )));
             }
             let tip = self.net.tip().await.map_err(MessageError::Retry)?.as_u32();
@@ -1798,5 +1811,34 @@ mod tests {
             assert!(!Backend::transferring_bond(Some(&request), Word::empty()));
         }
         assert!(!Backend::transferring_bond(None, id));
+    }
+
+    #[test]
+    fn a_repayment_waits_while_a_step_on_its_loan_reconciles() -> Result<()> {
+        let terms = super::super::messages::test_proposal();
+        let mint = terms.mint_request(Word::from([1u32, 3, 2, 5]))?;
+        let bond = terms.mint_storage(&mint)?.asset();
+        let repayment = Message::Repayment {
+            loan: terms.id,
+            note: terms.repayment_for(bond, 40u32.into())?,
+            burn_serial: terms.burn_serial(),
+        };
+        // An interrupted seizure leaves the saved CCB one generation behind the chain.
+        let seizing = |loan| Request {
+            loan: Some(loan),
+            ..Request::new(Action::SeizeBond, Role::Originator)
+        };
+        assert!(Backend::reconciling_loan(
+            Some(&seizing(terms.id)),
+            &repayment
+        ));
+        assert!(!Backend::reconciling_loan(
+            Some(&seizing(Word::empty())),
+            &repayment
+        ));
+        assert!(!Backend::reconciling_loan(None, &repayment));
+        let other = Message::Cancelled { loan: terms.id };
+        assert!(!Backend::reconciling_loan(Some(&seizing(terms.id)), &other));
+        Ok(())
     }
 }
