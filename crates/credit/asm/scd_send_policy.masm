@@ -1,0 +1,9 @@
+use miden::standards::faucets::policies::transfer::token_restriction_policy
+use miden::standards::faucets::policies::transfer::encrypted_assets
+
+#! Preserve the index for the attachment policy. A failed check rejects the entire transaction.
+@account_procedure
+pub proc check_send_policy
+    dup exec.token_restriction_policy::check_output_note
+    exec.encrypted_assets::check_send_policy
+end

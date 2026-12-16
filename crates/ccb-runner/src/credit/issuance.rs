@@ -1,16 +1,18 @@
 //! Real-client submission and committed-block discovery for the credit desks and the runner.
 use anyhow::{Context, Result, ensure};
 use drex_credit::{
+    bond::{BondState, Control},
     faucets::create_scd_faucet,
     issuance::{Offer, Proposal},
     terms::{same_details, sealed},
 };
 use drex_participant::wallet::transaction_status;
-use miden_client::transaction::{TransactionRequest, TransactionStatus};
+use miden_client::transaction::{TransactionRequest, TransactionRequestBuilder, TransactionStatus};
 use miden_objects::account_file::AccountFile;
 use miden_protocol::{
     Word,
     account::{AccountId, auth::AuthSecretKey},
+    asset::NonFungibleAsset,
     block::BlockNumber,
     note::{Note, NoteDetails, NoteId},
     transaction::OutputNote,
@@ -19,6 +21,49 @@ use miden_standards::{account::auth::Approver, note::EncryptedAssetsIssuerKey};
 
 use super::{Net, Receipt, consume_request, non_fee_outputs, record, send_request};
 use crate::ledger::Actor;
+
+/// A desk builds the note from the saved position, including on restart. The ledger
+/// checks that position against the live faucet only if it needs a new execution.
+#[derive(Clone, Copy)]
+pub(super) struct BondTransfer {
+    pub original: NonFungibleAsset,
+    pub current: NonFungibleAsset,
+}
+
+impl BondTransfer {
+    pub fn for_loan(self, id: Word) -> LoanTarget {
+        LoanTarget {
+            id,
+            transfer: Some(self),
+        }
+    }
+}
+
+pub(super) struct LoanTarget {
+    id: Word,
+    transfer: Option<BondTransfer>,
+}
+
+impl From<Word> for LoanTarget {
+    fn from(id: Word) -> Self {
+        Self { id, transfer: None }
+    }
+}
+
+impl LoanTarget {
+    async fn check(&self, net: &Net) -> Result<()> {
+        if let Some(transfer) = self.transfer {
+            let faucet = net.public_account(transfer.original.faucet_id()).await?;
+            let state = BondState::read(&faucet, transfer.original)?;
+            ensure!(
+                state.current == transfer.current && state.status == "issued",
+                "the CCB is no longer active"
+            );
+            ensure!(!state.frozen, "SCD has frozen this CCB.");
+        }
+        Ok(())
+    }
+}
 
 pub(super) fn scd_account(key: EncryptedAssetsIssuerKey) -> Result<AccountFile> {
     let signing_key = AuthSecretKey::new_falcon512_eidos();
@@ -40,16 +85,17 @@ impl Net {
     pub(super) async fn loan_transaction(
         &mut self,
         label: &str,
-        id: Word,
+        loan: impl Into<LoanTarget>,
         actor: &mut Actor,
         request: TransactionRequest,
         expected: &[Note],
     ) -> Result<Receipt> {
-        let stage = Self::loan_stage(actor.id, id, label);
+        let loan = loan.into();
+        let stage = Self::loan_stage(actor.id, loan.id, label);
         let pending = record::Pending::of(&request);
         let (result, proving) = self
             .ledger
-            .transaction_with_proving(&stage, actor, request, expected)
+            .checked_transaction(&stage, actor, request, expected, loan.check(self))
             .await?;
         let Some(TransactionStatus::Committed {
             block_number: block,
@@ -67,7 +113,8 @@ impl Net {
             });
         if !recorded {
             self.step += 1;
-            self.record(
+            self.record_for(
+                Some(loan.id),
                 label,
                 "transaction",
                 actor.id,
@@ -89,14 +136,14 @@ impl Net {
     pub(super) async fn post_loan_note(
         &mut self,
         label: &str,
-        id: Word,
+        loan: impl Into<LoanTarget>,
         actor: &mut Actor,
         note: &Note,
     ) -> Result<Note> {
         let notes = std::slice::from_ref(note);
         let request = send_request(notes, actor.id, &[])?;
         let receipt = self
-            .loan_transaction(label, id, actor, request, notes)
+            .loan_transaction(label, loan, actor, request, notes)
             .await?;
         super::sealed_by(note, &receipt.result)
     }
@@ -106,7 +153,7 @@ impl Net {
     pub(super) async fn post_network_note(
         &mut self,
         label: &str,
-        id: Word,
+        loan: impl Into<LoanTarget>,
         actor: &mut Actor,
         note: &Note,
         target: miden_protocol::account::AccountId,
@@ -114,7 +161,7 @@ impl Net {
         let notes = std::slice::from_ref(note);
         let request = send_request(notes, actor.id, &[target])?;
         let receipt = self
-            .loan_transaction(label, id, actor, request, notes)
+            .loan_transaction(label, loan, actor, request, notes)
             .await?;
         Ok((super::sealed_by(note, &receipt.result)?, receipt.block))
     }
@@ -122,7 +169,7 @@ impl Net {
     pub(super) async fn take_credit_note(
         &mut self,
         label: &str,
-        id: Word,
+        loan: impl Into<LoanTarget>,
         actor: &mut Actor,
         note: &Note,
         outputs: &[Note],
@@ -135,7 +182,7 @@ impl Net {
             &[],
             outputs.to_vec(),
         )?;
-        self.loan_transaction(label, id, actor, request, outputs)
+        self.loan_transaction(label, loan, actor, request, outputs)
             .await
     }
 
@@ -190,6 +237,39 @@ impl Net {
             "issuance must deliver the bond and loan in the same transaction"
         );
         Ok(receipt)
+    }
+
+    /// Only the SCD's own account signs a CCB decision. A seizure must produce
+    /// exactly the private delivery we committed to before submitting.
+    pub(super) async fn control_bond(
+        &mut self,
+        label: &str,
+        id: Word,
+        actor: &mut Actor,
+        bond: NonFungibleAsset,
+        control: Control<'_>,
+    ) -> Result<u32> {
+        ensure!(actor.id == bond.faucet_id(), "wrong CCB signer");
+        let expected = match control {
+            Control::Seize { delivery, .. } => std::slice::from_ref(delivery),
+            _ => &[],
+        };
+        let request = TransactionRequestBuilder::new()
+            .custom_script(control.script(bond)?)
+            .expected_output_recipients(expected.iter().map(|n| n.recipient().clone()))
+            .build()?;
+        let receipt = self
+            .loan_transaction(label, id, actor, request, expected)
+            .await?;
+        let outputs = non_fee_outputs(&receipt.result);
+        ensure!(
+            outputs
+                .iter()
+                .map(|n| n.id())
+                .eq(expected.iter().map(Note::id)),
+            "unexpected CCB control outputs"
+        );
+        Ok(receipt.block.as_u32())
     }
 
     pub(super) async fn credit_spender(

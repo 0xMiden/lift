@@ -16,6 +16,12 @@ if ! git -C "$sdk" rev-parse --verify --quiet HEAD >/dev/null; then
 fi
 test "$(git -C "$sdk" rev-parse HEAD)" = "$rev"
 patch="$root/deps/client-credit.patch"
+# A previous demo setup used a fixed protocol revision in the patched manifest.
+# Only replace the exact generated file, leaving any local SDK edits alone.
+if [ "$(git -C "$sdk" hash-object Cargo.toml)" = 4ffb44162e8bbffcf7c702200c4dc4c6048be483 ]; then
+    git -C "$sdk" diff HEAD -- Cargo.toml | git -C "$sdk" apply --reverse
+    git -C "$sdk" apply --include=Cargo.toml "$patch"
+fi
 if ! git -C "$sdk" apply --reverse --check "$patch" 2>/dev/null; then
     git -C "$sdk" apply "$patch"
 fi

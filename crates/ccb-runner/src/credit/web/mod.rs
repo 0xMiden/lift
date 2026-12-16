@@ -20,6 +20,7 @@
 
 mod advanced;
 mod authority;
+mod bonds;
 mod borrower;
 mod checkpoint;
 mod codec;
@@ -119,9 +120,13 @@ pub enum Action {
     ReclaimEscrow,
     ClaimBond,
     IssueBond,
+    FreezeBond,
+    UnfreezeBond,
+    SeizeBond,
     AcceptTerms,
     TakeLoan,
     Repay,
+    ReclaimRepayment,
     FundLoan,
     AcceptRepayment,
     OfferSale,
@@ -163,16 +168,20 @@ const HOLDERS: [Role; 5] = [
 const FUNDS: [Role; 2] = [Role::Creditor, Role::Investor];
 
 impl Action {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 35] = [
         Self::ProposeLoan,
         Self::OfferLoan,
         Self::CancelRequest,
         Self::ReclaimEscrow,
         Self::ClaimBond,
         Self::IssueBond,
+        Self::FreezeBond,
+        Self::UnfreezeBond,
+        Self::SeizeBond,
         Self::AcceptTerms,
         Self::TakeLoan,
         Self::Repay,
+        Self::ReclaimRepayment,
         Self::FundLoan,
         Self::AcceptRepayment,
         Self::OfferSale,
@@ -205,9 +214,13 @@ impl Action {
             Self::ReclaimEscrow => "reclaim-escrow",
             Self::ClaimBond => "claim-bond",
             Self::IssueBond => "issue-bond",
+            Self::FreezeBond => "freeze-bond",
+            Self::UnfreezeBond => "unfreeze-bond",
+            Self::SeizeBond => "seize-bond",
             Self::AcceptTerms => "accept-terms",
             Self::TakeLoan => "take-loan",
             Self::Repay => "repay",
+            Self::ReclaimRepayment => "reclaim-repayment",
             Self::FundLoan => "fund-loan",
             Self::AcceptRepayment => "accept-repayment",
             Self::OfferSale => "offer-sale",
@@ -236,10 +249,17 @@ impl Action {
     /// The roles that can take the action. The `actor` parameter chooses among several.
     fn actors(self) -> &'static [Role] {
         match self {
-            Self::ProposeLoan | Self::OfferLoan | Self::IssueBond => &[Role::Originator],
-            Self::AcceptTerms | Self::CancelRequest | Self::TakeLoan | Self::Repay => {
-                &[Role::Borrower]
-            }
+            Self::ProposeLoan
+            | Self::OfferLoan
+            | Self::IssueBond
+            | Self::FreezeBond
+            | Self::UnfreezeBond
+            | Self::SeizeBond => &[Role::Originator],
+            Self::AcceptTerms
+            | Self::CancelRequest
+            | Self::TakeLoan
+            | Self::Repay
+            | Self::ReclaimRepayment => &[Role::Borrower],
             Self::FundLoan
             | Self::ClaimBond
             | Self::ReclaimEscrow
@@ -269,6 +289,10 @@ impl Action {
         matches!(
             self,
             Self::IssueBond
+                | Self::FreezeBond
+                | Self::UnfreezeBond
+                | Self::SeizeBond
+                | Self::ReclaimRepayment
                 | Self::OfferLoan
                 | Self::CancelRequest
                 | Self::ReclaimEscrow
@@ -291,6 +315,9 @@ impl Action {
         match self {
             Self::ProposeLoan => "Propose a loan",
             Self::IssueBond => "Issue",
+            Self::FreezeBond => "Freeze CCB",
+            Self::UnfreezeBond => "Unfreeze CCB",
+            Self::SeizeBond => "Seize and replace CCB",
             Self::OfferLoan => "Offer loan",
             Self::CancelRequest => "Cancel request",
             Self::ReclaimEscrow => "Reclaim escrow",
@@ -298,6 +325,7 @@ impl Action {
             Self::AcceptTerms => "Accept the terms",
             Self::TakeLoan => "Take the loan",
             Self::Repay => "Repay",
+            Self::ReclaimRepayment => "Recover repayment",
             Self::FundLoan => "Fund the loan",
             Self::AcceptRepayment => "Accept the repayment",
             Self::OfferSale => "Offer the bond for sale",
@@ -331,7 +359,15 @@ impl Action {
             Self::OfferLoan => "Send the selected fund the terms and commitments it can verify.",
             Self::FundLoan => "Reserve the principal in a private ESCROW note.",
             Self::IssueBond => "Sign one transaction to deliver the bond and principal.",
-            Self::ClaimBond => "Receive the bond from the issuance transaction.",
+            Self::FreezeBond => "Pause transfers and collection for this CCB.",
+            Self::UnfreezeBond => "Allow transfers and collection again.",
+            Self::SeizeBond => {
+                "Permanently disable the frozen CCB and deliver its replacement to the other fund."
+            }
+            Self::ClaimBond => "Receive the original or replacement bond from SCD.",
+            Self::ReclaimRepayment => {
+                "Return the unpaid cash before submitting a payment for the replacement CCB."
+            }
             Self::CancelRequest => "Spend the authorization to cancel the request.",
             Self::ReclaimEscrow => "Return the reserved principal to this fund.",
             Self::TakeLoan => "Claim the principal from the issuance transaction.",
@@ -476,6 +512,24 @@ impl Action {
             None
         };
 
+        let sync = snapshot.sync.get(&actor);
+        let tip = sync.map_or(0, |s| s.block);
+        if let Some(loan) = loan
+            && matches!(
+                self,
+                Self::ClaimBond
+                    | Self::Repay
+                    | Self::AcceptRepayment
+                    | Self::OfferSale
+                    | Self::BuyBond
+                    | Self::PledgeBond
+                    | Self::RedeemBond
+                    | Self::BuyFromPool
+            )
+        {
+            needs(!loan.bond_frozen, "SCD has frozen this CCB.")?;
+            request.round = loan.bond_generation;
+        }
         match (self, loan) {
             (Self::ProposeLoan, _) => {
                 request.amount = amount(params.principal, "principal", MAX_AMOUNT)?;
@@ -506,6 +560,23 @@ impl Action {
                     "Issuance needs an unspent authorization and funded escrow.",
                 )?;
             }
+            (Self::FreezeBond | Self::UnfreezeBond | Self::SeizeBond, Some(loan)) => {
+                needs(
+                    sync.is_some_and(|s| {
+                        s.observed && s.error.is_none() && s.target.is_none_or(|t| t <= tip)
+                    }),
+                    "Wait for SCD to finish reading the chain.",
+                )?;
+                request.round = loan.bond_orders.len() + 1;
+                needs(
+                    params.decision.is_none_or(|n| n == request.round),
+                    "The CCB has changed. Review the current decision.",
+                )?;
+                if self == Self::SeizeBond {
+                    request.target = Some(role(&params.target, &FUNDS, "target")?);
+                }
+                loan.check_control(self, request.target, tip)?;
+            }
             (Self::CancelRequest, Some(loan)) => needs(
                 loan.accepted == Some(true) && !loan.loan_note_seen && !loan.cancelled,
                 "Authorization is unavailable.",
@@ -521,6 +592,7 @@ impl Action {
                 needs(
                     loan.offered
                         && loan.named_creditor
+                        && !loan.issue_note_seen
                         && !loan.funded
                         && !loan.cancelled
                         && !loan.reclaimed,
@@ -538,7 +610,21 @@ impl Action {
             (Self::Repay, Some(loan)) => {
                 needs(loan.drawn, "The borrower has not taken the loan.")?;
                 needs(!loan.repaid, "The loan is already repaid.")?;
+                needs(
+                    !loan.repayment_pending,
+                    "A repayment is already outstanding.",
+                )?;
+                request.deadline = tip.saturating_add(drex_credit::bond::TRANSFER_EXPIRATION);
                 holds(loan.repayment, "repayment")?;
+            }
+            (Self::ReclaimRepayment, Some(loan)) => {
+                needs(
+                    loan.repayment_pending
+                        && !loan.repaid
+                        && loan.reclaim_at.is_some_and(|at| tip >= at),
+                    "No superseded repayment can be recovered yet.",
+                )?;
+                request.round = loan.bond_generation;
             }
             (Self::AcceptRepayment, Some(loan)) => {
                 needs(!loan.burned, "The bond is already burned.")?;
@@ -551,13 +637,10 @@ impl Action {
             }
             (Self::OfferSale, Some(loan)) => {
                 needs(loan.holds_bond, "The fund does not hold the bond.")?;
+                needs(loan.sale.is_none(), fund::ALREADY_LISTED)?;
                 needs(
                     !loan.collection_reserved,
                     "The bond is reserved for repayment collection.",
-                )?;
-                needs(
-                    !loan.sale.as_ref().is_some_and(|sale| sale.selling),
-                    "The fund already offered this bond.",
                 )?;
                 request.amount =
                     amount(params.price.or(Some(loan.principal)), "price", MAX_AMOUNT)?;
@@ -613,7 +696,8 @@ impl Action {
                     request.amount = asked;
                 } else {
                     // the fund that pledged redeems before the deadline, and from the deadline
-                    // on the other fund buys
+                    // on the other fund buys. A freeze that outlasted the pool's deadline
+                    // moves the one the desks apply: see `fund::Hold`.
                     let redeems = self == Self::RedeemBond;
                     let [no_deal, wrong_side, what] = match redeems {
                         true => [
@@ -781,19 +865,36 @@ pub struct Params {
     creditor: Option<String>,
     borrower: Option<String>,
     price: Option<u64>,
+    /// Forms carry the decision number they displayed when confirming a CCB order.
+    decision: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Request {
     action: Action,
+    /// Retain the origin of the step when its journal is reopened in another process.
+    #[serde(default)]
+    automatic: bool,
     actor: Role,
     target: Option<Role>,
     #[serde(with = "codec::wire_opt")]
     loan: Option<Word>,
     amount: u64,
     percent: u8,
+    /// Generation of the CCB, or the next SCD decision number. Prevents a repeated
+    /// freeze, sale, claim or repayment from reusing an earlier transaction.
+    #[serde(default)]
+    round: usize,
+    /// Private entropy for the replacement and its delivery, saved before signing.
+    #[serde(
+        default,
+        with = "codec::wire_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    seizure_seed: Option<Word>,
     /// The block through which the lending pool can accept what the action sends it. It is
-    /// part of the note, and fixed here so that a restart posts the same note.
+    /// part of the note, and fixed here so that a restart posts the same note. For a
+    /// repayment this is the block from which the borrower can reclaim the cash.
     #[serde(default)]
     deadline: u32,
     /// The exact pool submission or collection step this request is reconciling.
@@ -805,6 +906,29 @@ struct Request {
 }
 
 impl Request {
+    /// Allocate entropy only for a submitted seizure. Rendering the available
+    /// actions is read-only, and retries use the saved request unchanged.
+    fn for_submission(mut self) -> Self {
+        if self.action == Action::SeizeBond {
+            self.seizure_seed = Some(rand::random());
+        }
+        self
+    }
+
+    fn automatic(mut self) -> Self {
+        self.automatic = true;
+        self
+    }
+
+    fn bond_label(&self) -> String {
+        let name = self.action.name();
+        if self.round == 0 {
+            name.into()
+        } else {
+            format!("{name}-{}", self.round)
+        }
+    }
+
     // The SDK journal is persisted before submission. An error before that point can be retried
     // as a fresh action. After submission only this exact request can resume the operation.
     fn journal_exists(&self, dir: &Path, actor: AccountId) -> bool {
@@ -820,7 +944,7 @@ impl Request {
             | Action::CollectFromPool => {
                 return false;
             }
-            action => action.name(),
+            _ => return self.journal_exists_for(dir, actor, &self.bond_label()),
         };
         self.journal_exists_for(dir, actor, label)
     }
@@ -837,8 +961,11 @@ impl Request {
             actor,
             target: None,
             loan: None,
+            automatic: false,
             amount: 0,
             percent: 0,
+            round: 0,
+            seizure_seed: None,
             deadline: 0,
             pool_operation: None,
             pool: false,
@@ -849,15 +976,16 @@ impl Request {
 /// The step `wallet` takes by itself now, if it claims by itself: consuming the notes it was
 /// told about, or `loan_to_take`, the loan whose note the borrower found on-chain. Each is a
 /// note that names this account and nobody else, so consuming it is no decision.
-fn auto_step(wallet: &Wallet, loan_to_take: Option<Word>) -> Option<Request> {
+fn auto_step(wallet: &Wallet, loan_to_take: Option<(Word, usize)>) -> Option<Request> {
     if !wallet.claims_now() {
         return None;
     }
     if !wallet.inbox.is_empty() {
         return Some(Request::new(Action::Claim, wallet.role));
     }
-    loan_to_take.map(|loan| Request {
+    loan_to_take.map(|(loan, round)| Request {
         loan: Some(loan),
+        round,
         ..Request::new(
             if wallet.role == Role::Borrower {
                 Action::TakeLoan
@@ -1104,6 +1232,11 @@ impl Desk {
     /// recipient's answer is delivered the same way.
     async fn deliver(&mut self, outbox: Vec<Envelope>) -> Result<()> {
         let tip = self.net.tip().await?.as_u32();
+        let faucet = if outbox.iter().any(|e| e.message.needs_faucet()) {
+            Some(self.net.public_account(self.originator.nft_faucet).await?)
+        } else {
+            None
+        };
         Self::dispatch_messages(outbox, tip, &mut self.delivered, |from, to, message| {
             let sealed = self.messengers[&from].seal_as(from, to, &message)?;
             let (_, sender, message) = self.messengers[&to].open(&sealed)?;
@@ -1111,8 +1244,12 @@ impl Desk {
             match (to, message) {
                 (Role::Originator, message) => return self.originator.receive(from, message),
                 (Role::Borrower, message) => self.borrower.receive(from, message, tip)?,
-                (Role::Creditor, message) => return self.creditor.receive(from, message, tip),
-                (Role::Investor, message) => return self.investor.receive(from, message, tip),
+                (Role::Creditor, message) => {
+                    return self.creditor.receive(from, message, tip, faucet.as_ref());
+                }
+                (Role::Investor, message) => {
+                    return self.investor.receive(from, message, tip, faucet.as_ref());
+                }
                 (Role::Holder, Message::Payment { note }) => self.holder.accept(note),
                 (Role::Recovery, Message::Payment { note }) => self.recovery.accept(note),
                 (to, message) => {
@@ -1231,30 +1368,39 @@ impl Desk {
             }
             Action::ClaimBond => {
                 let (net, fund) = self.fund(actor)?;
-                (fund.claim_bond(net, loan()?).await?, vec![])
+                (fund.claim_bond(net, loan()?, request).await?, vec![])
             }
             Action::IssueBond => (self.originator.issue(&mut self.net, loan()?).await?, vec![]),
+            Action::FreezeBond | Action::UnfreezeBond | Action::SeizeBond => {
+                self.originator.control(&mut self.net, request).await?
+            }
             Action::TakeLoan => (
                 self.borrower.take_loan(&mut self.net, loan()?).await?,
                 vec![],
             ),
-            Action::Repay => self.borrower.repay(&mut self.net, loan()?).await?,
+            Action::Repay => self.borrower.repay(&mut self.net, loan()?, request).await?,
+            Action::ReclaimRepayment => (
+                self.borrower
+                    .reclaim(&mut self.net, loan()?, request)
+                    .await?,
+                vec![],
+            ),
             Action::FundLoan => {
                 let (net, fund) = self.fund(actor)?;
                 fund.fund_loan(net, loan()?).await?
             }
             Action::AcceptRepayment => {
                 let (net, fund) = self.fund(actor)?;
-                (fund.accept_repayment(net, loan()?).await?, vec![])
+                (fund.accept_repayment(net, loan()?, request).await?, vec![])
             }
             Action::OfferSale => {
                 let buyer = target(self)?;
                 let (net, fund) = self.fund(actor)?;
-                fund.offer_sale(net, loan()?, buyer, amount).await?
+                fund.offer_sale(net, loan()?, buyer, request).await?
             }
             Action::BuyBond => {
                 let (net, fund) = self.fund(actor)?;
-                (fund.buy(net, loan()?).await?, vec![])
+                (fund.buy(net, loan()?, request).await?, vec![])
             }
             Action::PledgeBond
             | Action::RedeemBond
@@ -1362,11 +1508,9 @@ impl Desk {
             self.last = snapshot.clone();
             return snapshot;
         }
-        if let Some(request) = self.pending.clone()
-            && let Err(error) = self.run(&request).await
-        {
-            snapshot.network_sync.error =
-                Some(format!("Reconciling interrupted loan action: {error:#}"));
+        // Reconciliation is a step of the service, not a background read. Keep
+        // the saved position intact until the journal has been reconciled.
+        if self.pending.is_some() {
             self.last = snapshot.clone();
             return snapshot;
         }
@@ -1457,6 +1601,42 @@ struct Running {
     /// The values the step's message will name, from its request.
     #[serde(skip)]
     facts: Value,
+    /// An attempt to reconcile this step failed and the worker is trying it again. Until
+    /// that succeeds every other action waits, so a fresh scenario is the only way out.
+    #[serde(skip)]
+    stalled: bool,
+}
+
+/// Why a fresh scenario cannot start now. It can start over a step that is stalled.
+fn reset_blocked(running: Option<&Running>) -> Option<String> {
+    running
+        .is_some_and(|step| !step.stalled)
+        .then(|| "A step is running.".to_owned())
+}
+
+impl Running {
+    fn for_request(request: &Request, id: u64) -> Self {
+        let action = request.action;
+        let (label, facts) = if request.automatic {
+            (auto_label(action), advanced::automatic(request))
+        } else {
+            (action.label(), advanced::facts(request))
+        };
+        Self {
+            action: action.name(),
+            role: if action == Action::Reset {
+                "system"
+            } else {
+                request.actor.name()
+            },
+            label,
+            started_at: now(),
+            id,
+            automatic: request.automatic,
+            facts,
+            stalled: false,
+        }
+    }
 }
 
 /// How an action ended.
@@ -1596,6 +1776,7 @@ impl Service {
                     id: inner.steps,
                     automatic: false,
                     facts: json!({}),
+                    stalled: false,
                 });
             }
             let active = restore.as_ref().map(|(dir, _)| dir.clone());
@@ -1610,6 +1791,9 @@ impl Service {
                          starting balances."
                     };
                     self.finish("confirmed", message.into(), Some((snapshot, &desk)));
+                    if let Some(request) = &desk.pending {
+                        self.begin_step(request);
+                    }
                     if let Some((_, opened)) = restore.take() {
                         let _ = opened.send(Ok(()));
                     }
@@ -1640,20 +1824,27 @@ impl Service {
                         // nothing to do: keep every role current with the chain, and let an
                         // account that claims by itself take what is addressed to it
                         if let Some(desk) = &mut desk {
-                            let snapshot = desk.refresh().await;
-                            {
-                                let mut inner = self.lock();
-                                inner.snapshot = snapshot;
-                                let shown = inner.delivered.len();
-                                inner.delivered.extend_from_slice(&desk.delivered[shown..]);
-                            }
-                            if let Some(request) = desk.auto_step(&mut issuance)
-                                && self.begin_auto(&request)
-                            {
+                            let request = if let Some(pending) = &desk.pending {
+                                Some(pending.clone())
+                            } else {
+                                let snapshot = desk.refresh().await;
+                                {
+                                    let mut inner = self.lock();
+                                    inner.snapshot = snapshot;
+                                    let shown = inner.delivered.len();
+                                    inner.delivered.extend_from_slice(&desk.delivered[shown..]);
+                                }
+                                desk.auto_step(&mut issuance)
+                                    .map(Request::automatic)
+                                    .filter(|request| self.begin_step(request))
+                            };
+                            if let Some(request) = request {
                                 let confirmed = self.perform(desk, &request).await;
-                                issuance.finished(&request, confirmed);
-                                if let Ok((_, wallet)) = desk.wallet(request.actor) {
-                                    wallet.claimed_by_itself(confirmed);
+                                if request.automatic && desk.pending.is_none() {
+                                    issuance.finished(&request, confirmed);
+                                    if let Ok((_, wallet)) = desk.wallet(request.actor) {
+                                        wallet.claimed_by_itself(confirmed);
+                                    }
                                 }
                             }
                         }
@@ -1668,23 +1859,14 @@ impl Service {
         }
     }
 
-    /// Mark a step an account takes by itself as running, unless a step somebody asked for
-    /// is running or waiting: one transaction at a time, and the person goes first.
-    fn begin_auto(&self, request: &Request) -> bool {
+    /// Reserve a step for an automatic action or a restored request.
+    fn begin_step(&self, request: &Request) -> bool {
         let mut inner = self.lock();
         if inner.running.is_some() {
             return false;
         }
-        inner.running = Some(Running {
-            action: request.action.name(),
-            role: request.actor.name(),
-            label: auto_label(request.action),
-            started_at: now(),
-            id: inner.steps + 1,
-            automatic: true,
-            facts: advanced::automatic(request),
-        });
         inner.steps += 1;
+        inner.running = Some(Running::for_request(request, inner.steps));
         true
     }
 
@@ -1693,10 +1875,21 @@ impl Service {
         desk.net.scope = request.action.name().to_owned();
         record_step(&mut desk.net.records, self.lock().running.as_ref());
         let done = desk.run(request).await;
-        // A failed action can still have confirmed transactions, so read the state again
-        // whatever happened.
         record_step(&mut desk.net.records, None);
         desk.net.scope = "sync".into();
+        // An RPC error after journalling is not a final outcome. Keep this step
+        // open so its next attempt records the confirmation under the same ID.
+        if let Err(error) = &done
+            && desk.pending.is_some()
+        {
+            let mut inner = self.lock();
+            inner.snapshot.network_sync.error =
+                Some(format!("Reconciling interrupted loan action: {error:#}"));
+            if let Some(step) = &mut inner.running {
+                step.stalled = true;
+            }
+            return false;
+        }
         let snapshot = desk.refresh().await;
         let (outcome, message) = match done {
             Ok(Done::Confirmed(message)) => ("confirmed", message),
@@ -1826,6 +2019,17 @@ async fn act(
         .with_context(|| format!("There is no action `{name}`."))?;
     let mut inner = service.lock();
     if let Some(running) = &inner.running {
+        if action == Action::Reset && reset_blocked(Some(running)).is_none() {
+            // The worker replaces the stalled step when it provisions the new scenario.
+            service
+                .commands
+                .send(Request::new(action, Role::Originator))
+                .context("the worker stopped")?;
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({"started": action.name()})),
+            ));
+        }
         return Err(anyhow::anyhow!(
             "Another step is running: {}. One step runs at a time.",
             running.label
@@ -1834,7 +2038,8 @@ async fn act(
     }
     let request = action
         .request(&inner.snapshot, &params)
-        .map_err(anyhow::Error::msg)?;
+        .map_err(anyhow::Error::msg)?
+        .for_submission();
     let started = json!({
         "started": action.name(),
         "actor": request.actor.name(),
@@ -1842,25 +2047,13 @@ async fn act(
         "loan": request.loan.map(|loan| loan.to_hex()),
         "amount": request.amount,
     });
-    let role = match action {
-        Action::Reset => "system",
-        _ => request.actor.name(),
-    };
-    let facts = advanced::facts(&request);
+    let running = Running::for_request(&request, inner.steps + 1);
     service
         .commands
         .send(request)
         .context("the worker stopped")?;
     inner.steps += 1;
-    inner.running = Some(Running {
-        action: action.name(),
-        role,
-        label: action.label(),
-        started_at: now(),
-        id: inner.steps,
-        automatic: false,
-        facts,
-    });
+    inner.running = Some(running);
     Ok((StatusCode::ACCEPTED, Json(started)))
 }
 
@@ -2063,6 +2256,9 @@ fn role_json(snapshot: &Snapshot, role: Role, busy: bool) -> Value {
                     actor: Some(role.name().into()),
                     loan: Some(loan.id.clone()),
                     creditor: (*action == Action::OfferLoan).then(|| "creditor".into()),
+                    target: (*action == Action::SeizeBond)
+                        .then(|| loan.seizure_target().map(|r| r.name().into()))
+                        .flatten(),
                     // The form can offer a smaller loan even if the usual 80% is unavailable.
                     amount: (*action == Action::PledgeBond).then_some(1),
                     ..Params::default()
@@ -2206,7 +2402,7 @@ impl SharedState {
             let shown = advanced::shown_to(role, account, records);
             advanced::attach(view, shown);
         }
-        let reset = busy.then(|| "A step is running.".to_owned());
+        let reset = reset_blocked(running.as_ref());
         json!({
             "service": "credit-demo",
             "scenario": self.scenario,
@@ -2645,6 +2841,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_fresh_scenario_can_start_over_a_stalled_step_only() {
+        let request = Request {
+            loan: Some(Word::from([1u32, 0, 0, 0])),
+            ..Request::new(Action::Repay, Role::Borrower)
+        };
+        let mut inner = Inner {
+            snapshot: ready(),
+            running: Some(Running::for_request(&request, 7)),
+            ..Inner::default()
+        };
+        let reset = |inner: &Inner| view(inner)["system"]["actions"][0].clone();
+        assert_eq!(reset(&inner)["available"], false);
+        assert_eq!(reset(&inner)["reason"], "A step is running.");
+
+        // The worker marks the step once an attempt to reconcile it has failed.
+        inner.running.as_mut().unwrap().stalled = true;
+        assert_eq!(reset(&inner)["available"], true);
+        // Loan actions still wait for the step.
+        let roles = view(&inner)["roles"].clone();
+        assert!(roles["borrower"]["actions"].as_array().is_some());
+        assert!(reset_blocked(None).is_none());
+    }
+
     #[tokio::test]
     async fn shared_records_follow_step_owners_across_history_and_scenarios() {
         use super::super::record::tests::{register_sample_roles, sample};
@@ -2685,6 +2905,7 @@ mod tests {
                 id: 120,
                 automatic: false,
                 facts: json!({}),
+                stalled: false,
             }),
             ..Inner::default()
         };
@@ -2721,6 +2942,7 @@ mod tests {
             transaction: Some("0xtx".into()),
             block: Some(12),
             detail: None,
+            loan: None,
         });
         let (commands, _) = unbounded_channel();
         let service = Arc::new(Service {
@@ -2822,7 +3044,7 @@ mod tests {
 
         record_step(&mut records, None);
         service.finish("confirmed", "Payment confirmed.".into(), None);
-        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Borrower)));
+        assert!(service.begin_step(&Request::new(Action::Claim, Role::Borrower).automatic()));
         record_step(&mut records, service.lock().running.as_ref());
         assert_eq!(records.step, 121);
         let log = records.log();
@@ -2860,7 +3082,7 @@ mod tests {
         assert_eq!(completed["lastResult"]["shape"]["transactions"], 1);
         assert_eq!(completed["lastResult"]["facts"]["blocks"], json!([12]));
 
-        assert!(service.begin_auto(&Request::new(Action::Claim, Role::Investor)));
+        assert!(service.begin_step(&Request::new(Action::Claim, Role::Investor).automatic()));
         record_step(&mut records, service.lock().running.as_ref());
         log.push(sample(records.step, "network", "0xfaucet"));
         assert_eq!(
@@ -2915,6 +3137,139 @@ mod tests {
 
     fn the_loan(snapshot: &mut Snapshot, role: Role) -> &mut LoanView {
         &mut snapshot.parties.get_mut(&role).unwrap().loans[0]
+    }
+
+    #[test]
+    fn scd_controls_require_a_current_unsettled_bond_and_a_fresh_decision() {
+        let mut snapshot = ready();
+        let scd = Role::Originator;
+        let order = on_loan("originator");
+        let loan = the_loan(&mut snapshot, scd);
+        loan.bond_status = Some("issued");
+        loan.bond = Some(views::BondView {
+            state: "held",
+            role: Some(Role::Creditor),
+            ..Default::default()
+        });
+        assert!(Action::FreezeBond.request(&snapshot, &order).is_err());
+        snapshot.refresh_role(scd, Ok(SyncView::at_block(40)));
+        for actor in ["authority", "borrower", "creditor", "investor"] {
+            assert!(
+                Action::FreezeBond
+                    .request(&snapshot, &on_loan(actor))
+                    .is_err()
+            );
+        }
+        let freeze = Action::FreezeBond.request(&snapshot, &order).unwrap();
+        assert_eq!(freeze.bond_label(), "freeze-bond-1");
+        let seize = Params {
+            target: Some("investor".into()),
+            decision: Some(2),
+            ..order.clone()
+        };
+        let loan = the_loan(&mut snapshot, scd);
+        loan.bond_frozen = true;
+        loan.bond_orders.push(views::BondOrder {
+            action: freeze.action.name().into(),
+            block: 40,
+            token: LOAN.into(),
+            replacement: None,
+            target: None,
+        });
+        loan.seize_after = Some(60);
+        assert!(Action::FreezeBond.request(&snapshot, &order).is_err());
+        assert!(Action::UnfreezeBond.request(&snapshot, &order).is_ok());
+        assert!(Action::SeizeBond.request(&snapshot, &seize).is_err());
+        snapshot.refresh_role(scd, Ok(SyncView::at_block(60)));
+        let request = Action::SeizeBond
+            .request(&snapshot, &seize)
+            .unwrap()
+            .for_submission();
+        assert_eq!(request.bond_label(), "seize-bond-2");
+        assert_eq!(request.target, Some(Role::Investor));
+        assert!(request.seizure_seed.is_some());
+        assert_eq!(
+            serde_json::from_value::<Request>(json!(request)).unwrap(),
+            request
+        );
+        assert_eq!(
+            advanced::facts(&request),
+            json!({"actor":"originator","loan":LOAN,"target":"investor"})
+        );
+        for bad in [
+            Params {
+                decision: Some(1),
+                ..seize.clone()
+            },
+            Params {
+                target: Some("creditor".into()),
+                ..seize.clone()
+            },
+            Params {
+                target: Some("recovery".into()),
+                ..seize.clone()
+            },
+        ] {
+            assert!(Action::SeizeBond.request(&snapshot, &bad).is_err());
+        }
+        for (state, pool, allowed) in [
+            ("offered", false, true),
+            ("in-transit", false, false),
+            ("held", true, false),
+            ("to-pool", false, false),
+            ("returning", false, false),
+        ] {
+            let bond = the_loan(&mut snapshot, scd).bond.as_mut().unwrap();
+            bond.state = state;
+            bond.pool = pool;
+            assert_eq!(
+                Action::SeizeBond.request(&snapshot, &seize).is_ok(),
+                allowed,
+                "{state}"
+            );
+        }
+        assert!(Action::UnfreezeBond.request(&snapshot, &order).is_err());
+    }
+
+    #[test]
+    fn recovery_needs_a_superseded_outstanding_payment_at_its_reclaim_height() {
+        let mut snapshot = ready();
+        let borrower = Role::Borrower;
+        let params = on_loan("borrower");
+        snapshot.refresh_role(borrower, Ok(SyncView::at_block(19)));
+        let loan = the_loan(&mut snapshot, borrower);
+        loan.repayment_pending = true;
+        loan.drawn = true;
+        assert!(
+            Action::ReclaimRepayment
+                .request(&snapshot, &params)
+                .is_err()
+        );
+        let loan = the_loan(&mut snapshot, borrower);
+        loan.bond_generation = 2;
+        loan.reclaim_at = Some(20);
+        assert!(
+            Action::ReclaimRepayment
+                .request(&snapshot, &params)
+                .is_err()
+        );
+        snapshot.refresh_role(borrower, Ok(SyncView::at_block(20)));
+        let refund = Action::ReclaimRepayment
+            .request(&snapshot, &params)
+            .unwrap();
+        assert_eq!(refund.bond_label(), "reclaim-repayment-2");
+        assert!(
+            Action::Repay
+                .request(&snapshot, &params)
+                .unwrap_err()
+                .contains("outstanding")
+        );
+        the_loan(&mut snapshot, borrower).repaid = true;
+        assert!(
+            Action::ReclaimRepayment
+                .request(&snapshot, &params)
+                .is_err()
+        );
     }
 
     #[test]
@@ -3565,6 +3920,43 @@ mod tests {
         assert!(!old.pool && old.deadline == 0);
         let again: Request = serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
         assert_eq!(again, block);
+    }
+
+    #[test]
+    fn a_buyer_cannot_relist_the_same_ccb_but_can_sell_a_replacement() {
+        for (buyer, generation) in [
+            (Role::Investor, 0),
+            (Role::Creditor, 1),
+            (Role::Investor, 2),
+        ] {
+            let mut snapshot = ready();
+            let params = on_loan(buyer.name());
+            snapshot.parties.get_mut(&buyer).unwrap().loans = vec![LoanView {
+                holds_bond: true,
+                bond_generation: generation,
+                sale: Some(SaleView {
+                    selling: false,
+                    filled: true,
+                    price: 121,
+                    on_chain: true,
+                    ..SaleView::default()
+                }),
+                ..loan()
+            }];
+            let view = role_json(&snapshot, buyer, false);
+            let actions = view["loans"][0]["actions"].as_array().unwrap();
+            assert!(!actions.contains(&json!("offer-sale")), "{actions:?}");
+            assert_eq!(
+                Action::OfferSale.request(&snapshot, &params).unwrap_err(),
+                "This CCB has already been offered for sale."
+            );
+
+            let next = the_loan(&mut snapshot, buyer);
+            next.bond_generation += 1;
+            next.sale = None;
+            let offer = Action::OfferSale.request(&snapshot, &params).unwrap();
+            assert_eq!(offer.round, generation + 1);
+        }
     }
 
     #[test]

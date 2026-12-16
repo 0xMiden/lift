@@ -1,23 +1,27 @@
 //! SCD proposes a loan, chooses its fund, signs issuance and routes repayment to the settled holder.
 use super::{
     super::Net,
+    Action, Request,
     authority::BLOCKS_PER_READ,
+    bonds::Position,
     codec::{from_hex, to_hex, wire, wire_opt},
     messages::{Envelope, Message, Role},
-    views::{BondView, LoanView, PartyView, SyncView},
+    views::{BondOrder, BondView, LoanView, PartyView, SyncView},
     wallet::Done,
 };
 use crate::ledger::Actor;
 use anyhow::{Context, Result, bail, ensure};
 use drex_atomic_ccb::cash::issuer_public_key;
 use drex_credit::{
-    faucets::bond_status,
-    issuance::{Offer, Proposal, burn_note},
+    bond::{self, BondState, Control, TRANSFER_EXPIRATION},
+    issuance::{Offer, Proposal, burn_note, repayment_target},
     tracker::{NoteKind, Tracker, Whereabouts},
 };
 use miden_protocol::{
-    Word, account::AccountId, asset::AssetAmount, crypto::ecdh::ecgfp5::SecretKey, note::Note,
+    Hasher, Word, account::AccountId, asset::AssetAmount, crypto::ecdh::ecgfp5::SecretKey,
+    note::Note,
 };
+use miden_standards::account::policies::TokenRestrictionManager;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -39,11 +43,25 @@ struct Loan {
     cancel_sent: bool,
     /// Last holder sent a collection request (the repayment itself in older checkpoints).
     delivered: Option<Role>,
+    #[serde(default)]
+    ready: Option<Role>,
+    #[serde(default)]
+    position: Position,
+    #[serde(default)]
+    orders: Vec<BondOrder>,
     #[serde(skip, default = "not_issued")]
     bond_status: &'static str,
 }
 fn not_issued() -> &'static str {
     "not issued"
+}
+
+impl Loan {
+    fn seize_after(&self) -> Option<u32> {
+        let order = self.orders.last()?;
+        (self.position.frozen && order.action == Action::FreezeBond.name())
+            .then(|| order.block.saturating_add(TRANSFER_EXPIRATION))
+    }
 }
 pub(super) struct Originator {
     pub actor: Actor,
@@ -138,6 +156,9 @@ impl Originator {
             reclaimed: false,
             cancel_sent: false,
             delivered: None,
+            ready: None,
+            position: Position::default(),
+            orders: vec![],
             bond_status: not_issued(),
         });
         Ok((
@@ -212,11 +233,17 @@ impl Originator {
                 },
             ) => {
                 let l = self.loan(loan)?;
+                let original = l.offer.context("missing confirmed offer")?.bond();
+                let (bond, height) = repayment_target(&note)?;
+                if l.position.superseded(original, bond) {
+                    return Ok(vec![]); // late handoff for a confiscated token
+                }
                 let expected = l
                     .terms
-                    .repayment(l.mint.as_ref().context("missing confirmed authorization")?)?;
+                    .repayment_for(l.position.current(original), height)?;
                 ensure!(
                     l.terms.burn_serial() == burn_serial
+                        && note.has_attachments()
                         && drex_credit::terms::same_details(&expected, note.header()),
                     "unexpected repayment"
                 );
@@ -225,7 +252,7 @@ impl Originator {
                 }
                 l.repayment = Some(note);
             }
-            (Role::Creditor | Role::Investor, Message::CollectionReserved { loan }) => {
+            (Role::Creditor | Role::Investor, Message::CollectionReserved { loan, bond }) => {
                 let l = self
                     .loans
                     .iter()
@@ -233,19 +260,13 @@ impl Originator {
                     .context("unknown proposal")?;
                 let offer = l.offer.context("loan has no selected fund")?;
                 if l.delivered == Some(from)
-                    && let Whereabouts::Held(holder) =
-                        self.ledger.whereabouts(offer.bond().to_value_word())
+                    && l.position.current(offer.bond()).to_value_word() == bond
+                    && let Whereabouts::Held(holder) = self.ledger.whereabouts(bond)
                     && self.role_of(holder) == Some(from)
                 {
-                    return Ok(vec![Envelope {
-                        from: Role::Originator,
-                        to: from,
-                        message: Message::Repayment {
-                            loan,
-                            note: l.repayment.clone().context("missing repayment")?,
-                            burn_serial: l.terms.burn_serial(),
-                        },
-                    }]);
+                    // Settle rechecks the restriction, holder and nullifier before
+                    // releasing private details. A freeze can interrupt this exchange.
+                    self.loan(loan)?.ready = Some(from);
                 }
             }
             (_, other) => bail!("unexpected {} from {}", other.kind(), from.name()),
@@ -270,6 +291,120 @@ impl Originator {
             receipt.block
         )))
     }
+    /// Catch up before signing. In particular a fill proved before the freeze may
+    /// already have paid a holder and put the CCB into its public BURN note.
+    async fn check_order(&mut self, net: &Net, id: Word, request: &Request) -> Result<()> {
+        let tip = net.tip().await?.as_u32();
+        self.observe(net, tip).await?;
+        ensure!(
+            self.ledger.next_block() > net.tip().await?.as_u32(),
+            "catching up the CCB tracker"
+        );
+        let view = self.view()?;
+        let loan = view.loan(&id.to_hex()).context("unknown loan")?;
+        loan.check_control(request.action, request.target, tip)
+            .map_err(anyhow::Error::msg)?;
+        if request.action == Action::SeizeBond {
+            let first = self.first;
+            let l = self.loan(id)?;
+            if let Some(note) = &l.repayment {
+                let spender = net.credit_spender(note, first.into()).await?;
+                ensure!(
+                    spender.is_none_or(|a| a == l.terms.borrower),
+                    "the repayment was already collected"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn control(
+        &mut self,
+        net: &mut Net,
+        request: &Request,
+    ) -> Result<(Done, Vec<Envelope>)> {
+        ensure!(request.actor == Role::Originator, "only SCD controls CCBs");
+        let id = request.loan.context("missing loan")?;
+        // A restart after submission must reconstruct the original decision, even
+        // when public storage already contains its result.
+        if !request.journal_exists(&net.dir, self.actor.id) {
+            self.check_order(net, id, request).await?;
+        }
+        let loan = self.loan(id)?;
+        ensure!(request.round == loan.orders.len() + 1, "stale CCB decision");
+        let terms = loan.offer.context("missing offer")?;
+        let bond = loan.position.current(terms.bond());
+        let mut delivery = None;
+        let (control, expected) = match request.action {
+            Action::FreezeBond => (Control::Freeze, bond),
+            Action::UnfreezeBond => (Control::Unfreeze, bond),
+            Action::SeizeBond => {
+                let target = request.target.context("missing replacement fund")?;
+                let (_, fund) = self
+                    .directory
+                    .iter()
+                    .find(|(role, _)| *role == target && super::FUNDS.contains(role))
+                    .context("unknown replacement fund")?;
+                let seed = request.seizure_seed.context("missing replacement seed")?;
+                let salt = Hasher::hash_double_word(&[seed, bond.to_value_word()]);
+                let next = TokenRestrictionManager::replacement_token(
+                    self.nft_faucet,
+                    bond.id().asset_class(),
+                    salt,
+                );
+                let serial = Hasher::hash_double_word(&[seed, next.to_value_word()]);
+                let (_, note) = delivery.insert((target, bond::delivery(next, *fund, serial)?));
+                (
+                    Control::Seize {
+                        salt,
+                        delivery: note,
+                    },
+                    next,
+                )
+            }
+            _ => bail!("invalid CCB decision"),
+        };
+        let block = net
+            .control_bond(&request.bond_label(), id, &mut self.actor, bond, control)
+            .await?;
+        let faucet = net.public_account(self.nft_faucet).await?;
+        let state = BondState::read(&faucet, terms.bond())?;
+        ensure!(
+            state.current == expected && state.frozen == (request.action == Action::FreezeBond),
+            "faucet did not confirm the requested CCB change"
+        );
+        let mut out = vec![];
+        if let Some((target, note)) = delivery {
+            self.ledger.expect(&note);
+            out.push(Envelope {
+                from: Role::Originator,
+                to: target,
+                message: Message::Replacement { terms, note },
+            });
+        }
+        let loan = self.loan(id)?;
+        loan.bond_status = loan.position.update(&faucet, terms.bond())?;
+        if bond != expected {
+            loan.repayment = None;
+            loan.delivered = None;
+            loan.ready = None;
+        }
+        loan.orders.push(BondOrder {
+            action: request.action.name().into(),
+            block,
+            token: bond.to_value_word().to_hex(),
+            replacement: (bond != expected).then(|| expected.to_value_word().to_hex()),
+            target: request.target,
+        });
+        Ok((
+            Done::Confirmed(format!(
+                "{} confirmed in block {block}.",
+                request.action.label()
+            )),
+            out,
+        ))
+    }
+
     pub async fn observe(&mut self, net: &Net, tip: u32) -> Result<SyncView> {
         let faucet = net.public_account(self.nft_faucet).await?;
         ensure!(
@@ -278,7 +413,7 @@ impl Originator {
         );
         for l in &mut self.loans {
             if let Some(offer) = l.offer {
-                l.bond_status = bond_status(&faucet, offer.bond().to_value_word())?;
+                l.bond_status = l.position.update(&faucet, offer.bond())?;
             }
             if l.bond_status != "not issued" {
                 continue;
@@ -308,20 +443,29 @@ impl Originator {
     }
     /// A fund can reply to an earlier request just after it regains the bond. A retry
     /// lets refresh catch the tracker up and record the current recipient in settle.
-    pub async fn collection_ready(&self, net: &Net, from: Role, loan: Word) -> Result<bool> {
+    pub async fn collection_ready(
+        &self,
+        net: &Net,
+        from: Role,
+        loan: Word,
+        bond: Word,
+    ) -> Result<bool> {
         let Some(l) = self.loans.iter().find(|l| l.terms.id == loan) else {
             return Ok(true); // receive reports the unknown proposal
         };
         let (Some(offer), Some(note)) = (l.offer, &l.repayment) else {
             return Ok(true);
         };
+        if l.position.current(offer.bond()).to_value_word() != bond {
+            return Ok(false);
+        }
         let unspent = Self::repayment_unspent(net, self.first, note).await?;
         ensure!(
             self.ledger.next_block() > net.tip().await?.as_u32(),
             "catching up the bond tracker"
         );
         if unspent
-            && let Whereabouts::Held(holder) = self.ledger.whereabouts(offer.bond().to_value_word())
+            && let Whereabouts::Held(holder) = self.ledger.whereabouts(bond)
             && self.role_of(holder) == Some(from)
         {
             ensure!(
@@ -365,26 +509,38 @@ impl Originator {
                 });
             }
             let Some(offer) = l.offer else { continue };
-            let item = offer.bond().to_value_word();
+            let bond = l.position.current(offer.bond());
+            let item = bond.to_value_word();
             match self.ledger.whereabouts(item) {
                 // The pool holds the bond as collateral and collects nothing: it gets no
                 // message, and a repayment waits until a fund holds the bond again.
                 Whereabouts::Held(id) if self.pool == Some(id) => {}
-                Whereabouts::Held(id) if l.repayment.is_some() => {
+                Whereabouts::Held(id) if l.repayment.is_some() && !l.position.frozen => {
                     let role = role_of(id)?;
-                    if l.delivered != Some(role) {
+                    if l.delivered != Some(role) || l.ready == Some(role) {
                         let note = l.repayment.as_ref().context("missing repayment")?;
-                        if Self::repayment_unspent(net, self.first, note).await? {
+                        if repayment_target(note)?.0 == bond
+                            && Self::repayment_unspent(net, self.first, note).await?
+                        {
+                            let loan = l.terms.id;
                             out.push(Envelope {
                                 from: Role::Originator,
                                 to: role,
-                                message: Message::ReserveCollection { loan: l.terms.id },
+                                message: if l.delivered == Some(role) {
+                                    Message::Repayment {
+                                        loan,
+                                        note: note.clone(),
+                                        burn_serial: l.terms.burn_serial(),
+                                    }
+                                } else {
+                                    Message::ReserveCollection { loan, bond: item }
+                                },
                             });
                         }
                     }
                 }
                 Whereabouts::InNote(record) if record.kind == NoteKind::Burn => {
-                    let burn = burn_note(record.sender, offer.bond(), l.terms.burn_serial())?;
+                    let burn = burn_note(record.sender, bond, l.terms.burn_serial())?;
                     ensure!(burn.id() == record.note, "unexpected BURN note for bond");
                     net.take_credit_note("burn-bond", l.terms.id, &mut self.actor, &burn, &[])
                         .await?;
@@ -397,7 +553,8 @@ impl Originator {
     pub fn enqueued(&mut self, out: &[Envelope]) -> Result<()> {
         for e in out {
             match &e.message {
-                Message::ReserveCollection { loan } => self.loan(*loan)?.delivered = Some(e.to),
+                Message::ReserveCollection { loan, .. } => self.loan(*loan)?.delivered = Some(e.to),
+                Message::Repayment { loan, .. } => self.loan(*loan)?.ready = None,
                 Message::Cancelled { loan } => self.loan(*loan)?.cancel_sent = true,
                 _ => {}
             }
@@ -439,6 +596,8 @@ impl Originator {
             },
             Whereabouts::InNote(note) if note.sender == self.nft_faucet => BondView {
                 state: "awaiting-claim",
+                to_account: note.target.map(|account| account.to_hex()),
+                to_role: note.target.and_then(|account| self.role_of(account)),
                 block: Some(note.created),
                 ..BondView::default()
             },
@@ -469,13 +628,18 @@ impl Originator {
             .map(|l| {
                 let bond = l
                     .offer
-                    .map(|offer| self.bond(offer.bond().to_value_word()))
+                    .map(|offer| self.bond(l.position.current(offer.bond()).to_value_word()))
                     .unwrap_or(BondView {
                         state: "not-issued",
                         ..BondView::default()
                     });
                 let (code, status) = if l.bond_status == "burned" {
                     ("burned", "Bond burned after collection.")
+                } else if l.position.frozen && bond.state != "returning" {
+                    (
+                        "bond-frozen",
+                        "CCB frozen. Transfers and collection are paused.",
+                    )
                 } else if l.bond_status == "issued" {
                     match bond.state {
                         "held" if bond.pool => ("pledged", "Bond held by the lending pool."),
@@ -488,6 +652,9 @@ impl Originator {
                             ("changing-hands", "Bond transfer in progress.")
                         }
                         "returning" => ("repaid", "Repayment collected."),
+                        "awaiting-claim" if l.position.generation() > 0 => {
+                            ("replacement-issued", "Replacement CCB issued.")
+                        }
                         _ => ("issued", "Bond and principal issued."),
                     }
                 } else if l.reclaimed {
@@ -515,6 +682,10 @@ impl Originator {
                     creditor: l.offer.map(|o| o.creditor_id.to_hex()).unwrap_or_default(),
                     mint_sent: l.bond_status != "not issued",
                     bond_status: Some(l.bond_status),
+                    bond_frozen: l.position.frozen,
+                    bond_generation: l.position.generation(),
+                    bond_orders: l.orders.clone(),
+                    seize_after: l.seize_after(),
                     stage: if l.bond_status == "burned" {
                         "repaid"
                     } else if l.bond_status == "issued" {

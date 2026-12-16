@@ -160,10 +160,9 @@ function Arrow({ second }) {
   );
 }
 
-// The steps whose single transaction both consumes notes and creates the notes that settle the
-// other side: SCD's issuance, the purchase of a bond and the collection of a repayment. Only
-// these are marked as atomic. Every other transaction moves one side only.
-const ATOMIC_ACTIONS = new Set(["issue-bond", "buy-bond", "accept-repayment"]);
+// The two legs settle together. Seizure permanently restricts the old token and
+// issues the replacement delivery in the same signed faucet transaction.
+const ATOMIC_ACTIONS = new Set(["issue-bond", "buy-bond", "accept-repayment", "seize-bond"]);
 const actionOf = (step) => (step?.code ?? "").split(".")[0];
 export const isAtomic = (record) => record.kind === "own" && ATOMIC_ACTIONS.has(record.action);
 

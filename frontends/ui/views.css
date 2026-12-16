@@ -472,6 +472,47 @@
   }
 }
 
+.bond-notice {
+  display: flex;
+  gap: 9px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--accent-tint);
+  color: var(--green);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.bond-notice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.bond-notice.paused {
+  background: #fff3e5;
+  color: #774018;
+}
+.desk .step label.seizure-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: 62ch;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink);
+  cursor: pointer;
+}
+.seizure-consent input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
+  accent-color: var(--bad);
+}
+.desk .step:has(.seizure-consent) .primary {
+  background: var(--bad);
+}
+
 /* A bond's passage through the lending pool, on a fund's loan, and the pool's terms. */
 .pool-deal {
   margin-top: 12px;

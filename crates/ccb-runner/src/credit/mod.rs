@@ -166,6 +166,9 @@ pub struct Event {
     pub transaction: Option<String>,
     pub block: Option<u32>,
     pub detail: Option<String>,
+    /// The loan a party's own transaction belongs to. Only that party's log has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan: Option<String>,
 }
 
 /// A confirmed transaction of one party.
@@ -250,6 +253,20 @@ impl Net {
         block: Option<BlockNumber>,
         detail: Option<String>,
     ) {
+        self.record_for(None, label, kind, account, transaction, block, detail);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_for(
+        &self,
+        loan: Option<Word>,
+        label: &str,
+        kind: &'static str,
+        account: AccountId,
+        transaction: Option<TransactionId>,
+        block: Option<BlockNumber>,
+        detail: Option<String>,
+    ) {
         if let ("rejected", Some(reason)) = (kind, &detail) {
             self.records.explain(label, reason);
         }
@@ -266,6 +283,7 @@ impl Net {
                 transaction: transaction.map(|id| id.to_string()),
                 block: block.map(|block| block.as_u32()),
                 detail,
+                loan: loan.map(|loan| loan.to_hex()),
             });
     }
 

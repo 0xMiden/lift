@@ -99,7 +99,7 @@ index c3f8684c..92cbcb46 100644
   "bon",
   "miden-assembly",
 diff --git a/Cargo.toml b/Cargo.toml
-index f026a4ff..4ffb4416 100644
+index f026a4ff..4eebfcdc 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -53,14 +53,14 @@ miden-client-proto             = { default-features = false, path = "crates/prot
@@ -114,14 +114,14 @@ index f026a4ff..4ffb4416 100644
 -miden-tx        = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-tx-batch  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
 -miden-usdcx     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-+miden-agglayer  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-objects   = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-protocol  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-standards = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-testing   = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-tx        = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-tx-batch  = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
-+miden-usdcx     = { default-features = false, git = "https://github.com/0xMiden/protocol", rev = "deb4cd1b224016bec751ca7d8a0630ed4e23c2a1" }
++miden-agglayer  = { default-features = false, path = "../protocol/crates/miden-agglayer" }
++miden-objects   = { default-features = false, path = "../protocol/crates/miden-objects" }
++miden-protocol  = { default-features = false, path = "../protocol/crates/miden-protocol" }
++miden-standards = { default-features = false, path = "../protocol/crates/miden-standards" }
++miden-testing   = { default-features = false, path = "../protocol/crates/miden-testing" }
++miden-tx        = { default-features = false, path = "../protocol/crates/miden-tx" }
++miden-tx-batch  = { default-features = false, path = "../protocol/crates/miden-tx-batch" }
++miden-usdcx     = { default-features = false, path = "../protocol/crates/miden-usdcx" }
 
  # Miden node dependencies
  miden-node-proto-build = { default-features = false, git = "https://github.com/0xMiden/node", rev = "cb483a65e9ad45cdfe5a1297fb2c8b779ede3053" }

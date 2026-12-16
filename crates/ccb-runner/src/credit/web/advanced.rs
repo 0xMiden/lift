@@ -6,7 +6,10 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use drex_credit::faucets::{ERR_ACCOUNT_IS_BLOCKED, ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE};
+use drex_credit::faucets::{
+    ERR_ACCOUNT_IS_BLOCKED, ERR_RECEIVE_RESTRICTED_CCB, ERR_SEND_RESTRICTED_CCB,
+    ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE,
+};
 
 use super::{
     super::record::{Log, SHOWN, TxRecord},
@@ -88,6 +91,10 @@ pub(super) fn rejection_code(reason: &str) -> &'static str {
         "account-blocked"
     } else if reason.contains(ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE) {
         "exceeds-unrestricted-balance"
+    } else if reason.contains(ERR_SEND_RESTRICTED_CCB)
+        || reason.contains(ERR_RECEIVE_RESTRICTED_CCB)
+    {
+        "ccb-restricted"
     } else {
         "other"
     }
@@ -229,7 +236,7 @@ pub(super) fn shown_to(role: Role, account: &str, mut records: Vec<TxRecord>) ->
             for note in &mut record.inputs {
                 let collection = record.action == "accept-repayment"
                     && record.kind == "own"
-                    && note.script.as_deref() == Some("SWAP");
+                    && note.script == Some("SWAP");
                 if !collection && note.sender.as_deref() != Some(account) {
                     note.sender = None;
                 }
@@ -545,6 +552,8 @@ mod tests {
         );
 
         assert_eq!(rejection_code(ERR_ACCOUNT_IS_BLOCKED), "account-blocked");
+        assert_eq!(rejection_code(ERR_SEND_RESTRICTED_CCB), "ccb-restricted");
+        assert_eq!(rejection_code(ERR_RECEIVE_RESTRICTED_CCB), "ccb-restricted");
         assert_eq!(
             rejection_code(ERR_TRANSFER_EXCEEDS_UNRESTRICTED_BALANCE),
             "exceeds-unrestricted-balance"

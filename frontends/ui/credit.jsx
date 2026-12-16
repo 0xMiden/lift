@@ -23,12 +23,13 @@ import logo from "./assets/lift-learning-72.png";
 import { Brand, Logo } from "./brand";
 import BusinessDesk, { BusinessStatus, BusinessSyncNotice } from "./business";
 import { AutoRefresh, Leave, PledgeAmount, SignIn, Step, Tabs } from "./controls";
+import { BondDecision, BondNotice } from "./bond";
 import { AccountsTable } from "./ledger";
 import { AccountLink, TransactionLink } from "./midenscan";
 import { accent, names, tabIcon } from "./parties";
 import { durable, leave, locked, signIn, standing } from "./seat";
 import { ViewSwitch } from "./switch";
-import { advanced, business, capitalized, loanSteps, percent, pillLabel, reference, refusal, sentence, spelled } from "./terms";
+import { actionLabel, advanced, business, capitalized, loanSteps, percent, pillLabel, reference, refusal, sentence, spelled } from "./terms";
 import { Transactions } from "./transactions";
 import { currentView, withView } from "./view";
 import "./views.css";
@@ -46,21 +47,21 @@ export const desks = {
   originator: {
     name: names.originator,
     title: "Loan origination",
-    about: `Agrees terms with ${names.borrower}, selects a fund once the borrower authorizes, and issues the bond and principal together once the fund reserves the money.`,
+    about: `Agrees terms with ${names.borrower}, selects a fund and issues the bond and principal together. SCD signs freezes and seizures with the bond faucet.`,
     roles: ["originator"],
     Icon: Landmark,
   },
   fund: {
     name: names.creditor,
     title: "FIDC 1 portfolio",
-    about: `Finances loans, holds their bonds, collects repayments and can sell a bond to ${names.investor}. It learns the borrower's account only when it collects a repayment.`,
+    about: `Finances loans, holds their bonds and can sell a bond to ${names.investor}. It sees the borrower’s account when SCD forwards the repayment note.`,
     roles: ["creditor"],
     Icon: Layers,
   },
   investor: {
     name: names.investor,
     title: "FIDC 2 portfolio",
-    about: `A second fund. It can finance loans itself or buy a bond from ${names.creditor} before the loan is repaid. It learns the borrower's account only when it collects a repayment.`,
+    about: `Can finance loans or buy a bond from ${names.creditor}. It sees the borrower’s account when SCD forwards the repayment note.`,
     roles: ["investor"],
     Icon: Layers,
   },
@@ -232,7 +233,7 @@ function bondPlace(bond) {
   const from = who(bond.role, bond.account);
   switch (bond.state) {
     case "awaiting-claim":
-      return ["Bond", "Ready for the fund to claim"];
+      return ["Bond", <>Ready for {bond.toRole ? who(bond.toRole, bond.toAccount) : "the fund"} to claim</>];
     case "held":
       return ["Bond holder", bond.pool ? <AccountLink value={bond.account} label={names.pool} /> : from];
     case "to-pool":
@@ -268,6 +269,7 @@ function PoolDeal({ deal }) {
         <Fact label="Deadline">
           Block {quantity.format(deal.deadline)}
           {deal.deadlinePassed ? ", reached" : ""}
+          {deal.deadlineExtended ? " · moved by the desks after a freeze outlasted the pool's deadline" : ""}
         </Fact>
       )}
       {deal.returnsAt != null && <Fact label="Reclaimable from">Block {quantity.format(deal.returnsAt)}</Fact>}
@@ -297,7 +299,7 @@ function Loan({ loan, role, submit, automatic, pool }) {
             </span>
           </div>
         </div>
-        <span className={"pill " + (actions.length ? "ready" : "")}>{pillLabel(loan.status)}</span>
+        <span className={"pill " + (loan.bondFrozen || loan.reclaimAt ? "warn" : actions.length ? "ready" : "")}>{pillLabel(loan.status)}</span>
       </div>
       <div className="record-main">
         <div>
@@ -325,6 +327,7 @@ function Loan({ loan, role, submit, automatic, pool }) {
           </div>
         )}
       </div>
+      <BondNotice loan={loan} role={role} advanced />
       {loan.pool && <PoolDeal deal={loan.pool} />}
       <details>
         <summary>{loan.borrower ? "Terms" : "Details"}</summary>
@@ -338,7 +341,7 @@ function Loan({ loan, role, submit, automatic, pool }) {
               <AccountLink value={loan.borrower} />
             </Fact>
           )}
-          {loan.creditor && <Fact label="Fund account"><AccountLink value={loan.creditor} /></Fact>}
+          {loan.creditor && <Fact label={loan.bondGeneration ? "Original fund account" : "Fund account"}><AccountLink value={loan.creditor} /></Fact>}
           {loan.repaymentSender && <Fact label="Repayment sender"><Identifier value={loan.repaymentSender} /></Fact>}
           {loan.accepted != null && <Fact label="Authorized by borrower">{loan.accepted ? "Yes" : "No"}</Fact>}
           {loan.bondStatus && <Fact label="Bond in the faucet's public record">{capitalized(loan.bondStatus)}</Fact>}
@@ -347,6 +350,16 @@ function Loan({ loan, role, submit, automatic, pool }) {
               <AccountLink value={loan.bond.account} />
             </Fact>
           )}
+          {loan.bondGeneration > 0 && <Fact label="Replacement number">{loan.bondGeneration}</Fact>}
+          {/* SCD's own decisions. No other desk lists them, whatever its backend sends. */}
+          {role === "originator" && loan.bondOrders?.map((order, index) => (
+            <Fact key={index} label={`${actionLabel(order.action)} · block ${order.block}`}>
+              <Identifier value={order.token} />
+              {order.replacement && (
+                <div>Replacement for {names[order.target]} <Identifier value={order.replacement} /></div>
+              )}
+            </Fact>
+          ))}
           {loan.bond?.block != null && <Fact label="Last change seen in block">{quantity.format(loan.bond.block)}</Fact>}
         </dl>
       </details>
@@ -354,7 +367,8 @@ function Loan({ loan, role, submit, automatic, pool }) {
         <p className="hint">This account claims the loan's notes by itself, as it claims every note addressed to it.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? loanActionLabel(name, role)} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? loanActionLabel(name, role) ?? actionLabel(name)} secondary={name === "freeze-bond"} fields={{ loan: loan.id, actor: role }}>
+          <BondDecision name={name} loan={loan} />
           {name === "pledge-bond" && (
             <>
               <PledgeAmount label="Loan" pool={pool} loan={loan} />
@@ -950,6 +964,10 @@ const stepDeeds = {
   "authorize-loan": "authorizes the loan",
   "fund-loan": "funds the loan",
   "issue-credit": "issues the bond and the principal",
+  "freeze-bond": "freezes the CCB",
+  "unfreeze-bond": "unfreezes the CCB",
+  "seize-bond": "seizes and replaces the CCB",
+  "reclaim-repayment": "recovers the outstanding payment",
   "claim-bond": "claims the bond",
   "take-loan": "takes the loan",
   repay: "repays the loan",
@@ -982,7 +1000,7 @@ function stepLabel(event, owners) {
     : rest.replaceAll("-", " ");
   if (actor) return `${stepActors[actor]}: ${words}`;
   const owner = owners[event.account];
-  return owner ? `${owner}: ${stepDeeds[label] ?? words}` : capitalized(words);
+  return owner ? `${owner}: ${stepDeeds[label.replace(/-\d+$/, "")] ?? words}` : capitalized(words);
 }
 
 function Network({ view, state, sync, submit }) {
@@ -1017,7 +1035,7 @@ function Network({ view, state, sync, submit }) {
         <Heading>Timeline</Heading>
         <div className="activity">
           {events.map((event) => (
-            <div className="activity-row" key={event.step}>
+            <div className="activity-row" key={event.step} data-loan={event.loan}>
               <span className="tile">{event.kind === "rejected" ? <CircleAlert size={18} /> : <ArrowDownLeft size={18} />}</span>
               <div>
                 <h3>

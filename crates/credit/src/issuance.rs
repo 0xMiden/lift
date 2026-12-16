@@ -1,14 +1,16 @@
 //! Borrower authorization, creditor escrow and settlement by the originator's bond faucet.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use miden_protocol::{
     Felt, Hasher, Word,
     account::AccountId,
     asset::{Asset, AssetAmount, FungibleAsset, NonFungibleAsset},
+    block::BlockNumber,
     note::{Note, NoteAssets, NoteStorage, NoteType},
     utils::serde::{ByteReader, ByteWriter, Deserializable, DeserializationError, Serializable},
 };
 use miden_standards::note::{
-    BurnNote, EscrowNote, MintOnPaymentNote, MintOnPaymentNoteStorage, SwapNote,
+    BurnNote, EscrowNote, MintOnPaymentNote, MintOnPaymentNoteStorage, SwapNote, SwapNoteStorage,
+    SwapReclaim,
 };
 
 use crate::terms::{compute_interest, same_details};
@@ -93,6 +95,21 @@ impl Proposal {
             money(self.cash, self.repayment_amount()?)?,
             self.serial(0),
             self.burn_serial(),
+            None,
+        )
+    }
+
+    /// One reclaimable payment per generation of this CCB. The amount and borrower never
+    /// change. Both parties resolve the current token from the original mint commitment.
+    pub fn repayment_for(&self, bond: NonFungibleAsset, reclaim_at: BlockNumber) -> Result<Note> {
+        ensure!(bond.faucet_id() == self.faucet, "wrong repayment faucet");
+        repayment(
+            self.borrower,
+            bond,
+            money(self.cash, self.repayment_amount()?)?,
+            Hasher::hash_double_word(&[self.serial(0), bond.to_value_word()]),
+            self.burn_serial(),
+            Some(SwapReclaim::new(self.borrower, reclaim_at)?),
         )
     }
 }
@@ -183,12 +200,42 @@ impl Offer {
         self.storage.minted_note(self.creditor_id, escrow_serial)
     }
     pub fn validate_repayment(&self, note: &Note, burn_serial: Word) -> Result<()> {
+        self.check_payment(note, burn_serial, self.bond(), None)
+    }
+
+    pub fn validate_repayment_for(
+        &self,
+        note: &Note,
+        burn_serial: Word,
+        bond: NonFungibleAsset,
+    ) -> Result<()> {
+        let (_, height) = repayment_target(note)?;
+        ensure!(
+            bond.faucet_id() == self.storage.faucet_id(),
+            "wrong repayment faucet"
+        );
+        self.check_payment(
+            note,
+            burn_serial,
+            bond,
+            Some(SwapReclaim::new(note.metadata().sender(), height)?),
+        )
+    }
+
+    fn check_payment(
+        &self,
+        note: &Note,
+        burn_serial: Word,
+        bond: NonFungibleAsset,
+        reclaim: Option<SwapReclaim>,
+    ) -> Result<()> {
         let expected = repayment(
             note.metadata().sender(),
-            self.bond(),
+            bond,
             money(self.cash, self.repayment_amount()?)?,
             note.recipient().serial_num(),
             burn_serial,
+            reclaim,
         )?;
         ensure!(
             same_details(&expected, note.header()),
@@ -246,15 +293,32 @@ pub fn burn_note(holder: AccountId, bond: NonFungibleAsset, serial: Word) -> Res
     ))
 }
 
+/// Read the requested CCB and the earliest block at which the borrower can retrieve the
+/// cash. Callers still verify the complete note against the agreed terms and faucet.
+pub fn repayment_target(note: &Note) -> Result<(NonFungibleAsset, BlockNumber)> {
+    let swap = SwapNoteStorage::try_from(note.storage().items())?;
+    let claim = swap.reclaim().context("missing repayment reclaim")?;
+    ensure!(
+        claim.reclaimer() == note.metadata().sender(),
+        "unexpected repayment reclaimer"
+    );
+    let asset = swap.requested_asset();
+    Ok((
+        NonFungibleAsset::from_id_and_value(asset.id(), asset.to_value_word())?,
+        claim.reclaim_height(),
+    ))
+}
+
 fn repayment(
     sender: AccountId,
     bond: NonFungibleAsset,
     amount: Asset,
     serial: Word,
     burn_serial: Word,
+    reclaim: Option<SwapReclaim>,
 ) -> Result<Note> {
     let burn = burn_note(sender, bond, burn_serial)?;
-    Ok(SwapNote::builder()
+    let builder = SwapNote::builder()
         .sender(sender)
         .offered_asset(amount)
         .requested_asset(bond)
@@ -262,7 +326,6 @@ fn repayment(
         .note_type(NoteType::Private)
         .payback_note_type(NoteType::Public)
         .payback_recipient(burn.recipient().clone())
-        .payback_tag(burn.metadata().tag())
-        .build()?
-        .into())
+        .payback_tag(burn.metadata().tag());
+    Ok(builder.maybe_reclaim(reclaim).build()?.into())
 }

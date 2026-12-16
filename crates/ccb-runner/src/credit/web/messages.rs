@@ -127,10 +127,12 @@ pub(super) enum Message {
     /// SCD asks the settled holder to reserve its bond without identifying the borrower.
     ReserveCollection {
         loan: Word,
+        bond: Word,
     },
     /// The fund has durably excluded a sale and can receive the private repayment note.
     CollectionReserved {
         loan: Word,
+        bond: Word,
     },
     /// A fund that pledges a bond to the lending pool tells the other fund what it knows of
     /// the loan, as it would for a sale, and the block from which the pledge can be on the
@@ -141,10 +143,15 @@ pub(super) enum Message {
         terms: Offer,
         since: BlockNumber,
     },
+    /// SCD supplies only the fund-safe terms and the new fund's private delivery.
+    Replacement {
+        terms: Offer,
+        note: Note,
+    },
 }
 
 /// The kinds of message, as the envelope names them.
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "terms",
     "acceptance",
     "sale-offer",
@@ -156,9 +163,14 @@ const KINDS: [&str; 11] = [
     "reserve-collection",
     "collection-reserved",
     "pledge-notice",
+    "replacement",
 ];
 
 impl Message {
+    pub fn needs_faucet(&self) -> bool {
+        matches!(self, Self::SaleOffer { .. } | Self::Replacement { .. })
+    }
+
     /// Whether `sender` may send this kind of message to `recipient`. A recipient rejects
     /// every other envelope, whoever signed it.
     pub fn allowed(kind: &str, sender: Role, recipient: Role) -> bool {
@@ -167,7 +179,9 @@ impl Message {
         match kind {
             // the terms name the borrower, so no fund may be sent them
             "terms" => sender == Originator && recipient == Borrower,
-            "funding" => sender == Originator && matches!(recipient, Creditor | Investor),
+            "funding" | "replacement" => {
+                sender == Originator && matches!(recipient, Creditor | Investor)
+            }
             "acceptance" => sender == Borrower && recipient == Originator,
             "escrow" => matches!(sender, Creditor | Investor) && recipient == Originator,
             "repayment" => {
@@ -225,9 +239,11 @@ impl Message {
                 note,
                 burn_serial,
             } => (loan, note, burn_serial).to_bytes(),
-            Self::Cancelled { loan }
-            | Self::ReserveCollection { loan }
-            | Self::CollectionReserved { loan } => loan.to_bytes(),
+            Self::Cancelled { loan } => loan.to_bytes(),
+            Self::ReserveCollection { loan, bond } | Self::CollectionReserved { loan, bond } => {
+                (loan, bond).to_bytes()
+            }
+            Self::Replacement { terms, note } => (terms, note).to_bytes(),
             Self::SaleOffer { terms, sale, since } => (*terms, (*sale, since.as_u32())).to_bytes(),
             Self::PledgeNotice { terms, since } => (*terms, since.as_u32()).to_bytes(),
             Self::Payment { note } => note.to_bytes(),
@@ -251,12 +267,18 @@ impl Message {
             "cancelled" => Self::Cancelled {
                 loan: decode_message(bytes)?,
             },
-            "reserve-collection" => Self::ReserveCollection {
-                loan: decode_message(bytes)?,
-            },
-            "collection-reserved" => Self::CollectionReserved {
-                loan: decode_message(bytes)?,
-            },
+            "reserve-collection" => {
+                let (loan, bond) = decode_message(bytes)?;
+                Self::ReserveCollection { loan, bond }
+            }
+            "collection-reserved" => {
+                let (loan, bond) = decode_message(bytes)?;
+                Self::CollectionReserved { loan, bond }
+            }
+            "replacement" => {
+                let (terms, note) = decode_message(bytes)?;
+                Self::Replacement { terms, note }
+            }
             "repayment" => {
                 let (loan, note, burn_serial) = decode_message(bytes)?;
                 Self::Repayment {
@@ -267,7 +289,11 @@ impl Message {
             }
             "sale-offer" => {
                 let (terms, (sale, since)): (Offer, (BondSale, u32)) = decode_message(bytes)?;
-                ensure!(sale.bond == terms.bond(), "the sale is of another bond");
+                // The recipient checks the exact token against the faucet's replacement chain.
+                ensure!(
+                    sale.bond.faucet_id() == terms.storage.faucet_id(),
+                    "wrong sale faucet"
+                );
                 Self::SaleOffer {
                     terms,
                     sale,
@@ -302,6 +328,7 @@ impl Message {
             Self::CollectionReserved { .. } => "collection-reserved",
             Self::SaleOffer { .. } => "sale-offer",
             Self::PledgeNotice { .. } => "pledge-notice",
+            Self::Replacement { .. } => "replacement",
             Self::Payment { .. } => "payment",
             Self::Funding { .. } => "funding",
         }
@@ -312,13 +339,14 @@ impl Message {
         match self {
             Self::Terms { terms } => terms.id.to_hex(),
             Self::Funding { terms }
+            | Self::Replacement { terms, .. }
             | Self::SaleOffer { terms, .. }
             | Self::PledgeNotice { terms, .. } => terms.id.to_hex(),
             Self::Acceptance { loan, .. }
             | Self::Escrow { loan, .. }
             | Self::Repayment { loan, .. }
-            | Self::ReserveCollection { loan }
-            | Self::CollectionReserved { loan }
+            | Self::ReserveCollection { loan, .. }
+            | Self::CollectionReserved { loan, .. }
             | Self::Cancelled { loan } => loan.to_hex(),
             Self::Payment { note } => note.id().to_hex(),
         }

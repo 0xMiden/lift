@@ -582,12 +582,8 @@ try {
   await open("borrower");
   const owing = (await tabs()).counts;
   await pressOn("120", "Repay");
-  await until("borrower repaid", /Repay: confirmed/);
-  await untilTabs("the repaid loan moved from the borrower's loans in progress to the repaid ones",
-    (counts) => counts["In progress"] === owing["In progress"] - 1 && counts["Repaid"] === owing["Repaid"] + 1);
-  expect("the desk still shows the loans in progress, without it", (await tabs()).chosen === "In progress" && (await loanCard("120")) === "");
-  await chooseTab("Repaid");
-  await untilCard("the borrower's Repaid tab holds it", "120", /Principal and interest repaid/);
+  await until("borrower posted payment", /Repay: confirmed/);
+  await untilCard("the loan stays open until collection", "120", /awaiting collection/);
   await open("investor");
   await until("the fund's desk shows the repayment note by itself", /Repayment ready to collect/);
   const payment = await loanCard("120", "outerHTML");
@@ -596,6 +592,12 @@ try {
   await until("the fund was repaid and the bond is burned", /Accept the repayment: confirmed/);
   await chooseTab("Repaid");
   await untilCard("the repaid loan is under the fund's Repaid tab", "120", /Bond burned/);
+  await open("borrower");
+  await untilTabs("collection moves the borrower's loan to Repaid",
+    (counts) => counts["In progress"] === owing["In progress"] - 1 && counts["Repaid"] === owing["Repaid"] + 1);
+  expect("the desk still shows the loans in progress, without it", (await tabs()).chosen === "In progress" && (await loanCard("120")) === "");
+  await chooseTab("Repaid");
+  await untilCard("the borrower's Repaid tab holds it", "120", /Principal and interest repaid/);
   await open("originator");
   await untilTabs("originator desk counts the loan among the repaid ones",
     (counts) => counts["Repaid"] === funded["Repaid"] + 1 && counts["Issued"] === funded["Issued"] - 1);

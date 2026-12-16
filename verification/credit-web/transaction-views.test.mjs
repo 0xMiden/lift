@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { offences } from "../credit-roles/banned-terms.mjs";
 import { stopDecryptingIfActive } from "./supervision.mjs";
+import { collectionAndBurn, issuanceAndReceipt, readTimeline, timelineSince } from "./timeline.mjs";
 
 // Build @lift/credit in frontends first. Run with node --test verification/credit-web/transaction-views.test.mjs.
 async function listen(server) {
@@ -88,6 +89,52 @@ function amountField(markup) {
   assert.ok(input, "missing payment amount field");
   return input.match(/\bvalue="([^"]*)"/)?.[1];
 }
+
+test("the browser walk requires both timeline events from the current loan in order", async (t) => {
+  const require = createRequire(new URL("../../frontends/package.json", import.meta.url));
+  const { parse } = require("next/dist/compiled/node-html-parser");
+  const roles = {
+    originator: { account: "0xscd" }, borrower: { account: "0xborrower" }, investor: { account: "0xfund" },
+    network: { block: 42, stablecoinFaucet: {}, nftFaucet: {}, publicAccounts: [], privateAccounts: [] },
+  };
+  const loan = [
+    ["originator", "issue-credit"], ["borrower", "take-loan"],
+    ["investor", "accept-repayment"], ["originator", "burn-bond"],
+  ];
+  const [earlier, current, other] = ["a", "b", "c"].map(digit => "0x" + digit.repeat(64));
+  const log = [...loan, ...loan].map(([role, label], step) => ({
+    step, label, account: roles[role].account, kind: "transaction", block: 42, transaction: "0x" + String(step).repeat(64),
+    loan: step < loan.length ? earlier : current,
+  }));
+  const page = await serve(t, {
+    service: "credit-demo", phase: "ready", roles, log, results: [], messages: [], presets: [],
+    system: { actions: [{ name: "reset", available: true }] },
+  });
+  const document = parse((await page("/network?view=advanced")).markup);
+  const rows = await readTimeline(expression => runInNewContext(expression, { document }));
+  assert.equal(rows.length, log.length);
+  assert.deepEqual(Array.from(rows, row => row.loan), [...Array(4).fill(current), ...Array(4).fill(earlier)]);
+  const [burn, collect, take, issue, ...previous] = rows;
+  for (const [pattern, first, second, history] of [
+    [issuanceAndReceipt, issue, take, previous],
+    [collectionAndBurn, collect, burn, [take, issue, ...previous]],
+  ]) {
+    const matches = (...recent) => pattern.test(timelineSince([...recent, ...history], history[0].transaction, current));
+    const another = row => ({ ...row, loan: other });
+    assert.equal(matches(), false, "only the previous loan has the pair");
+    assert.equal(matches(first), false, "the second event is missing");
+    assert.equal(matches(second), false, "the first event is missing");
+    assert.equal(matches(first, second), false, "the events are reversed");
+    assert.equal(matches(second, first), true);
+    // Two loans in the same period: one loan's event cannot stand in for the other's.
+    assert.equal(matches(second, another(first)), false, "the first event is another loan's");
+    assert.equal(matches(another(second), first), false, "the second event is another loan's");
+    assert.equal(matches(another(second), another(first)), false, "the pair is another loan's");
+    assert.equal(matches(another(second), second, another(first), first), true, "interleaved loans keep their own pair");
+    assert.equal(matches(second, first.loan ? { ...first, loan: undefined } : first), false, "an event without a loan is not this loan's");
+  }
+  assert.equal(timelineSince(rows, "missing", current), "", "a lost checkpoint cannot match old events");
+});
 
 test("every desk polls for the transaction cards its layout uses", async (t) => {
   const deskRoles = {
@@ -786,6 +833,97 @@ const shows = (text, expected, what) => {
   for (const words of expected) assert.ok(text.includes(words), `${what} lacks "${words}"`);
 };
 
+test("only the SCD sees the seizure destination, decision history and confirmation", async (t) => {
+  const token = "0x" + "f".repeat(64);
+  const loan = pooledLoan(3, {
+    stage: "issued", statusCode: "bond-frozen", bondStatus: "issued", bondFrozen: true,
+    bond: { state: "held", role: "creditor", account: fundAccount },
+    bondOrders: [{ action: "freeze-bond", block: 91, token }], seizeAfter: 111,
+    actions: ["unfreeze-bond", "seize-bond"],
+  });
+  const scd = await bothViews(t, "originator", "originator", {
+    account: "0x" + "1".repeat(30), loans: [loan], actions: [{ name: "propose-loan", available: true }],
+  });
+  for (const { markup, text } of [scd.business, scd.advanced]) {
+    shows(text, ["Unfreeze CCB", "Seize and replace CCB", "FIDC 2 (second fund)", "I confirm permanent seizure"], "SCD");
+    const box = markup.match(/<input[^>]*type="checkbox"[^>]*>/)?.[0];
+    assert.ok(box?.includes('name="target"') && box.includes('value="investor"') && box.includes("required"));
+    assert.doesNotMatch(box, /checked/);
+    assert.match(markup, /name="decision" value="2"/);
+  }
+  shows(scd.advanced.text, ["Freeze CCB · block 91", token], "decision history");
+  assert.ok(!scd.business.text.includes(token));
+
+  // The same frozen CCB on the other desks, even if a backend sent SCD's history with it.
+  const seen = { ...loan, stage: "open", actions: [] };
+  const holder = {
+    balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],
+    actions: ["pay", "claim", "auto-claim", "manual-claim"].map((name) => ({ name, available: true })),
+  };
+  for (const [desk, role, view] of [
+    ["borrower", "borrower", { ...holder, account: "0x" + "4".repeat(30), loans: [{ ...seen, repaymentPending: true }] }],
+    ["fund", "creditor", { ...holder, account: fundAccount, loans: [{ ...seen, holdsBond: true }] }],
+    ["investor", "investor", { ...holder, account: "0x" + "5".repeat(30), loans: [seen] }],
+  ]) {
+    const other = await bothViews(t, desk, role, view);
+    for (const [name, { markup, text }] of Object.entries(other)) {
+      const what = `the ${desk} desk's ${name} view`;
+      assert.match(text, /In progress 1/, `${what} lacks the loan`);
+      for (const words of ["Unfreeze CCB", "Seize and replace CCB", "I confirm permanent seizure", "Freeze CCB · block 91", token, "block 111"]) {
+        assert.ok(!text.includes(words), `${what} shows "${words}"`);
+      }
+      assert.doesNotMatch(markup, /name="decision"|name="target" value="(creditor|investor)"|type="checkbox"[^>]*name="target"/, what);
+    }
+  }
+});
+
+test("a replacement names the receiving fund without announcing a second principal", async (t) => {
+  const replacement = pooledLoan(4, {
+    stage: "issued", statusCode: "replacement-issued", status: "Replacement CCB issued.",
+    bondStatus: "issued", bondGeneration: 1, bond: {
+      state: "awaiting-claim", toRole: "investor", toAccount: "0x" + "5".repeat(30),
+    },
+  });
+  const scd = await bothViews(t, "originator", "originator", {
+    account: "0x" + "1".repeat(30), loans: [replacement], actions: [{ name: "propose-loan", available: true }],
+  });
+  for (const { text } of [scd.business, scd.advanced]) {
+    shows(text, ["Replacement CCB issued", "Ready for FIDC 2 (second fund) to claim"], "replacement");
+    assert.doesNotMatch(text, /Bond and principal (delivered|issued)/);
+  }
+  shows(scd.advanced.text, ["Original fund account"], "financing");
+});
+
+test("the fund sees why a restriction stopped a transfer already in progress", async (t) => {
+  const state = roleState("creditor", wallet());
+  state.results = [{
+    id: 8, role: "creditor", action: "accept-repayment", code: "accept-repayment.rejected",
+    outcome: "rejected", facts: { rejectionCode: "ccb-restricted" },
+    shape: { transactions: 0, rejected: 1, kinds: [] },
+  }];
+  const page = await serve(t, state, "fund");
+  const { text } = await page("/?view=business");
+  shows(text, ["SCD has frozen or replaced this CCB. Nothing was sent."], "rejected collection");
+  assert.deepEqual(offences(text), []);
+});
+
+test("a borrower distinguishes a pending payment from recovery after seizure", async (t) => {
+  const borrower = await bothViews(t, "borrower", "borrower", {
+    account: "0x" + "4".repeat(30), balance: 0, unclaimed: [], autoClaim: true,
+    actions: ["manual-claim", "claim", "pay"].map((name) => ({ name, available: true })),
+    loans: [
+      pooledLoan(1, { statusCode: "repayment-pending", repaymentPending: true }),
+      pooledLoan(2, { statusCode: "reclaim-repayment", repaymentPending: true, bondGeneration: 1,
+        reclaimAt: 103, actions: ["reclaim-repayment"] }),
+    ],
+  });
+  shows(borrower.business.text, ["Payment sent · awaiting collection", "Recover repayment", "previous CCB"], "borrower");
+  shows(borrower.advanced.text, ["Recovery starts at block 103", "Recover repayment"], "borrower");
+  for (const { markup } of [borrower.business, borrower.advanced]) {
+    assert.doesNotMatch(markup, /value="(repay|seize-bond|freeze-bond)"/);
+  }
+});
+
 test("the pool's desk shows its public state and has nothing to press", async (t) => {
   const deal = { bond: "0x" + "c".repeat(64), depositor: fundAccount, depositorRole: "creditor", loan: 800, redemption: 816,
     deadline: 140, deadlinePassed: false, secondsLeft: 240 };
@@ -823,6 +961,13 @@ test("a fund's desk words a CCB's way through the pool, with the deadline as tim
       ["has not lent", "has blocked an account", "comes back to this fund in about 2 minutes", "Take the CCB back"]],
     [{ statusCode: "pool-paying", pool: { ...pledged, state: "paying", returnsAt: 135, returnsInSeconds: 180 } },
       ["Payment sent to the lending pool", "hands the CCB over by itself"]],
+    // SCD had the CCB frozen when the pool's deadline passed: first still frozen, then lifted
+    [{ statusCode: "bond-frozen", bondFrozen: true, pool: { ...pledged, deadlineExtended: true, secondsLeft: null } },
+      ["Redeem by", "after the freeze is lifted", "gets the full time to redeem again"]],
+    [{ statusCode: "pledged", pool: { ...pledged, deadline: 165, deadlineExtended: true }, actions: ["redeem-bond"] },
+      ["Redeem by", "in about 4 minutes", "this fund gets the full time to redeem again", "Redeem the CCB"]],
+    [{ statusCode: "pool-held", pool: { ...pledged, deadline: 165, deadlineExtended: true, mine: false, loan: null } },
+      ["Can be bought", "in about 4 minutes", "FIDC 2 (second fund) gets the full time to redeem again"]],
   ];
   const view = {
     account: fundAccount, balance: 800, availableBalance: "800", frozenAmount: "0", confiscatedAmount: "0", autoClaim: false, unclaimed: [],

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use miden_protocol::asset::AssetAmount;
 use serde::{Deserialize, Serialize};
 
-use super::{messages::Role, wallet::Unclaimed};
+use super::{Action, messages::Role, wallet::Unclaimed};
 
 /// The lending pool's name in the API, where a role's name stands otherwise: as the target of
 /// the issuer's controls and as the holder of a bond.
@@ -65,6 +65,8 @@ pub(super) struct PoolDealView {
     /// The first block from which anyone who pays the redemption amount takes the bond.
     pub deadline: Option<u32>,
     pub deadline_passed: bool,
+    /// A freeze outlasted the pool's deadline, so the desks moved it. See `fund::Hold`.
+    pub deadline_extended: bool,
     /// Roughly how long until the deadline, from the block interval.
     pub seconds_left: Option<u64>,
     /// Whether the fund still has to receive the loan the pool paid out.
@@ -87,7 +89,7 @@ pub(super) struct PoolDealView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BondView {
-    /// `not-issued`; `issue-note`: minted into the note the first fund fills; `held`: in an
+    /// `not-issued`; `awaiting-claim`: original or replacement awaiting its fund; `held`: in an
     /// account's vault, which is the lending pool's if `pool` is set; `in-transit`: in a payment
     /// note, private between wallets and public from the pool; `offered`: in a private swap
     /// note that whoever holds its details can take; `to-pool`: in the public note that
@@ -104,6 +106,18 @@ pub(super) struct BondView {
     pub to_role: Option<Role>,
     /// The block of the last change.
     pub block: Option<u32>,
+}
+
+/// Confirmed decisions in the SCD's own log. The payment issuer, funds and borrower
+/// receive neither this history nor the identity of the replacement holder.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BondOrder {
+    pub action: String,
+    pub block: u32,
+    pub token: String,
+    pub replacement: Option<String>,
+    pub target: Option<Role>,
 }
 
 /// A loan as one role knows it. A role fills only the fields it has learnt, from messages, its
@@ -143,6 +157,13 @@ pub(super) struct LoanView {
     pub bond_status: Option<&'static str>,
     /// Where the bond is, by the ledger the originator keeps from the blocks with its key.
     pub bond: Option<BondView>,
+    /// Current restrictions read independently by each party from the SCD faucet.
+    pub bond_frozen: bool,
+    pub bond_generation: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bond_orders: Vec<BondOrder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seize_after: Option<u32>,
 
     // a fund's
     /// The terms name this fund as the creditor.
@@ -165,6 +186,10 @@ pub(super) struct LoanView {
     // the borrower's
     pub loan_note_seen: bool,
     pub drawn: bool,
+    pub repayment_pending: bool,
+    /// Present only if an outstanding payment requests a superseded token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reclaim_at: Option<u32>,
     pub repaid: bool,
 
     /// The actions this role can take on the loan now.
@@ -172,6 +197,53 @@ pub(super) struct LoanView {
 }
 
 impl LoanView {
+    /// Reused after refreshing the tracker immediately before SCD signs.
+    pub fn check_control(
+        &self,
+        action: Action,
+        target: Option<Role>,
+        tip: u32,
+    ) -> Result<(), &'static str> {
+        if self.bond_status != Some("issued")
+            || self
+                .bond
+                .as_ref()
+                .is_none_or(|b| matches!(b.state, "returning" | "burned" | "not-issued"))
+        {
+            return Err("Only an issued, unsettled CCB can be restricted.");
+        }
+        if action == Action::FreezeBond {
+            if self.bond_frozen {
+                return Err("This CCB is already frozen.");
+            }
+        } else if !self.bond_frozen {
+            return Err("Freeze this CCB first.");
+        }
+        if action == Action::SeizeBond {
+            if target.is_none() || target != self.seizure_target() {
+                return Err(
+                    "Seizure requires a fund-held or listed CCB and the other fund as recipient.",
+                );
+            }
+            if self.seize_after.is_none_or(|at| tip < at) {
+                return Err("Wait for transfers proved before the freeze to expire.");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn seizure_target(&self) -> Option<Role> {
+        let bond = self.bond.as_ref()?;
+        if bond.pool || !matches!(bond.state, "held" | "offered") {
+            return None;
+        }
+        match bond.role? {
+            Role::Creditor => Some(Role::Investor),
+            Role::Investor => Some(Role::Creditor),
+            _ => None,
+        }
+    }
+
     pub fn ready_to_issue(&self) -> bool {
         self.accepted == Some(true)
             && self.escrowed

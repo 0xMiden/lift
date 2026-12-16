@@ -1,5 +1,6 @@
 import { Activity, ArrowDownLeft, ArrowRight, Banknote, Building2, CircleAlert, Eye, FileText, Landmark, Layers, Lock, Mail, Wallet } from "lucide-react";
 import { PledgeAmount, Step, Tabs } from "./controls";
+import { BondDecision, BondNotice } from "./bond";
 import { AccountsTable } from "./ledger";
 import { names } from "./parties";
 import { bondPlace, business, lasting, loanSteps, loanStatus, movement, percent, pledgeDefault, reason, reference, registerStatus, stepSummary, actionLabel, within } from "./terms";
@@ -123,7 +124,8 @@ const actionLabelOn = (name, role) =>
 // What a sale's price is called, by whether this fund sells or buys and whether it happened.
 const saleCaption = (sale) =>
   sale.selling ? (sale.filled ? "Sold for" : "Offered for") : sale.filled ? "Bought for" : "Offered to this fund for";
-const deadline = (deal) => (deal.deadlinePassed ? "passed" : within(deal.secondsLeft));
+const deadline = (deal) =>
+  deal.deadlinePassed ? "passed" : deal.deadlineExtended && deal.secondsLeft == null ? "after the freeze is lifted" : within(deal.secondsLeft);
 
 // A CCB's passage through the lending pool, on a fund's loan.
 function PoolDeal({ deal, role }) {
@@ -138,6 +140,7 @@ function PoolDeal({ deal, role }) {
     pledged && deal.mine && deal.deadlinePassed && `The deadline has passed: whoever pays the amount to redeem now gets the CCB, ${other} included.`,
     pledged && !deal.mine && deal.deadlinePassed && "The deadline has passed: this fund can buy the CCB for the price at the pool.",
     pledged && !deal.mine && !deal.deadlinePassed && `Until the deadline only ${other} can take the CCB back. After it this fund can buy the CCB.`,
+    pledged && deal.deadlineExtended && `SCD had frozen this CCB when the pool's deadline passed, so ${deal.mine ? "this fund" : other} gets the full time to redeem again once the freeze is lifted.`,
     deal.state === "paying" && "The lending pool hands the CCB over by itself, usually within a minute or two.",
     deal.state === "payment-refused" && `${deal.reason} If the pool still does not accept the payment, it comes back to this fund ${back}.`,
     deal.state === "released" && "The CCB is on its way to this fund.",
@@ -246,7 +249,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
             <span className="caption">Loan and bond (CCB)</span>
           </div>
         </div>
-        <span className={"pill " + (actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
+        <span className={"pill " + (loan.bondFrozen || loan.reclaimAt ? "warn" : actions.length ? "ready" : "")}>{loanStatus(kind, loan)}</span>
       </div>
       <div className="record-main">
         <div>
@@ -274,6 +277,7 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
           </div>
         )}
       </div>
+      <BondNotice loan={loan} role={role} />
       {loan.pool && <PoolDeal deal={loan.pool} role={role} />}
       {/* a fund is told neither who borrows nor of a loan the borrower has not accepted */}
       {(loan.accepted != null || loan.bondStatus) && (
@@ -289,7 +293,8 @@ function Loan({ loan, role, kind, submit, automatic, pool }) {
         <p className="hint">This account accepts incoming loan payments and bonds automatically.</p>
       )}
       {actions.map((name) => (
-        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} fields={{ loan: loan.id, actor: role }}>
+        <Step key={name} submit={submit} name={name} label={loanActions[`${name}:${loan.pool?.next}`] ?? actionLabelOn(name, role) ?? actionLabel(name)} secondary={name === "freeze-bond"} fields={{ loan: loan.id, actor: role }}>
+          <BondDecision name={name} loan={loan} />
           {name === "offer-loan" && (
             <label>
               Fund

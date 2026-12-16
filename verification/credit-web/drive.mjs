@@ -9,13 +9,13 @@
 // by hand, and at the end switches one back and lets it claim a mint by itself. It also reads
 // what each fund is shown and fails if the borrower's account is anywhere in it.
 //
-//   CREDIT_API=http://credit-api:57331 node drive.mjs [tracking] [bond] [sale] [confiscation]
+//   CREDIT_API=http://credit-api:57331 node drive.mjs [tracking] [bond] [sale] [ccb] [confiscation]
 //
 // The API has no host port. Run this where the API is reachable, for example inside the
 // frontend's container: docker exec -i <credit-web container> node - < drive.mjs
 const api = process.env.CREDIT_API ?? "http://credit-api:57331";
 const wanted = process.argv.slice(2).filter((name) => !name.startsWith("-"));
-const stages = wanted.length ? wanted : ["tracking", "bond", "sale", "confiscation"];
+const stages = wanted.length ? wanted : ["tracking", "bond", "sale", "ccb", "confiscation"];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function state() {
@@ -142,8 +142,8 @@ async function hold(current, role, amount) {
   await act("mint", { target: role, amount: missing });
   return act("claim", { actor: role });
 }
-async function waitLoan(role, loan, predicate) {
-  for (let attempt = 0; attempt < 150; attempt++) {
+async function waitLoan(role, loan, predicate, attempts = 150) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const current = await settled();
     if (predicate(current.roles[role].loans.find((item) => item.id === loan))) return current;
     await sleep(1500);
@@ -170,7 +170,8 @@ async function originate(current, principal, percent) {
 async function issueAndClaim(loan) {
   const id = { loan: loan.id };
   let current = await waitLoan("originator", loan.id, (l) => l?.bondStatus === "issued");
-  const issues = current.results.filter((step) => step.code === "issue-bond.confirmed" && step.facts.loan === loan.id);
+  const issues = current.results.filter((step) => step.action === "issue-bond" && step.facts.loan === loan.id);
+  check("one final issuance receipt", issues.map((step) => step.outcome), ["confirmed"]);
   check("SCD issued this loan once, automatically", issues.map((step) => step.facts.automatic), [true]);
   const [step] = issues;
   const own = current.roles.originator.transactions.filter((tx) => tx.step === step.id);
@@ -328,6 +329,53 @@ if (stages.includes("sale")) {
   check("bond in the faucet's public storage", current.roles.originator.loans.find((l) => l.id === loan.id).bondStatus, "burned");
   await bondIs(loan.id, "burned", "investor");
   if (current.roles.authority.tracking.decrypting) await reconcile("the sold and repaid loan");
+}
+
+if (stages.includes("ccb")) {
+  console.log("== CCB: seize a listed bond, sell the replacement, then collect ==");
+  let loan;
+  [current, loan] = await originate(current, 120, 5);
+  const id = { loan: loan.id };
+  const creditor = { actor: "creditor", ...id };
+  const investor = { actor: "investor", ...id };
+  const mine = (role) => current.roles[role].loans.find((l) => l.id === loan.id);
+  await act("fund-loan", creditor);
+  current = await issueAndClaim(loan);
+  current = await hold(current, "borrower", loan.interest);
+  current = await hold(current, "creditor", 121);
+  await act("take-loan", id);
+  await act("offer-sale", { ...creditor, price: 119 });
+  await bondIs(loan.id, "offered", "creditor");
+  await act("freeze-bond", id);
+  for (const role of ["borrower", "creditor", "investor"]) {
+    await waitLoan(role, loan.id, (l) => l?.bondFrozen);
+  }
+  await refused("buy-bond", investor, "frozen this CCB");
+  await refused("repay", id, "frozen this CCB");
+  await waitLoan("originator", loan.id, (l) => l?.actions.includes("seize-bond"), 600);
+  await act("seize-bond", { ...id, target: "investor" });
+  current = await waitLoan("investor", loan.id, (l) => l?.bondClaimable);
+  check("the old listing is retired", mine("investor").sale, null);
+  fundsBlind(current, "replacement delivery");
+  current = await act("claim-bond", investor);
+  await bondIs(loan.id, "held", "investor");
+  const before = ["creditor", "investor"].map((role) => balance(current, role));
+  await act("offer-sale", { ...investor, price: 121 });
+  await waitLoan("creditor", loan.id, (l) => l?.actions.includes("buy-bond"));
+  current = await act("buy-bond", creditor);
+  check("the buyer cannot list the replacement again", mine("creditor").actions.includes("offer-sale"), false);
+  await refused("offer-sale", creditor, "already been offered for sale");
+  await bondIs(loan.id, "held", "creditor");
+  current = await act("claim", { actor: "investor" });
+  check("the replacement seller received the price", balance(current, "investor"), before[1] + 121);
+  await act("repay", id);
+  await waitLoan("creditor", loan.id, (l) => l?.repaymentSeen);
+  current = await act("accept-repayment", creditor);
+  check("the buyer collected on the original terms", balance(current, "creditor"), before[0] - 121 + loan.repayment);
+  await waitLoan("borrower", loan.id, (l) => l?.repaid);
+  await bondIs(loan.id, "burned", "creditor");
+  check("the cash authority knows no loan", current.roles.authority.loans, null);
+  if (current.roles.authority.tracking.decrypting) await reconcile("the replaced and repaid CCB");
 }
 
 if (stages.includes("confiscation")) {
