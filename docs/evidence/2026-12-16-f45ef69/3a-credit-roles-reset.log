@@ -1,0 +1,122 @@
+ Container lift-credit-v2-ccb-credit-creditor-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Stopping 
+ Container lift-credit-v2-ccb-credit-holder-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-authority-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-creditor-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-holder-1 Stopping 
+ Container lift-credit-v2-ccb-credit-originator-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-pool-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-borrower-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Stopping 
+ Container lift-credit-v2-ccb-credit-authority-1 Stopping 
+ Container lift-credit-v2-ccb-credit-recovery-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-pool-1 Stopping 
+ Container lift-credit-v2-ccb-credit-borrower-1 Stopping 
+ Container lift-credit-v2-ccb-credit-recovery-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Stopping 
+ Container lift-credit-v2-ccb-credit-investor-1 Stopping 
+ Container lift-credit-v2-ccb-credit-originator-1 Stopping 
+ Container lift-credit-v2-ccb-credit-investor-web-1 Stopping 
+ Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Stopping 
+ Container lift-credit-v2-ccb-credit-holder-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Stopped 
+ Container lift-credit-v2-ccb-credit-authority-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Stopped 
+ Container lift-credit-v2-ccb-credit-creditor-1 Stopped 
+ Container lift-credit-v2-ccb-credit-creditor-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-holder-1 Stopped 
+ Container lift-credit-v2-ccb-credit-recovery-1 Stopped 
+ Container lift-credit-v2-ccb-credit-pool-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-originator-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-pool-1 Stopped 
+ Container lift-credit-v2-ccb-credit-borrower-1 Stopped 
+ Container lift-credit-v2-ccb-credit-recovery-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Stopped 
+ Container lift-credit-v2-ccb-credit-authority-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Stopped 
+ Container lift-credit-v2-ccb-credit-investor-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Stopped 
+ Container lift-credit-v2-ccb-credit-borrower-web-1 Stopped 
+ Container lift-credit-v2-ccb-credit-originator-1 Stopped 
+ Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Stopped 
+ Container lift-credit-v2-ccb-credit-investor-web-1 Stopped 
+Going to remove lift-credit-v2-ccb-credit-recovery-web-1, lift-credit-v2-ccb-credit-creditor-web-1, lift-credit-v2-ccb-credit-authority-web-1, lift-credit-v2-ccb-credit-originator-web-1, lift-credit-v2-ccb-credit-borrower-web-1, lift-credit-v2-ccb-credit-investor-web-1, lift-credit-v2-ccb-credit-holder-web-1, lift-credit-v2-ccb-credit-pool-web-1, lift-credit-v2-ccb-credit-pool-1, lift-credit-v2-ccb-credit-originator-1, lift-credit-v2-ccb-credit-investor-1, lift-credit-v2-ccb-credit-authority-1, lift-credit-v2-ccb-credit-borrower-1, lift-credit-v2-ccb-credit-creditor-1, lift-credit-v2-ccb-credit-holder-1, lift-credit-v2-ccb-credit-recovery-1, lift-credit-v2-ccb-credit-bootstrap-originator-1, lift-credit-v2-ccb-credit-bootstrap-holder-1, lift-credit-v2-ccb-credit-bootstrap-investor-1, lift-credit-v2-ccb-credit-bootstrap-creditor-1, lift-credit-v2-ccb-credit-bootstrap-authority-1, lift-credit-v2-ccb-credit-bootstrap-borrower-1, lift-credit-v2-ccb-credit-bootstrap-recovery-1
+ Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Removing 
+ Container lift-credit-v2-ccb-credit-recovery-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-borrower-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-creditor-1 Removing 
+ Container lift-credit-v2-ccb-credit-holder-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Removing 
+ Container lift-credit-v2-ccb-credit-pool-1 Removing 
+ Container lift-credit-v2-ccb-credit-creditor-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-originator-1 Removing 
+ Container lift-credit-v2-ccb-credit-holder-1 Removing 
+ Container lift-credit-v2-ccb-credit-originator-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-authority-1 Removing 
+ Container lift-credit-v2-ccb-credit-pool-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Removing 
+ Container lift-credit-v2-ccb-credit-authority-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-borrower-1 Removing 
+ Container lift-credit-v2-ccb-credit-investor-web-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Removing 
+ Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Removing 
+ Container lift-credit-v2-ccb-credit-recovery-1 Removing 
+ Container lift-credit-v2-ccb-credit-investor-1 Removing 
+ Container lift-credit-v2-ccb-credit-holder-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-authority-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Removed 
+ Container lift-credit-v2-ccb-credit-holder-1 Removed 
+ Container lift-credit-v2-ccb-credit-investor-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Removed 
+ Container lift-credit-v2-ccb-credit-authority-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-creditor-1 Removed 
+ Container lift-credit-v2-ccb-credit-investor-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Removed 
+ Container lift-credit-v2-ccb-credit-recovery-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-recovery-1 Removed 
+ Container lift-credit-v2-ccb-credit-originator-1 Removed 
+ Container lift-credit-v2-ccb-credit-pool-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-pool-1 Removed 
+ Container lift-credit-v2-ccb-credit-originator-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Removed 
+ Container lift-credit-v2-ccb-credit-borrower-web-1 Removed 
+ Container lift-credit-v2-ccb-credit-borrower-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Removed 
+ Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Removed 
+ Container lift-credit-v2-ccb-credit-creditor-web-1 Removed 
+lift-credit-v2-ccb_credit-originator-state
+lift-credit-v2-ccb_credit-originator-token
+lift-credit-v2-ccb_credit-originator-enrollment
+lift-credit-v2-ccb_credit-creditor-state
+lift-credit-v2-ccb_credit-creditor-token
+lift-credit-v2-ccb_credit-creditor-enrollment
+lift-credit-v2-ccb_credit-investor-state
+lift-credit-v2-ccb_credit-investor-token
+lift-credit-v2-ccb_credit-investor-enrollment
+lift-credit-v2-ccb_credit-borrower-state
+lift-credit-v2-ccb_credit-borrower-token
+lift-credit-v2-ccb_credit-borrower-enrollment
+lift-credit-v2-ccb_credit-authority-state
+lift-credit-v2-ccb_credit-authority-token
+lift-credit-v2-ccb_credit-authority-enrollment
+lift-credit-v2-ccb_credit-holder-state
+lift-credit-v2-ccb_credit-holder-token
+lift-credit-v2-ccb_credit-holder-enrollment
+lift-credit-v2-ccb_credit-recovery-state
+lift-credit-v2-ccb_credit-recovery-token
+lift-credit-v2-ccb_credit-recovery-enrollment
+lift-credit-v2-ccb_credit-pool-state
+lift-credit-v2-ccb_credit-pool-token
+lift-credit-v2-ccb_credit-pool-enrollment
+lift-credit-v2-ccb_credit-provision-state
+lift-credit-v2-ccb_credit-observer-state
+lift-credit-v2-ccb_credit-observer-token
+lift-credit-v2-ccb_credit-observer-enrollment
+lift-credit-v2-ccb_credit-observer-seat

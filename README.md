@@ -243,6 +243,8 @@ The role tests cannot run a single stage. The stages build on each other and on 
 
 ### Evidence for the LIFT review (D8 to D10)
 
+**Recorded results.** The [test run of 2026-12-16](docs/evidence/2026-12-16-f45ef69/RUN.md) has the full output of all three kinds of tests, with every test, scenario and stage by name, so the results can be read without running anything.
+
 This is part 3: where to find the tests LIFT asked for. The left column quotes LIFT's Development Scope v0.6. Each row names one test and what it asserts. The command that runs it is in the list under each table, by row number. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network). The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 
 How to read the commands:

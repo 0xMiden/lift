@@ -1,0 +1,860 @@
+ Image lift-credit-v2-ccb-credit-e2e Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 596B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile.roles
+#2 transferring dockerfile: 7.20kB 0.0s done
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/debian:bookworm-slim
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+#4 DONE 0.9s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 453B done
+#5 DONE 0.0s
+
+#6 [internal] preparing inline document
+#6 DONE 0.0s
+
+#7 [runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+#7 resolve docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e 0.0s done
+#7 DONE 0.0s
+
+#8 [build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+#8 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c 0.0s done
+#8 DONE 0.0s
+
+#9 [internal] load build context
+#9 transferring context: 166.95kB 0.3s done
+#9 DONE 0.3s
+
+#10 [build  2/10] WORKDIR /src
+#10 CACHED
+
+#11 [build  3/10] COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+#11 CACHED
+
+#12 [build  9/10] COPY verification/atomic-ccb ./verification/atomic-ccb
+#12 CACHED
+
+#13 [build  7/10] RUN ./scripts/prepare-credit-sdk.sh
+#13 CACHED
+
+#14 [build  8/10] COPY crates ./crates
+#14 CACHED
+
+#15 [build  4/10] COPY deps/protocol ./deps/protocol
+#15 CACHED
+
+#16 [build  5/10] COPY deps/client-credit.patch ./deps/client-credit.patch
+#16 CACHED
+
+#17 [build  6/10] COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh
+#17 CACHED
+
+#18 [build 10/10] COPY --chmod=0755 <<EOF /usr/local/bin/build-bins
+#18 CACHED
+
+#19 [build-credit 1/1] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
+#19 CACHED
+
+#20 [runtime 2/2] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+#20 CACHED
+
+#21 [credit-e2e 1/2] RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit
+#21 CACHED
+
+#22 [credit-e2e 2/2] COPY --from=build-credit /out/bin/drex-credit-e2e /usr/local/bin/drex-credit-e2e
+#22 DONE 3.3s
+
+#23 exporting to image
+#23 exporting layers
+#23 exporting layers 3.3s done
+#23 exporting manifest sha256:3c69a5489b24a00ff72c4cce8c795d372e32ea73096bbf83edfeccdcda56efa9 0.0s done
+#23 exporting config sha256:4f4c3280ead6bf7f9b284b12d6155379e1103b4d6ff17daf0665432ae0612ded 0.0s done
+#23 exporting attestation manifest sha256:9a886c2bc77ba0bb0db4c421057cb82c2bc302552f2e2317181a08e0494b0865 0.0s done
+#23 exporting manifest list sha256:5b9a0a6c230482144ad5c7f8c6ce3c415e8199c7b8cee2388b1033aa4b833693 0.0s done
+#23 naming to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest
+#23 naming to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest done
+#23 unpacking to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest
+#23 unpacking to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest 2.6s done
+#23 DONE 6.1s
+
+#24 resolving provenance for metadata file
+#24 DONE 0.0s
+ Image lift-credit-v2-ccb-credit-e2e Built 
+time="2026-12-16T17:01:41+01:00" level=warning msg="Found orphan containers (lift-credit-v2-ccb-credit-web-1, lift-credit-v2-ccb-credit-recovery-web-1, lift-credit-v2-ccb-credit-creditor-web-1, lift-credit-v2-ccb-credit-authority-web-1, lift-credit-v2-ccb-credit-originator-web-1, lift-credit-v2-ccb-credit-borrower-web-1, lift-credit-v2-ccb-credit-investor-web-1, lift-credit-v2-ccb-credit-holder-web-1, lift-credit-v2-ccb-credit-pool-web-1, lift-credit-v2-ccb-credit-pool-1, lift-credit-v2-ccb-credit-originator-1, lift-credit-v2-ccb-credit-investor-1, lift-credit-v2-ccb-credit-authority-1, lift-credit-v2-ccb-credit-borrower-1, lift-credit-v2-ccb-credit-creditor-1, lift-credit-v2-ccb-credit-holder-1, lift-credit-v2-ccb-credit-recovery-1, lift-credit-v2-ccb-credit-bootstrap-originator-1, lift-credit-v2-ccb-credit-bootstrap-holder-1, lift-credit-v2-ccb-credit-bootstrap-investor-1, lift-credit-v2-ccb-credit-bootstrap-creditor-1, lift-credit-v2-ccb-credit-bootstrap-authority-1, lift-credit-v2-ccb-credit-bootstrap-borrower-1, lift-credit-v2-ccb-credit-bootstrap-recovery-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Starting 
+ Container lift-credit-v2-ccb-otel-collector-1 Starting 
+ Container lift-credit-v2-ccb-otel-collector-1 Started 
+ Container lift-credit-v2-ccb-tx-prover-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+ Container lift-credit-v2-ccb-tx-prover-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+ Container lift-credit-v2-ccb-validator-3-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+ Container lift-credit-v2-ccb-validator-1-1 Starting 
+ Container lift-credit-v2-ccb-validator-2-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Starting 
+ Container lift-credit-v2-ccb-validator-3-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+ Container lift-credit-v2-ccb-validator-1-1 Started 
+ Container lift-credit-v2-ccb-validator-2-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Starting 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Started 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Started 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+ Container lift-credit-v2-ccb-sequencer-1 Starting 
+ Container lift-credit-v2-ccb-sequencer-1 Started 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+ Container lift-credit-v2-ccb-sequencer-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+ Container lift-credit-v2-ccb-sequencer-1 Healthy 
+ Container lift-credit-v2-ccb-ntx-builder-1 Starting 
+ Container lift-credit-v2-ccb-ntx-builder-1 Started 
+ Container lift-credit-v2-ccb-ntx-builder-1 Waiting 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+ Container lift-credit-v2-ccb-validator-1-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+ Container lift-credit-v2-ccb-validator-2-1 Waiting 
+ Container lift-credit-v2-ccb-tx-prover-1 Waiting 
+ Container lift-credit-v2-ccb-validator-3-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+ Container lift-credit-v2-ccb-sequencer-1 Waiting 
+ Container lift-credit-v2-ccb-otel-collector-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+ Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+ Container lift-credit-v2-ccb-otel-collector-1 Healthy 
+ Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+ Container lift-credit-v2-ccb-ntx-builder-1 Healthy 
+ Container lift-credit-v2-ccb-validator-2-1 Healthy 
+ Container lift-credit-v2-ccb-validator-3-1 Healthy 
+ Container lift-credit-v2-ccb-sequencer-1 Healthy 
+ Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+ Container lift-credit-v2-ccb-tx-prover-1 Healthy 
+ Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+ Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+ Container lift-credit-v2-ccb-validator-1-1 Healthy 
+ Volume lift-credit-v2-ccb_credit-state Creating 
+ Volume lift-credit-v2-ccb_credit-state Created 
+time="2026-12-16T17:01:51+01:00" level=warning msg="Found orphan containers (lift-credit-v2-ccb-credit-web-1, lift-credit-v2-ccb-credit-recovery-web-1, lift-credit-v2-ccb-credit-creditor-web-1, lift-credit-v2-ccb-credit-authority-web-1, lift-credit-v2-ccb-credit-originator-web-1, lift-credit-v2-ccb-credit-borrower-web-1, lift-credit-v2-ccb-credit-investor-web-1, lift-credit-v2-ccb-credit-holder-web-1, lift-credit-v2-ccb-credit-pool-web-1, lift-credit-v2-ccb-credit-pool-1, lift-credit-v2-ccb-credit-originator-1, lift-credit-v2-ccb-credit-investor-1, lift-credit-v2-ccb-credit-authority-1, lift-credit-v2-ccb-credit-borrower-1, lift-credit-v2-ccb-credit-creditor-1, lift-credit-v2-ccb-credit-holder-1, lift-credit-v2-ccb-credit-recovery-1, lift-credit-v2-ccb-credit-bootstrap-originator-1, lift-credit-v2-ccb-credit-bootstrap-holder-1, lift-credit-v2-ccb-credit-bootstrap-investor-1, lift-credit-v2-ccb-credit-bootstrap-creditor-1, lift-credit-v2-ccb-credit-bootstrap-authority-1, lift-credit-v2-ccb-credit-bootstrap-borrower-1, lift-credit-v2-ccb-credit-bootstrap-recovery-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container lift-credit-v2-ccb-credit-e2e-run-aac807760b72 Creating 
+ Container lift-credit-v2-ccb-credit-e2e-run-aac807760b72 Created 
+== bond ==
+account  scd  0x49f55c02faae56f13489ab69c23ee5
+account  issuer  0x2e9cb9e3aafb4b816b49893852e632
+account  creditor  0x55abb07855138501545ef3c02b7066
+account  investor  0x05d734996913cc417050a4c11aa8ee
+account  borrower  0x19c03671f09234c152895ff835c295
+01-fund-wallets  tx 0x334cd200df6f16439affdc34619f42157f632d8302979057f12f313aa530075a  block 134
+02-issuer-claims-fees  tx 0x4b22f35178040a5bdd396dc733df540079e4a3f47f1f456c1dac27079c0dad7d  block 135
+account  stablecoin-faucet  0x60e8ce2104c570b168cf849acc2254
+0x2e9cb9e3aafb4b816b49893852e632-0xc856687d45d55d70e8b805b0c1a1de460f5a68a0a8831e21742c0a0aaa7db548-fund-stablecoin-faucet  proving 0xf540156593c1e82081ea69caa1ab410b2d3b73c55f7ec57ee5de741c5ca40b7c
+0x2e9cb9e3aafb4b816b49893852e632-0xc856687d45d55d70e8b805b0c1a1de460f5a68a0a8831e21742c0a0aaa7db548-fund-stablecoin-faucet  0xf540156593c1e82081ea69caa1ab410b2d3b73c55f7ec57ee5de741c5ca40b7c  block 136
+0x60e8ce2104c570b168cf849acc2254-0xc856687d45d55d70e8b805b0c1a1de460f5a68a0a8831e21742c0a0aaa7db548-deploy-stablecoin-faucet  proving 0xe46fd072cef8634ca8079f095c845b40ddfb23af2b7f276e53658726444cfe76
+0x60e8ce2104c570b168cf849acc2254-0xc856687d45d55d70e8b805b0c1a1de460f5a68a0a8831e21742c0a0aaa7db548-deploy-stablecoin-faucet  0xe46fd072cef8634ca8079f095c845b40ddfb23af2b7f276e53658726444cfe76  block 137
+05-scd-deploys-faucet  tx 0x3ce5771c064c795d7b5b3565a0343772893dd72c8da604418ae5e6d6c96c0b7c  block 138
+06-issuer-sends-mint-principal  tx 0x7d8d38d5c1037213abba0ec913cfc60da9c3d330ad775f33f66b2a78d37f7736  block 139
+07-faucet-executes-mint-principal  network tx 0xcb91c0cf817a3279c1f69d5b7253d01cf4b2f3847847c13d1a59ee36e9a2ae79  block 140
+08-fund-receives-principal  tx 0x0c554032ea2e4b714adc4ae8e0ee510217e4b2b420a03b437130579c17846d11  block 141
+09-issuer-sends-mint-interest  tx 0x1394214bab3f41383f5cf1e74ff95045f948ef66c56f3059ccc54ae54ca0b45b  block 142
+10-faucet-executes-mint-interest  network tx 0x3ed0331b856781683b925d54f27fd73b95d776cc7586ce0f573e0952c6d8774e  block 143
+11-borrower-receives-interest  tx 0x9a58744283f05e7f92aa4f521133a957c30fe2b3cb73cf4af4b99dd93296bc33  block 144
+12-fund-buyer  tx 0x504e27b6a1b50e376e87b0504fa82310f1eb00bd5710bf4b21e3c0f0fcfaec47  block 145
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-authorize-loan  proving 0x5d459f31bacf3f3eb40bb8ef10f3fd24f7d562c2554077303c85aba32955e947
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-authorize-loan  0x5d459f31bacf3f3eb40bb8ef10f3fd24f7d562c2554077303c85aba32955e947  block 146
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-fund-loan  proving 0x0cb2ce512e745f636528d8738ec9e802502a7c6b72ec720d3c27eacd1e3f104f
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-fund-loan  0x0cb2ce512e745f636528d8738ec9e802502a7c6b72ec720d3c27eacd1e3f104f  block 149
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 50
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+15-single-input-issuance  rejected: MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note (error code 16192466641660722007)
+16-single-input-issuance  rejected: ESCROW note must be consumed together with its sibling note and no other note (error code 16471039118479698016)
+0x19c03671f09234c152895ff835c295-0xc49a8e529576b7b36c8358b0f621ec62136594efee5be76e7a0d4b5866d5d105-authorize-other-loan  proving 0x8a12853e3c966a75cecbcbdacd0f912760424cb3be22273f207682f44e84fe42
+0x19c03671f09234c152895ff835c295-0xc49a8e529576b7b36c8358b0f621ec62136594efee5be76e7a0d4b5866d5d105-authorize-other-loan  0x8a12853e3c966a75cecbcbdacd0f912760424cb3be22273f207682f44e84fe42  block 150
+18-mismatched-escrow  rejected: the first input note does not have the storage commitment the ESCROW note commits to (error code 15065421319501776420)
+0x19c03671f09234c152895ff835c295-0xc49a8e529576b7b36c8358b0f621ec62136594efee5be76e7a0d4b5866d5d105-cancel-other-request  proving 0xe8c47495608a261f3e760688661373043b9b70cbc13cc61a58174afaae59fd20
+0x19c03671f09234c152895ff835c295-0xc49a8e529576b7b36c8358b0f621ec62136594efee5be76e7a0d4b5866d5d105-cancel-other-request  0xe8c47495608a261f3e760688661373043b9b70cbc13cc61a58174afaae59fd20  block 151
+0x49f55c02faae56f13489ab69c23ee5-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-issue-credit  proving 0x1d7c5744cf3e6b5436f29ce1b2a1c943354093e213f0441a045358a6af12511f
+0x49f55c02faae56f13489ab69c23ee5-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-issue-credit  0x1d7c5744cf3e6b5436f29ce1b2a1c943354093e213f0441a045358a6af12511f  block 154
+check  signed faucet balance after issuing: AssetAmount(0)
+check  on-chain NFT issuance: "issued"
+0x49f55c02faae56f13489ab69c23ee5-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-issue-credit  0x1d7c5744cf3e6b5436f29ce1b2a1c943354093e213f0441a045358a6af12511f  block 154
+check  replayed Issue: 0x1d7c5744cf3e6b5436f29ce1b2a1c943354093e213f0441a045358a6af12511f
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 50
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-take-loan  proving 0x710ec8a1480bd37550bcbd959a56ae65567f7ed9866f01754ff4dae5172a0136
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-take-loan  0x710ec8a1480bd37550bcbd959a56ae65567f7ed9866f01754ff4dae5172a0136  block 155
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-claim-bond  proving 0x3c3505e927ccc878bbc6c5b92059207cfb9322bb7953203c4827fe176f9b267d
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-claim-bond  0x3c3505e927ccc878bbc6c5b92059207cfb9322bb7953203c4827fe176f9b267d  block 156
+check  initial bond holder: Held(V1(AccountIdV1 { suffix: 6079564553684805120, prefix: 6173221745111303425 }))
+check  borrower receives exact principal: AssetAmount(1050)
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-repay  proving 0xc29d4d53b0b1bf1411bff7642a61fc275f811b782af747731d4117ada5300008
+0x19c03671f09234c152895ff835c295-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-repay  0xc29d4d53b0b1bf1411bff7642a61fc275f811b782af747731d4117ada5300008  block 158
+24-repayment-without-bond  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+check  repayment-without-bond leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([1534781842475549161, 8262429115543178045, 793060030281879270, 6100957184045262594])), ("fund", Word([7104251808645539283, 8163333448318138662, 3095899920235145937, 1057263492308601443])), ("borrower", Word([6682904271701452278, 6281563632035113781, 9119860916326077798, 8586773950976742368])), ("buyer", Word([3773034146980861188, 2322355798530939543, 5663554141860429068, 1501066108925748193])), ("issuer", Word([1490673741711268956, 7394269203869427523, 2356017027309783037, 8319098243471590862])), ("stablecoin faucet", Word([8683420259310481540, 7798082304642810298, 5740957520126724174, 47924873715380668]))], submitting_wallet: Word([3773034146980861188, 2322355798530939543, 5663554141860429068, 1501066108925748193]), spent_at: {0xa2151b9a9bbbcb6c2a9956f6a7a22e2c3446359081c4a00de593eca17ec1a318: None} }
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 0
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+check  SCD delivers to the settled holder: Held(V1(AccountIdV1 { suffix: 6079564553684805120, prefix: 6173221745111303425 }))
+check  holder learns the repayment sender: V1(AccountIdV1 { suffix: 5947390302577923328, prefix: 1855542909471962305 })
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-accept-repayment  proving 0x548d85c08cf91a65eabcd24de1b2aa01e6bd57d3115e5015573eece175a5c61a
+0x55abb07855138501545ef3c02b7066-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-accept-repayment  0x548d85c08cf91a65eabcd24de1b2aa01e6bd57d3115e5015573eece175a5c61a  block 159
+check  holder collects principal and interest: AssetAmount(1050)
+0x49f55c02faae56f13489ab69c23ee5-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-burn-bond  proving 0x80d1f67db838527460f5e242b3c0556d1df06a27eb33be09a45830f6f295c43f
+0x49f55c02faae56f13489ab69c23ee5-0x630e5a2f97e0f190df01ec5d1f143213224da3dec43fed196c306e068fe7acae-burn-bond  0x80d1f67db838527460f5e242b3c0556d1df06a27eb33be09a45830f6f295c43f  block 160
+check  faucet burned the NFT: "burned"
+check  borrower paid the agreed amount: AssetAmount(0)
+check  SCD tracked the bond to burn: Burned
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 1050
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 1050
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+== bond passed ==
+== escrow-reclaim ==
+account  scd  0x329b9697cd8b877100d369e2e11fb2
+account  issuer  0x587907db22a936014e9106b0008667
+account  creditor  0x1617c55f7da5e1017a9e7f10e58a8c
+account  investor  0x45ec1041ea2e97c138f4c87769315b
+account  borrower  0x79a2e71d81d8c10116d0ab76d152f7
+01-fund-wallets  tx 0x7cae2546006b4a50dbb9a64bab996c1efd4626c2ffe7450846948fc781d1f944  block 161
+02-issuer-claims-fees  tx 0xea56c261f84c236a48e8a3b9713e073c0f92eedf46e8394cbf148e42c750a41b  block 162
+account  stablecoin-faucet  0x408f7e6c57cee53161021cd2f28e55
+0x587907db22a936014e9106b0008667-0xa3625d04b79cb224c11eedbab0f0ee58cb16a71bfef5b6709d9dd8e68d9c1f26-fund-stablecoin-faucet  proving 0x4ba24e71e83f8d571fd808608bcf3e1b17fee7947ddc2f403840300c5acc4a61
+0x587907db22a936014e9106b0008667-0xa3625d04b79cb224c11eedbab0f0ee58cb16a71bfef5b6709d9dd8e68d9c1f26-fund-stablecoin-faucet  0x4ba24e71e83f8d571fd808608bcf3e1b17fee7947ddc2f403840300c5acc4a61  block 163
+0x408f7e6c57cee53161021cd2f28e55-0xa3625d04b79cb224c11eedbab0f0ee58cb16a71bfef5b6709d9dd8e68d9c1f26-deploy-stablecoin-faucet  proving 0xf5c26c72d631203ef2ed6624259e86567b153d93d686a84ba53546a10a9d7843
+0x408f7e6c57cee53161021cd2f28e55-0xa3625d04b79cb224c11eedbab0f0ee58cb16a71bfef5b6709d9dd8e68d9c1f26-deploy-stablecoin-faucet  0xf5c26c72d631203ef2ed6624259e86567b153d93d686a84ba53546a10a9d7843  block 164
+05-scd-deploys-faucet  tx 0x14079d33581ba942d6f72f5aceeab67d18603e3a039a0e3eee331f6aaee5ca2e  block 165
+06-issuer-sends-mint-principal  tx 0x71e8a2dd89631f0aa53132df4930b95b22902053157ef222e686cf72322d713d  block 166
+07-faucet-executes-mint-principal  network tx 0x67a9c8f0f6b64661e70ee3bfd03ff46b6c7154e515822f45e7ab697c5d00f845  block 167
+08-fund-receives-principal  tx 0x21d9a15dae06f5610488d484c7414668a364ad6202a61b5a75b0521cefce5c29  block 168
+09-issuer-sends-mint-interest  tx 0x751ed49f3bea347c2b46d360989f8d42a2d21fb4413dcd563097646e43189430  block 169
+10-faucet-executes-mint-interest  network tx 0x259c9020a1fc6a421183645fdf73dd221e3be0ccac986b754a00f665bd777f72  block 170
+11-borrower-receives-interest  tx 0x93ef6b34b3fb3224fcc1c06b1395584a5de4dd396407ff1a63f492ceeea73d59  block 171
+12-fund-buyer  tx 0x0eb2785da02fd62d4308c67afb07e966a0a883cc29004e55c47e15efb2ccc455  block 172
+0x79a2e71d81d8c10116d0ab76d152f7-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-authorize-loan  proving 0xe61e1a007f47094870c215b25d76ab3cd06ea5e2d7365f68787799be5929ef40
+0x79a2e71d81d8c10116d0ab76d152f7-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-authorize-loan  0xe61e1a007f47094870c215b25d76ab3cd06ea5e2d7365f68787799be5929ef40  block 173
+0x1617c55f7da5e1017a9e7f10e58a8c-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-fund-loan  proving 0x2481f2fc5d2d6b5a2579dbb790f24e725dd2cf512f24657d60be5dccdc641076
+0x1617c55f7da5e1017a9e7f10e58a8c-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-fund-loan  0x2481f2fc5d2d6b5a2579dbb790f24e725dd2cf512f24657d60be5dccdc641076  block 175
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 50
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+0x79a2e71d81d8c10116d0ab76d152f7-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-cancel-request  proving 0xd4cb98ce17ff3838d0a3d394938c70232f4333aecaa52736c19dd3aa07249910
+0x79a2e71d81d8c10116d0ab76d152f7-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-cancel-request  0xd4cb98ce17ff3838d0a3d394938c70232f4333aecaa52736c19dd3aa07249910  block 176
+0x1617c55f7da5e1017a9e7f10e58a8c-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-reclaim-escrow  proving 0xcf4f96c9feed3b5a7721b22726552a11845de862182cef6f9a1416421cc7ba57
+0x1617c55f7da5e1017a9e7f10e58a8c-0x1de587ffe76609b531836e5294ec843d3247610ecb7b8e851153e3c8beba260f-reclaim-escrow  0xcf4f96c9feed3b5a7721b22726552a11845de862182cef6f9a1416421cc7ba57  block 177
+check  reclaimed principal: AssetAmount(1000)
+check  reclaim leaves the bond unissued: "not issued"
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 1000
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 1050
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+== escrow-reclaim passed ==
+== confiscation ==
+account  issuer  0x59eaf5ffa20c868177b353d8ac64e0
+account  holder  0x05abd9d72339f7511c44c613f4eec7
+account  private-holder  0x1652243f71aaec4134dae9a348f0bb
+account  recovery  0x2802eb3e732fe6d10507b1f1a768c3
+01-fund-wallets  tx 0x24036ffa3f47fe4cbd41f9dbe57932364b0e899091fd6e3b86bed61442ab5d59  block 178
+02-issuer-claims-fees  tx 0x2475437f38d81773aad36a0529922d7312b951dfe217a72d89f1f9f923e55a3c  block 179
+account  stablecoin-faucet  0x746c49e0e1d1997116e14f202c6578
+0x59eaf5ffa20c868177b353d8ac64e0-0x0d22da8094ec747a32327458baf7af774b8b4585ce85ad5876919deda9800676-fund-stablecoin-faucet  proving 0x95100c6942bab52aabfd0a3de050bf73c5f1cd8fc12af936c48daf0fa8485e27
+0x59eaf5ffa20c868177b353d8ac64e0-0x0d22da8094ec747a32327458baf7af774b8b4585ce85ad5876919deda9800676-fund-stablecoin-faucet  0x95100c6942bab52aabfd0a3de050bf73c5f1cd8fc12af936c48daf0fa8485e27  block 180
+0x746c49e0e1d1997116e14f202c6578-0x0d22da8094ec747a32327458baf7af774b8b4585ce85ad5876919deda9800676-deploy-stablecoin-faucet  proving 0x4eaddf992f8dc2188cfd18e7ee5f7460d98ffe912a68d10e0cb6fd9dfb9d3854
+0x746c49e0e1d1997116e14f202c6578-0x0d22da8094ec747a32327458baf7af774b8b4585ce85ad5876919deda9800676-deploy-stablecoin-faucet  0x4eaddf992f8dc2188cfd18e7ee5f7460d98ffe912a68d10e0cb6fd9dfb9d3854  block 181
+05-recovery-claims-fees  tx 0x648929fae720a6600621b254019de56944b13a68f789360e858f044d2557cc1d  block 182
+06-issuer-sends-mint-to-holder  tx 0xc5aade18727c122ac9ffa089916c701ffb217267228bb73a9badcf3230171109  block 183
+07-faucet-executes-mint-to-holder  network tx 0x17b2321051fd0a3c4b2ba21ff3114a206f12ae4e1e129814103a52bb4b685059  block 184
+08-holder-claims-fees-and-stablecoins  tx 0xb313c4771994d63647ee6e0c2ac9a9297d682a8bb4e8f7559901effd61e2f274  block 185
+check  holder's balance: AssetAmount(500)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 0
+check  issuer's ledger: recovery's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 500
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+09-issuer-sends-freeze-note  tx 0x131cf04f494e41730e20787aaaed8c1fc6345188f912177067f67c682605635e  block 186
+10-faucet-executes-freeze-note  network tx 0xbcad65d566c343206b1b1bac7ade55129181a77339712641b342b518c335f00f  block 187
+check  holder's (frozen, confiscated) amounts: (AssetAmount(100), AssetAmount(0))
+11-holder-sends-frozen-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 0
+check  issuer's ledger: recovery's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 500
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+12-issuer-sends-unfreeze-note  tx 0xed213d41ce45826a9640b29e28030c2ce46583c4df891c7e69e6839ab4dd9333  block 188
+13-faucet-executes-unfreeze-note  network tx 0xd68f7f5f119fca346c6fc4eb6df3495deb4b2b1e5e155c08df3c18902b474237  block 189
+check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(0))
+14-issuer-sends-block-note  tx 0x29ef97244f55221c124c9fe8bbebf35081e6e5406228773957611c8ee0f5a038  block 190
+15-faucet-executes-block-note  network tx 0x9fd4039829ec7979fc5a77577f8d4f7b1bcdd63bdddd8b3c4bfbcdfc6c8ec178  block 191
+16-blocked-holder-sends  rejected: account is blocked (error code 17080150814197948856)
+17-issuer-sends-confiscate-note  tx 0x60c3d35acc612f45812678aefd8b6b11015962bd1f6b296ca035c3023f6bdb6b  block 192
+18-faucet-executes-confiscate-note  network tx 0x732190ad208b4d5f39cc50fa6a16353d280b649a4b528b754c12651919ee0b23  block 193
+check  token supply after confiscation: AssetAmount(200)
+check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(300))
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 0
+check  issuer's ledger: recovery's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 500
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 200
+19-issuer-sends-remint-note  tx 0xca6cdbd9dc97cf7c993e30d8837db40d132702cfd2b0292c3c8d54df2b040e60  block 194
+20-faucet-executes-remint-note  network tx 0x45564c52b900d601460f61afc5fdc13b70bfc2e62306bd6c966aa3a7b4245330  block 195
+21-recovery-claims-reminted  tx 0x388b7cbf9c31ba63c33b74e22d9b16745355c38e37fcd20c41c5b1ca55f15750  block 196
+check  recovery account's balance on-chain: AssetAmount(300)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 0
+check  issuer's ledger: recovery's balance is the wallet's own: 300
+check  issuer's ledger: nobody else holds stablecoins: 800
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+check  token supply after re-mint: AssetAmount(500)
+22-issuer-sends-unblock-note  tx 0x71a8f9336ee4870dd11bd4fd1e4ea645da4d8ec8ffc9e81244d826d2f1d06d4d  block 197
+23-faucet-executes-unblock-note  network tx 0x08ea1d280793b81c4a7625f44ad04d1f00510ea640425f29948485db01c71e4e  block 198
+check  holder's balance is unchanged: AssetAmount(500)
+24-holder-sends-confiscated-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+25-holder-sends-spendable-amount  tx 0x0bd5b4a13b7b2629d7015adf804e712172039e8a8593d63dc45f41e2105c2f25  block 200
+check  issuer decrypted the note in the holder's block: BlockNumber(200)
+check  issuer decrypted the holder's note: NoteId(Word([7572508082617187172, 5821946886904263297, 9082391638694754912, 4609675619388042630]))
+check  issuer read the amount the holder sent: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 1648685938196707328, prefix: 8389161436094503281 }), composition: Fungible }, value: AssetValue(Word([200, 0, 0, 0])) }], commitment: Word([1973627816422034859, 718625750150958375, 3521269182741027501, 8109433713652308161]) }
+check  holder's balance is the confiscated amount: AssetAmount(300)
+check  issuer's ledger: holder's balance is the wallet's own: 300
+check  issuer's ledger: other holder's balance is the wallet's own: 0
+check  issuer's ledger: recovery's balance is the wallet's own: 300
+check  issuer's ledger: nobody else holds stablecoins: 600
+check  issuer's ledger: in notes nobody consumed: 200
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+26-holder-sends-what-is-left  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+27-issuer-sends-private-mint-to-holder  tx 0x10ee93297a99ac125e34c9e31a17377796dedf788a354104bd26a9dc6759557b  block 201
+28-faucet-executes-private-mint-to-holder  network tx 0x8d375ece4aada94b9d1edc8572d3c160a21f94abcdb1ab6bd4c737090dd26506  block 202
+29-private-holder-claims-fees-and-stablecoins  tx 0x2b700cfa0481de0bf0c1c0304dee35086aed23922d8eb4697d7fc2b015adc325  block 203
+check  holder's balance: AssetAmount(500)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 300
+check  issuer's ledger: recovery's balance is the wallet's own: 300
+check  issuer's ledger: nobody else holds stablecoins: 1100
+check  issuer's ledger: in notes nobody consumed: 200
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+30-issuer-sends-private-freeze-note  tx 0x2ac655c334da2a784a33fb4fc5fe16678169b308ac97e43083de40fdec025378  block 204
+31-faucet-executes-private-freeze-note  network tx 0x45705b045fb2841da5129f7b587d045e134c8ba1079aa0190faf05efdffb5212  block 205
+check  holder's (frozen, confiscated) amounts: (AssetAmount(100), AssetAmount(0))
+32-private-holder-sends-frozen-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 300
+check  issuer's ledger: recovery's balance is the wallet's own: 300
+check  issuer's ledger: nobody else holds stablecoins: 1100
+check  issuer's ledger: in notes nobody consumed: 200
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+33-issuer-sends-private-unfreeze-note  tx 0x687337f789db3d255a333e056562d373349bfa8fe27c73011d93f7b608fad60a  block 206
+34-faucet-executes-private-unfreeze-note  network tx 0x0011e0c5e8040b3aafb191d407e8c1174dd6af4418571e113f224e1bcc829e45  block 207
+check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(0))
+35-issuer-sends-private-block-note  tx 0x5876d1eb6b98b53df0a55e016d401a09933f9a198d913d427219974a5a88a223  block 208
+36-faucet-executes-private-block-note  network tx 0xbdb767a94aa2d15c553eadfe696a562267a1d81c9f043d01b8f2470f49aff345  block 209
+37-private-blocked-holder-sends  rejected: account is blocked (error code 17080150814197948856)
+38-issuer-sends-private-confiscate-note  tx 0xe1e795f4854cfb68b5240b4230a9293022b948688bc9544998a23c1c1b176a4f  block 210
+39-faucet-executes-private-confiscate-note  network tx 0xb72de6e88112b4356fe5735e6b1dae51c8ced51a26a88757c37f5a6b5faaeb3e  block 211
+check  token supply after confiscation: AssetAmount(700)
+check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(300))
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 300
+check  issuer's ledger: recovery's balance is the wallet's own: 300
+check  issuer's ledger: nobody else holds stablecoins: 1100
+check  issuer's ledger: in notes nobody consumed: 200
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 700
+40-issuer-sends-private-remint-note  tx 0x26d8524c1ed12732d770453ca1a795249931311d39cb464ac40d0d925f7a820c  block 212
+41-faucet-executes-private-remint-note  network tx 0xb748687ebc319d152a3d7445d4bf8c01db23a5e481a025313e36dd3b2f7bfe5a  block 213
+42-private-recovery-claims-reminted  tx 0x0e83a69878c68d6d53325f215c9d5062bb00e660ecb53e33bbdf7ad3a42bc107  block 214
+check  recovery account's balance on-chain: AssetAmount(600)
+check  issuer's ledger: holder's balance is the wallet's own: 500
+check  issuer's ledger: other holder's balance is the wallet's own: 300
+check  issuer's ledger: recovery's balance is the wallet's own: 600
+check  issuer's ledger: nobody else holds stablecoins: 1400
+check  issuer's ledger: in notes nobody consumed: 200
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+check  token supply after re-mint: AssetAmount(1000)
+43-issuer-sends-private-unblock-note  tx 0x35752d6c4849d80ca8fb58814a79c6425c2c034d947d132b3565d25df6e6b34e  block 215
+44-faucet-executes-private-unblock-note  network tx 0xcc3e7a5b6f39d67b2cd8d45a87f8714e88241d52d870422230af628e6ad9c34f  block 216
+check  holder's balance is unchanged: AssetAmount(500)
+45-private-holder-sends-confiscated-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+46-private-holder-sends-spendable-amount  tx 0xa948f00fbcfbd26c6bf3e9d5bf9d916b2ad451e3ad57e77446d79fc550e09d42  block 217
+check  issuer decrypted the note in the holder's block: BlockNumber(217)
+check  issuer decrypted the holder's note: NoteId(Word([2815318982081343660, 1420705645401996830, 9211587545013546837, 5199462681258959176]))
+check  issuer read the amount the holder sent: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 1648685938196707328, prefix: 8389161436094503281 }), composition: Fungible }, value: AssetValue(Word([200, 0, 0, 0])) }], commitment: Word([1973627816422034859, 718625750150958375, 3521269182741027501, 8109433713652308161]) }
+check  holder's balance is the confiscated amount: AssetAmount(300)
+check  issuer's ledger: holder's balance is the wallet's own: 300
+check  issuer's ledger: other holder's balance is the wallet's own: 300
+check  issuer's ledger: recovery's balance is the wallet's own: 600
+check  issuer's ledger: nobody else holds stablecoins: 1200
+check  issuer's ledger: in notes nobody consumed: 400
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+47-private-holder-sends-what-is-left  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+check  issuer's ledger: one note in transit per holder: 2
+check  issuer's ledger: the notes in transit name no account the issuer knows: true
+check  issuer's ledger: minted in total: 1600
+== confiscation passed ==
+== tracking ==
+account  issuer  0x66a44746584dde810d2874a881a602
+account  fund  0x26d3f08bfa63ffc1621f3064f39756
+account  other-fund  0x53757c4a0bb86d8102cdb224be2855
+01-fund-wallets  tx 0x25726091a4d4f04d95aa30ade2fb5110f8bf50fe915c852333a208051b1e890b  block 218
+02-issuer-claims-fees  tx 0x6d5931e61a477e629a6d555a41bcff35dc994f8dc1b6616645f74a3b0b8ac035  block 219
+account  stablecoin-faucet  0x1a60a509060230f14ed62971517f4a
+0x66a44746584dde810d2874a881a602-0x30c27f2030ec1a4688b7386eb4e3d8363e02d6e527936a02f05858ba78d5724a-fund-stablecoin-faucet  proving 0xf61f77dc2692ab58ec9dadd4882ea438b46b9aa36e816950fbb9389bcc15915f
+0x66a44746584dde810d2874a881a602-0x30c27f2030ec1a4688b7386eb4e3d8363e02d6e527936a02f05858ba78d5724a-fund-stablecoin-faucet  0xf61f77dc2692ab58ec9dadd4882ea438b46b9aa36e816950fbb9389bcc15915f  block 220
+0x1a60a509060230f14ed62971517f4a-0x30c27f2030ec1a4688b7386eb4e3d8363e02d6e527936a02f05858ba78d5724a-deploy-stablecoin-faucet  proving 0x917490df17f641145bf4abcd9c8faf36998c8ac76e2c881acaab1d79afa0b227
+0x1a60a509060230f14ed62971517f4a-0x30c27f2030ec1a4688b7386eb4e3d8363e02d6e527936a02f05858ba78d5724a-deploy-stablecoin-faucet  0x917490df17f641145bf4abcd9c8faf36998c8ac76e2c881acaab1d79afa0b227  block 221
+05-issuer-sends-mint-to-fund  tx 0x46c7aecb337d494f25d2d9e3d800c81c6a4a06859b07c0274b82fc86721b622b  block 222
+06-faucet-executes-mint-to-fund  network tx 0x0cef79256fc0a03ec322ad3c67a31b20f1187c5f06ebe15ae50e4ab3c6b9d179  block 223
+07-fund-claims-fees-and-mint  tx 0xb7b3f998769d3c70f9d943e2d897de5b78454353c18bdd17404a3d7d1fbf207f  block 224
+08-issuer-sends-mint-to-other-fund  tx 0xbf4eea0694754b1af1706a5e5d896a1ab0e1d7fcc468a9708d4af03c3b6dee40  block 225
+09-faucet-executes-mint-to-other-fund  network tx 0x641fd4d0bc43bc5c34e3b4c282555878fd7e889d5e11ef2058aaa000923b6610  block 226
+10-other-fund-claims-fees-and-mint  tx 0xf97859b8c1ba8c39009d8165140551077f61f22c65cd3f3ea2b1ad6ba8428d3e  block 227
+check  issuer's ledger: fund's balance is the wallet's own: 1000
+check  issuer's ledger: other fund's balance is the wallet's own: 50
+check  issuer's ledger: nobody else holds stablecoins: 1050
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+11-fund-sends-payment  tx 0xa556ae9204a3f74be29111b5a7f78d3b1f94663b2ea34641864011478792e271  block 228
+check  issuer found the payment note's block: BlockNumber(228)
+check  issuer read the payment: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 5680773546649799168, prefix: 1900700500924444913 }), composition: Fungible }, value: AssetValue(Word([1000, 0, 0, 0])) }], commitment: Word([8446438206408185007, 3841372730529158002, 3857095239936585706, 8568971881948775859]) }
+check  decrypted details recompute the payment note's ID: NoteId(Word([1630385097940905776, 3146652613021844720, 4074626675989434289, 6246621501789200149]))
+check  payment note is unspent: None
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: other fund's balance is the wallet's own: 50
+check  issuer's ledger: nobody else holds stablecoins: 50
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+check  issuer's ledger: the payment is in transit to the other fund: 1000
+check  another key decrypts nothing
+12-other-fund-consumes-payment-note  tx 0x47026adb985c6133e1f22ca4a0f9015a8868e1044cc3a664217027529481482f  block 229
+check  other fund's transaction reveals the nullifier the issuer computed: 0x1a86528bd3657e1042e4778253b0f241f9da25467402c64864e850c082a05877
+check  issuer sees the payment note's nullifier spent in block: Some(BlockNumber(229))
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: other fund's balance is the wallet's own: 1050
+check  issuer's ledger: nobody else holds stablecoins: 1050
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+check  other fund holds the payment plus its own: AssetAmount(1050)
+13-other-fund-sends-payment-back  tx 0x56dba0bc3843d4282a67422993ae0b0dfc7a5f487c452d161f6b78acbda43536  block 230
+check  issuer read the payment back: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 5680773546649799168, prefix: 1900700500924444913 }), composition: Fungible }, value: AssetValue(Word([1050, 0, 0, 0])) }], commitment: Word([4188942627170681258, 2192886097304991907, 8046732928397816640, 360281293042860073]) }
+14-fund-consumes-return-note  tx 0xaf82ccede9ae8e3ab9a847d7fdbee06e27c207f610136a29396802ac0c99ad21  block 231
+check  fund's transaction reveals the nullifier the issuer computed: 0x620df4b7d76c762cc6f47e75825a095d256c91f1d7ed7305b2ac3f29608bcf4f
+check  issuer sees the payment back note's nullifier spent in block: Some(BlockNumber(231))
+check  fund holds what it paid plus what the other fund added: AssetAmount(1050)
+check  issuer's ledger: fund's balance is the wallet's own: 1050
+check  issuer's ledger: other fund's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 1050
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+check  issuer's ledger: everything minted is with the fund: (1050, 1050)
+== tracking passed ==
+== bond-tracking ==
+account  scd  0x506ebe1e1072bc3119975c7f71aa6d
+account  issuer  0x08f62c2d4fd197413e77e23cdcaba8
+account  creditor  0x12c806d40e6b708170a38d899ac679
+account  investor  0x3a5e5ff9043330c11bc7533c8a8b96
+account  borrower  0x020ba7acf9fc1a811042d08ef79c94
+01-fund-wallets  tx 0xc8f0e853ff1d932d6ea69811a8de1e0674b34c0432219256b2589d0d1d013935  block 232
+02-issuer-claims-fees  tx 0x4c95d733d9358161a1e3a5ec521a12155a3b950fbab1330c962ba9d317cca529  block 233
+account  stablecoin-faucet  0x04f805c77cba8db171d357405ccc7f
+0x08f62c2d4fd197413e77e23cdcaba8-0x4b7d48e35fc14669533a17a7a8621254a5ff65002d87035f458e8f246b93bc21-fund-stablecoin-faucet  proving 0xfeb2240a408e967c47f978477f313a5314eda5dcc2686559edca9d198a93dc38
+0x08f62c2d4fd197413e77e23cdcaba8-0x4b7d48e35fc14669533a17a7a8621254a5ff65002d87035f458e8f246b93bc21-fund-stablecoin-faucet  0xfeb2240a408e967c47f978477f313a5314eda5dcc2686559edca9d198a93dc38  block 234
+0x04f805c77cba8db171d357405ccc7f-0x4b7d48e35fc14669533a17a7a8621254a5ff65002d87035f458e8f246b93bc21-deploy-stablecoin-faucet  proving 0xc76c0407b80ad263012d075bdde5a32348f21db3c2f32f6813ffff618e44e873
+0x04f805c77cba8db171d357405ccc7f-0x4b7d48e35fc14669533a17a7a8621254a5ff65002d87035f458e8f246b93bc21-deploy-stablecoin-faucet  0xc76c0407b80ad263012d075bdde5a32348f21db3c2f32f6813ffff618e44e873  block 235
+05-scd-deploys-faucet  tx 0x5a6c7c8ac579086bd45a01e4fd96c05f621863efbdc7ab19112a7789fbc4a93a  block 236
+06-issuer-sends-mint-principal  tx 0x7474b8df3ad0076cf259c839d3914b6ba68740b74d05080c4005fef6fea2b606  block 237
+07-faucet-executes-mint-principal  network tx 0x3c7e59e51d94466c5df0bcba3278a0273eef65500ed0e850bb89a38716e8b44d  block 238
+08-fund-receives-principal  tx 0xdbc1235b81421b17efc456239324496942430b5f8e21db4d174050b82df60710  block 239
+09-issuer-sends-mint-interest  tx 0xd753d20fa6aded0e271564d0700a9079cbf8a5abc503360ef26dd98a91c79d35  block 240
+10-faucet-executes-mint-interest  network tx 0x0ae71c287d5ad50dff76645a53cb746ef58789eb9f788b50e2c599d3f77eb64b  block 241
+11-borrower-receives-interest  tx 0x31c3bccad5736606c6d6b9c2b2393605216cb30fef62f105afb7438f8eb7b846  block 242
+12-issuer-sends-mint-purchase-price  tx 0x3c83dcf15e26ba36226c62a7b2595c136c8e6505e0ada4456c714f5c54cef501  block 243
+13-faucet-executes-mint-purchase-price  network tx 0x5d1f2be230b22e35bf43910515ffe96c0390177ee8ff81728fa54cab87fb2047  block 244
+14-fund-buyer  tx 0x5ba49c00a0e5575425bde3b7cba53126b948988dc118fb42fd4f23ff0418c401  block 245
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-authorize-loan  proving 0x330530973ae2a961269a3b36d5022d5154e4bce7b1bb6271fa9430669ba6ee09
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-authorize-loan  0x330530973ae2a961269a3b36d5022d5154e4bce7b1bb6271fa9430669ba6ee09  block 246
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-fund-loan  proving 0xceed45bf1b9e9b26d5587ab3747379711b23645f7dc54547822e24c697ce4b09
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-fund-loan  0xceed45bf1b9e9b26d5587ab3747379711b23645f7dc54547822e24c697ce4b09  block 248
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 899
+check  issuer's ledger: nobody else holds stablecoins: 949
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+17-single-input-issuance  rejected: MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note (error code 16192466641660722007)
+18-single-input-issuance  rejected: ESCROW note must be consumed together with its sibling note and no other note (error code 16471039118479698016)
+0x506ebe1e1072bc3119975c7f71aa6d-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-issue-credit  proving 0xe025a277830f8039ed15ea13a96f2a2d14a539a0c2b61076cf95b5eff211ed20
+0x506ebe1e1072bc3119975c7f71aa6d-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-issue-credit  0xe025a277830f8039ed15ea13a96f2a2d14a539a0c2b61076cf95b5eff211ed20  block 250
+check  signed faucet balance after issuing: AssetAmount(0)
+check  on-chain NFT issuance: "issued"
+0x506ebe1e1072bc3119975c7f71aa6d-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-issue-credit  0xe025a277830f8039ed15ea13a96f2a2d14a539a0c2b61076cf95b5eff211ed20  block 250
+check  replayed Issue: 0xe025a277830f8039ed15ea13a96f2a2d14a539a0c2b61076cf95b5eff211ed20
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 50
+check  issuer's ledger: buyer's balance is the wallet's own: 899
+check  issuer's ledger: nobody else holds stablecoins: 949
+check  issuer's ledger: in notes nobody consumed: 1000
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-take-loan  proving 0xf3ebf9a02daac1347fa8dd1158550c5e961fe5be7011d427ef2dc7d9376a8a24
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-take-loan  0xf3ebf9a02daac1347fa8dd1158550c5e961fe5be7011d427ef2dc7d9376a8a24  block 251
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-claim-bond  proving 0x808b18db2b82ae14952f5ef6e1276563cce3b1fc57f5a842eb2685509183233e
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-claim-bond  0x808b18db2b82ae14952f5ef6e1276563cce3b1fc57f5a842eb2685509183233e  block 252
+check  initial bond holder: Held(V1(AccountIdV1 { suffix: 8116486575598500096, prefix: 1353339195869589633 }))
+check  borrower receives exact principal: AssetAmount(1050)
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-repay  proving 0xa8eca04959d9957cbf16c615ad53a066bd01a10210c70c5a3a8775d35c134724
+0x020ba7acf9fc1a811042d08ef79c94-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-repay  0xa8eca04959d9957cbf16c615ad53a066bd01a10210c70c5a3a8775d35c134724  block 253
+23-repayment-without-bond  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+check  repayment-without-bond leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([3233413523157893971, 5362354729015282870, 6135695464869586193, 8216158179490261030])), ("fund", Word([2757786314677957035, 3952555250586276021, 8639871823277643891, 6804589912555106295])), ("borrower", Word([6181562934012949782, 3406463747868050169, 6537104335474737736, 426774143354380064])), ("buyer", Word([2672362112244235725, 1821094353310398474, 3459375016388619739, 8899535179019014273])), ("issuer", Word([5650662594430743133, 5886636223092699045, 8598772622988134368, 8883037012914919306])), ("stablecoin faucet", Word([772247000183297012, 2068927149787548453, 3807169392484454286, 535450252632795772]))], submitting_wallet: Word([2672362112244235725, 1821094353310398474, 3459375016388619739, 8899535179019014273]), spent_at: {0xfaa6d3e03ae54b37633d6195e34f8f2dd0f9bcced3c2790e8cde7af05f8c8164: None} }
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 899
+check  issuer's ledger: nobody else holds stablecoins: 899
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-offer-sale  proving 0x87b1bd9644eab96c42cec5e612d96f17bf4debe4f17d2912529a6a515e27521b
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-offer-sale  0x87b1bd9644eab96c42cec5e612d96f17bf4debe4f17d2912529a6a515e27521b  block 254
+25-underfunded-purchase  rejected: failed to remove the fungible asset from the vault since the amount of the asset in the vault is less than the amount to remove (error code 644413868907058392)
+check  underfunded-purchase leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([3233413523157893971, 5362354729015282870, 6135695464869586193, 8216158179490261030])), ("fund", Word([5882887358973672519, 1629275612490374214, 7287895931326872972, 8189486184942139957])), ("borrower", Word([6181562934012949782, 3406463747868050169, 6537104335474737736, 426774143354380064])), ("buyer", Word([2672362112244235725, 1821094353310398474, 3459375016388619739, 8899535179019014273])), ("issuer", Word([5650662594430743133, 5886636223092699045, 8598772622988134368, 8883037012914919306])), ("stablecoin faucet", Word([772247000183297012, 2068927149787548453, 3807169392484454286, 535450252632795772]))], submitting_wallet: Word([2672362112244235725, 1821094353310398474, 3459375016388619739, 8899535179019014273]), spent_at: {0x3cc703ec18f9522ff3052811e4b2e01e7ea55271ceff0271b348248b92178141: None, 0xfaa6d3e03ae54b37633d6195e34f8f2dd0f9bcced3c2790e8cde7af05f8c8164: None} }
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 899
+check  issuer's ledger: nobody else holds stablecoins: 899
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+26-issuer-sends-mint-purchase-top-up  tx 0xd0d4d78c0a196342a1a05be4acaaa90341e78604af79d004ee86c0e899958133  block 255
+27-faucet-executes-mint-purchase-top-up  network tx 0xb40c932ca0eb915c4e9f2313d066bb6aa36989d95d398124c357a6385c34c166  block 256
+28-buyer-receives-top-up  tx 0xc85c2cc99adca314fa2f9db5a6fcd249cc71da4398a6d338946f7923ac605d00  block 257
+0x3a5e5ff9043330c11bc7533c8a8b96-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-buy-bond  proving 0x5725cf0bb093bb40eb6c12fc45479a64e9f1dbfc5178734e24a9372c10be9727
+0x3a5e5ff9043330c11bc7533c8a8b96-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-buy-bond  0x5725cf0bb093bb40eb6c12fc45479a64e9f1dbfc5178734e24a9372c10be9727  block 259
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-claim-sale-price  proving 0xa31105a53af2db3f33afe290cbac821ea03fc8600867ce0aaa9071d18154c17c
+0x12c806d40e6b708170a38d899ac679-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-claim-sale-price  0xa31105a53af2db3f33afe290cbac821ea03fc8600867ce0aaa9071d18154c17c  block 260
+31-repayment-to-seller  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+check  repayment-to-seller leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([3233413523157893971, 5362354729015282870, 6135695464869586193, 8216158179490261030])), ("fund", Word([4974846994198837313, 8968245790446771079, 9074403701729085966, 2407159102837861809])), ("borrower", Word([6181562934012949782, 3406463747868050169, 6537104335474737736, 426774143354380064])), ("buyer", Word([4835238075405523037, 6298671453952514207, 5339688142672018223, 3640926306096499928])), ("issuer", Word([3380544862540584969, 1681009021095087813, 4932067860858450498, 178261187153961])), ("stablecoin faucet", Word([5102715082949569426, 2258857061224419, 381273332655079589, 100833058224909295]))], submitting_wallet: Word([4974846994198837313, 8968245790446771079, 9074403701729085966, 2407159102837861809]), spent_at: {0x3cc703ec18f9522ff3052811e4b2e01e7ea55271ceff0271b348248b92178141: Some(BlockNumber(259)), 0xfaa6d3e03ae54b37633d6195e34f8f2dd0f9bcced3c2790e8cde7af05f8c8164: None} }
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 900
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 900
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+32-second-purchase  proven transaction 0x3c10bc61606bbc4805a5031cce499c5882d258b0996bdf2d4ef84099c882757e refused by the node: nullifiers already exist
+check  second-purchase leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([3233413523157893971, 5362354729015282870, 6135695464869586193, 8216158179490261030])), ("fund", Word([4974846994198837313, 8968245790446771079, 9074403701729085966, 2407159102837861809])), ("borrower", Word([6181562934012949782, 3406463747868050169, 6537104335474737736, 426774143354380064])), ("buyer", Word([4835238075405523037, 6298671453952514207, 5339688142672018223, 3640926306096499928])), ("issuer", Word([3380544862540584969, 1681009021095087813, 4932067860858450498, 178261187153961])), ("stablecoin faucet", Word([5102715082949569426, 2258857061224419, 381273332655079589, 100833058224909295]))], submitting_wallet: Word([4974846994198837313, 8968245790446771079, 9074403701729085966, 2407159102837861809]), spent_at: {0x3cc703ec18f9522ff3052811e4b2e01e7ea55271ceff0271b348248b92178141: Some(BlockNumber(259)), 0xfaa6d3e03ae54b37633d6195e34f8f2dd0f9bcced3c2790e8cde7af05f8c8164: None} }
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 900
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 900
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+check  SCD delivers to the settled holder: Held(V1(AccountIdV1 { suffix: 2001660078877021696, prefix: 4205904625132581057 }))
+check  holder learns the repayment sender: V1(AccountIdV1 { suffix: 1171728165527917568, prefix: 147395774189935233 })
+0x3a5e5ff9043330c11bc7533c8a8b96-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-accept-repayment  proving 0xd449a7781ef2821ae0fe2ed28e3d4014a69e95835207e7653881c24f5d07d15c
+0x3a5e5ff9043330c11bc7533c8a8b96-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-accept-repayment  0xd449a7781ef2821ae0fe2ed28e3d4014a69e95835207e7653881c24f5d07d15c  block 262
+check  holder collects principal and interest: AssetAmount(1050)
+0x506ebe1e1072bc3119975c7f71aa6d-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-burn-bond  proving 0xd136dc3985e0e26306ad33c3b87f2607b4034fc384fbe8026ea9b480f11fc073
+0x506ebe1e1072bc3119975c7f71aa6d-0x255754f0fc4c631695288f71c42a34cdfeab8d9d72804a93a042ddb213874c36-burn-bond  0xd136dc3985e0e26306ad33c3b87f2607b4034fc384fbe8026ea9b480f11fc073  block 263
+check  faucet burned the NFT: "burned"
+check  borrower paid the agreed amount: AssetAmount(0)
+check  SCD tracked the bond to burn: Burned
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 900
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 1050
+check  issuer's ledger: nobody else holds stablecoins: 1950
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+== bond-tracking passed ==
+== collateral ==
+account  scd  0x4d0e26fd25ec483116c4ac11e1ea06
+account  issuer  0x08128d55a82d29c12ee9c7f80ea94c
+account  creditor  0x739535c833e6798108f0dbd454da31
+account  pool  0x79b711568307ae015c1b96144a86f4
+account  investor  0x72aaeeac39fc5d013dada82f0ef353
+account  borrower  0x72e8b4d0bc93634148e2926b6acead
+01-fund-wallets  tx 0x7a8d9ba22ea98b11319814bc6e31b510f1cc4d849788b02bddabec74ff4f1953  block 264
+02-issuer-claims-fees  tx 0x852107aefb7553476c3f3a12bbe988526fe76a597db21e572276ee7c58297836  block 265
+account  stablecoin-faucet  0x4df61e237a6d65b169632aa490526b
+0x08128d55a82d29c12ee9c7f80ea94c-0x278047d9020bdf50bb6acae4a762fa4f9010fae29299e4548d50e3fe059e5d20-fund-stablecoin-faucet  proving 0xad32f2aff0d1d71e939ba36e0ae3e3151af7980f0258b14b10e4f6c8cedd8275
+0x08128d55a82d29c12ee9c7f80ea94c-0x278047d9020bdf50bb6acae4a762fa4f9010fae29299e4548d50e3fe059e5d20-fund-stablecoin-faucet  0xad32f2aff0d1d71e939ba36e0ae3e3151af7980f0258b14b10e4f6c8cedd8275  block 266
+0x4df61e237a6d65b169632aa490526b-0x278047d9020bdf50bb6acae4a762fa4f9010fae29299e4548d50e3fe059e5d20-deploy-stablecoin-faucet  proving 0xada3749b8fd4152df71282b8a2310a3da7c8477c8f8c4b79a52748edcdf54f7d
+0x4df61e237a6d65b169632aa490526b-0x278047d9020bdf50bb6acae4a762fa4f9010fae29299e4548d50e3fe059e5d20-deploy-stablecoin-faucet  0xada3749b8fd4152df71282b8a2310a3da7c8477c8f8c4b79a52748edcdf54f7d  block 267
+05-scd-deploys-faucet  tx 0x1c8aab6e7c372b0557eac68dda0761506b5686002f87267efce82b82c8be542d  block 268
+06-issuer-sends-mint-principal  tx 0x39c0e62ac85e5d1dc1102cdcfd2c236f7c5ec1a5f3ec6d1a6e4693668c5fe552  block 269
+07-faucet-executes-mint-principal  network tx 0x055751385da9b4075dcca57d5b389647133534575296c0344f1a4a0da994a74f  block 270
+08-fund-receives-principal  tx 0x89dbed78d2b5ea67e52c038f46f17d209efb0eab6826c93f534082e1aa273e50  block 271
+09-issuer-sends-mint-interest  tx 0xc645e4a910e295678df6d9e9bfdb7e038599b064aad940718b5165cab9b07368  block 272
+10-faucet-executes-mint-interest  network tx 0x5d490b5e1cf870796bf023e73d7c684d4a629f488931ba11814935498a9b047e  block 273
+11-borrower-receives-interest  tx 0x3c16948b58302b3bfcd431a27014ed564dfbeb946d7118467c4ac6a4bf7fbf3c  block 274
+12-issuer-sends-mint-pool-capital  tx 0xfe03442e8c5f535d883711f12d0f1132ca467c5b4d73be33c615e62558af2a31  block 275
+13-faucet-executes-mint-pool-capital  network tx 0x86b33a7ad43ad13244a70ad19fb156749aaf7180dda60f0a0bc56e5f2ad36417  block 276
+14-fund-pool  tx 0x509cdb01b54862356cbee7c728ddc36ce74b147a71f0ec72d2f6db4a1a5d897a  block 277
+15-issuer-sends-mint-purchase-price  tx 0x860b1e0c1b5e0c7e255cebecf21fae59f4a62dcc143327626e824d4f8768b457  block 278
+16-faucet-executes-mint-purchase-price  network tx 0xe2283941d5b7423093b1d84a99a7d140aebeb011db49ba70d05ac5f3ea945b23  block 279
+17-fund-buyer  tx 0xfce85fdceaeb54004addeaf27cca8f1eef52e48396dbb95c1e8ec0da9f1f591f  block 280
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-authorize-loan  proving 0xb810e96ce5b36c74856ea6026227043f1acc9da89215d929b42fa7947e5cf02d
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-authorize-loan  0xb810e96ce5b36c74856ea6026227043f1acc9da89215d929b42fa7947e5cf02d  block 281
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-fund-loan  proving 0x9b01da22833ba07769f09b400a122c014680f57cd9581d0939e0029f1fffc90e
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-fund-loan  0x9b01da22833ba07769f09b400a122c014680f57cd9581d0939e0029f1fffc90e  block 282
+0x4d0e26fd25ec483116c4ac11e1ea06-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-issue-credit  proving 0xd94174e7588af57646fcdf7fd48fca2a65de9b58919950101bbae9a030d6763d
+0x4d0e26fd25ec483116c4ac11e1ea06-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-issue-credit  0xd94174e7588af57646fcdf7fd48fca2a65de9b58919950101bbae9a030d6763d  block 284
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-take-loan  proving 0xbc717d1d5f8ba55da6f52d00032b98694013795dc6306e525a74a73550bbe456
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-take-loan  0xbc717d1d5f8ba55da6f52d00032b98694013795dc6306e525a74a73550bbe456  block 285
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-bond  proving 0x1defc30e822f7e7a581da9d8de66470e0c02cb00fce4877a4394122b2b56112d
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-bond  0x1defc30e822f7e7a581da9d8de66470e0c02cb00fce4877a4394122b2b56112d  block 286
+check  initial bond holder: Held(V1(AccountIdV1 { suffix: 644256451717116160, prefix: 8328622219872074113 }))
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-repay  proving 0xe9e8e8af3c97a307da5491648f12c87bc3d2732591428032c62a9f1bf7923c63
+0x72e8b4d0bc93634148e2926b6acead-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-repay  0xe9e8e8af3c97a307da5491648f12c87bc3d2732591428032c62a9f1bf7923c63  block 288
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-offer-collateral  proving 0x0ab37e012d4d450042eafe42d316282fc37b90c78da4ef50d23ea744c6cb157d
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-offer-collateral  0x0ab37e012d4d450042eafe42d316282fc37b90c78da4ef50d23ea744c6cb157d  block 289
+25-underfunded-deposit  rejected: failed to remove the fungible asset from the vault since the amount of the asset in the vault is less than the amount to remove (error code 644413868907058392)
+check  the short pool keeps its stablecoins: AssetAmount(799)
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: pool's balance is the wallet's own: 799
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 900
+check  issuer's ledger: nobody else holds stablecoins: 1699
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2749
+26-issuer-sends-mint-pool-top-up  tx 0x06c89e6e8041e93bd4e0a6ef0dd1b81568c5d3ad1c6d927720559d14820b7e5d  block 290
+27-faucet-executes-mint-pool-top-up  network tx 0x1371588274aa48678f48e5d4c2904a5189af7b179ef05d4f5da1feb7ffcdc64c  block 291
+28-pool-receives-top-up  tx 0xf90c5398bf8c5102bb59b0523f84996ed96f161265165421d0f98b4c92f55b2e  block 292
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-deposit-and-loan  proving 0xf5cd20e326b1e13ddf4dd2dcd79e503eec9de86a74bb8365f4a52f3e9f7a4335
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-deposit-and-loan  0xf5cd20e326b1e13ddf4dd2dcd79e503eec9de86a74bb8365f4a52f3e9f7a4335  block 294
+check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 6637063489754428416, prefix: 8770497862590508545 }))
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: pool's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 900
+check  issuer's ledger: nobody else holds stablecoins: 900
+check  issuer's ledger: in notes nobody consumed: 1850
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+check  authority's ledger: the loan amount is on its way to the fund: 800
+check  authority's ledger: the pool paid the loan amount: 0
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-loan  proving 0x42d626896fdefe6bb174e00b389c7c0f9ca87d857c013d519e84418d37b53550
+0x739535c833e6798108f0dbd454da31-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-loan  0x42d626896fdefe6bb174e00b389c7c0f9ca87d857c013d519e84418d37b53550  block 295
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 800
+check  issuer's ledger: pool's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 900
+check  issuer's ledger: nobody else holds stablecoins: 1700
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+check  authority's ledger: the fund holds the loan amount: 800
+check  deadline 297 passed
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-offer-liquidation  proving 0x25f96e72913e181f798c20a336ab396fec9f88b0986e9f4015f47d16dbe29c0c
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-offer-liquidation  0x25f96e72913e181f798c20a336ab396fec9f88b0986e9f4015f47d16dbe29c0c  block 299
+0x72aaeeac39fc5d013dada82f0ef353-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-buy-collateral  proving 0x6358846943fd75515ed487d95e08c73c03743bd9c1245e2074ca444640364351
+0x72aaeeac39fc5d013dada82f0ef353-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-buy-collateral  0x6358846943fd75515ed487d95e08c73c03743bd9c1245e2074ca444640364351  block 300
+check  the originator's ledger names the buyer: Held(V1(AccountIdV1 { suffix: 4444393327352304384, prefix: 8262678889839222017 }))
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-liquidation-price  proving 0x92a0b9dab42b6b76dcf91b5fbd8e7c65f073e9ef8f13cb052f3fdbf4fb999d65
+0x79b711568307ae015c1b96144a86f4-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-claim-liquidation-price  0x92a0b9dab42b6b76dcf91b5fbd8e7c65f073e9ef8f13cb052f3fdbf4fb999d65  block 301
+check  the pool holds the sale price: AssetAmount(900)
+34-repayment-to-pool  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+35-repayment-to-fund  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+0x72aaeeac39fc5d013dada82f0ef353-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-accept-repayment  proving 0xc731d338e8e0e40a8f04105b6dabdc074f23dd1b12b0ef62d057d0ef0d3cf454
+0x72aaeeac39fc5d013dada82f0ef353-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-accept-repayment  0xc731d338e8e0e40a8f04105b6dabdc074f23dd1b12b0ef62d057d0ef0d3cf454  block 302
+check  the buyer collects principal and interest: AssetAmount(1050)
+0x4d0e26fd25ec483116c4ac11e1ea06-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-burn-bond  proving 0x2a0d72ee7383bd474c438d6dfba5290f6ccc9c08d6d5c21517320083348aa12c
+0x4d0e26fd25ec483116c4ac11e1ea06-0x0695a57d2eb056fcc108e81b4bfd45b88bb0d4e65853886bf498d2e3ada5f266-burn-bond  0x2a0d72ee7383bd474c438d6dfba5290f6ccc9c08d6d5c21517320083348aa12c  block 303
+check  faucet burned the NFT: "burned"
+check  SCD tracked the bond to burn: Burned
+check  the fund keeps the loan amount: AssetAmount(800)
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 800
+check  issuer's ledger: pool's balance is the wallet's own: 900
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 1050
+check  issuer's ledger: nobody else holds stablecoins: 2750
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+== collateral passed ==
+== pool ==
+account  scd  0x5ef2049e9026b3f16e9f21fd0bee2b
+account  issuer  0x7003ca679a460f8166f6b21061d44a
+account  creditor  0x646c62c8260974c10a2a3db437448d
+account  liquidity-provider  0x083054b7d782dd413976f0ea528851
+account  investor  0x34b5c0f6895d56810ac683576d9b8b
+account  borrower  0x5e3ba5288a0a3e415b3a02d81fc8da
+01-fund-wallets  tx 0x97a97ab246fe3a5068a33036f3905d0bb4127062a640c556db1fd22468638c4e  block 304
+02-issuer-claims-fees  tx 0x662de4e15d527b1e5169a1e405992069b419b64b3a47f509d4a43afc3edd5f6d  block 305
+account  stablecoin-faucet  0x61c11d383dbf0ef12ff5dcaee20893
+0x7003ca679a460f8166f6b21061d44a-0xb21cc971c85c5159eb5704c8040f550ab7971a9988f69549f25a34d2ce5a5568-fund-stablecoin-faucet  proving 0xa40724a2c30a0f04601ba17ea7ab68466dc136217ac46d54b942cea7284d7479
+0x7003ca679a460f8166f6b21061d44a-0xb21cc971c85c5159eb5704c8040f550ab7971a9988f69549f25a34d2ce5a5568-fund-stablecoin-faucet  0xa40724a2c30a0f04601ba17ea7ab68466dc136217ac46d54b942cea7284d7479  block 306
+0x61c11d383dbf0ef12ff5dcaee20893-0xb21cc971c85c5159eb5704c8040f550ab7971a9988f69549f25a34d2ce5a5568-deploy-stablecoin-faucet  proving 0xd19fb3df4cbfc7439db2455ac3d8ae6892cde2ef308b537b27f218660450fc5a
+0x61c11d383dbf0ef12ff5dcaee20893-0xb21cc971c85c5159eb5704c8040f550ab7971a9988f69549f25a34d2ce5a5568-deploy-stablecoin-faucet  0xd19fb3df4cbfc7439db2455ac3d8ae6892cde2ef308b537b27f218660450fc5a  block 307
+05-scd-deploys-faucet  tx 0x748f668e958ee97cf5608378b1c72a50570695c33f64450bfe1a5ee21eb1235b  block 308
+06-issuer-sends-mint-pool-capital  tx 0x875357fc6b11c63ad27b950a35de1b3b8b4607e91202cd4ef46be7c31298eb55  block 309
+07-faucet-executes-mint-pool-capital  network tx 0xf8afe10cdbf506676cb18287f2b59264930c7fe17d993d0583bd3a27d8604b57  block 310
+08-receive-pool-capital  tx 0x0fbdce1793c6444e703689a40fdaee3ccc095e6ba3a1bc125e4cfc33025b914e  block 311
+09-issuer-sends-mint-principal  tx 0x8578e928ae32b243681376fadee32422e81897bafc0ffc0b245e8369e6ac3d20  block 312
+10-faucet-executes-mint-principal  network tx 0x2438fa54419d6d5dc3b9f7b801590161bf26bbd2c6c4057f03d24cda51d0f156  block 313
+11-receive-principal  tx 0x3db2ebda6dcd1b0cc0df30c63e5480707b952e8db80b143086577722f7de467a  block 314
+12-issuer-sends-mint-interest  tx 0x84f12c8a14e66029dc8da211ab699506316956cc2031472b3c22c68d16e03b6d  block 315
+13-faucet-executes-mint-interest  network tx 0x6bd3e59a818bd56282d8afa4ccb5c17363d1341f5216e5107dc2559aabafee1b  block 316
+14-receive-interest  tx 0x2b6821167f9b2f7f2195bc58be472a6659ac5b2b82f5272c33a64bb405204016  block 317
+15-issuer-sends-mint-purchase-price  tx 0x90896dfe27e08955a2f31f0fb235f64145817ba7c41dcc6cbd4096578de61d18  block 318
+16-faucet-executes-mint-purchase-price  network tx 0xa15b0c86d37df40eb44d278cc85454426644524b0620d67b0481ad1fef0cfe2e  block 319
+17-receive-purchase-price  tx 0xdf05312204dec958b58b7761e6e9b86fd139d664281c79095e0d315781488060  block 320
+account  pool  0x6052e16eee55eb912d83bc4022f614
+0x083054b7d782dd413976f0ea528851-0x2c59448b32c79d2fb9ede3b6fa3b093c72e708a2acbcde067a75ed05a0a61814-fund-pool  proving 0xb08bd9497d454b23d078c8076b3fb65f5f85ec02c964917d68de81a496710920
+0x083054b7d782dd413976f0ea528851-0x2c59448b32c79d2fb9ede3b6fa3b093c72e708a2acbcde067a75ed05a0a61814-fund-pool  0xb08bd9497d454b23d078c8076b3fb65f5f85ec02c964917d68de81a496710920  block 321
+0x6052e16eee55eb912d83bc4022f614-0x2c59448b32c79d2fb9ede3b6fa3b093c72e708a2acbcde067a75ed05a0a61814-deploy-pool  proving 0x61978431649dd63193e0a983134ff914270217963263940866c5d6acd4ddc348
+0x6052e16eee55eb912d83bc4022f614-0x2c59448b32c79d2fb9ede3b6fa3b093c72e708a2acbcde067a75ed05a0a61814-deploy-pool  0x61978431649dd63193e0a983134ff914270217963263940866c5d6acd4ddc348  block 322
+check  the pool's terms are in its public storage: PoolTerms { stablecoin_faucet_id: V1(AccountIdV1 { suffix: 3455910932751356672, prefix: 7043943419575471857 }), collateral_faucet_id: V1(AccountIdV1 { suffix: 7971127236179667712, prefix: 6841535862999004145 }), term: 20, fee: 200, max_loan: 900 }
+0x083054b7d782dd413976f0ea528851-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-provider-funds-pool  proving 0x6e584e662fd89e0edac9b2b631fd1105af6d32de041e99413fa09b05ee6aed30
+0x083054b7d782dd413976f0ea528851-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-provider-funds-pool  0x6e584e662fd89e0edac9b2b631fd1105af6d32de041e99413fa09b05ee6aed30  block 323
+21-pool-receives-capital  network tx 0x84b58971512a087c89d26f4eeaa5fc4e97766a6b5ac52909c9472c0cf85b6431  block 324
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-authorize-loan  proving 0x785a32c23a35411c4f7936adf137ad66566599135ed71d4141e15c353b8cac67
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-authorize-loan  0x785a32c23a35411c4f7936adf137ad66566599135ed71d4141e15c353b8cac67  block 325
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-fund-loan  proving 0x5565fab97365060445cc8bc84eb5d92e8a5ec50ff05b787ee947b34d6c563b0e
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-fund-loan  0x5565fab97365060445cc8bc84eb5d92e8a5ec50ff05b787ee947b34d6c563b0e  block 326
+0x5ef2049e9026b3f16e9f21fd0bee2b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-issue-credit  proving 0x260b0c18a649ed33628e20bca3f1990dd1546e256bf49f7df09593b370afff38
+0x5ef2049e9026b3f16e9f21fd0bee2b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-issue-credit  0x260b0c18a649ed33628e20bca3f1990dd1546e256bf49f7df09593b370afff38  block 328
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-take-loan  proving 0x598c5f2a9ec8d97cf699e8aabc6b047202014bba62b62631cab2b55921d2c915
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-take-loan  0x598c5f2a9ec8d97cf699e8aabc6b047202014bba62b62631cab2b55921d2c915  block 329
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-claim-bond  proving 0x41ac5d5acfd8391e66ac8d03e0f6c80635079d2fb98c55669ef410d92d4a4f7e
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-claim-bond  0x41ac5d5acfd8391e66ac8d03e0f6c80635079d2fb98c55669ef410d92d4a4f7e  block 330
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-repay  proving 0x0bf09d78cf5b3962431128374f28ac710e85a8c6d479a250a4327b44aa836048
+0x5e3ba5288a0a3e415b3a02d81fc8da-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-repay  0x0bf09d78cf5b3962431128374f28ac710e85a8c6d479a250a4327b44aa836048  block 331
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-pledge-bond  proving 0xfd6192330028053212b60a7fcdad915eec45b86e7594ef403977784860898860
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-pledge-bond  0xfd6192330028053212b60a7fcdad915eec45b86e7594ef403977784860898860  block 332
+29-redemption-pool-lends  network tx 0x28fcf5df75395c3521e3449525a3d309b0f330cdfa27e177b0dc6d65f884fc2f  block 333
+check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 3279671937306334208, prefix: 6940857842292616081 }))
+check  the pool lent in block 333 and set the deadline 352
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 16
+check  issuer's ledger: provider's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 816
+check  issuer's ledger: pool's balance is the wallet's own: 0
+check  issuer's ledger: nobody else holds stablecoins: 832
+check  issuer's ledger: in notes nobody consumed: 1850
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-claim-loan  proving 0x673f4322e06d2f6fbbbbfecf4cc55344ae3b2bcc953ae4377aa012d993f87345
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-claim-loan  0x673f4322e06d2f6fbbbbfecf4cc55344ae3b2bcc953ae4377aa012d993f87345  block 334
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-pay-pool  proving 0xd30196ecfeb3831701a7cf4eaa306e10b7e20164b54f8417ad746be9d5c04d4b
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-pay-pool  0xd30196ecfeb3831701a7cf4eaa306e10b7e20164b54f8417ad746be9d5c04d4b  block 335
+32-redemption-pool-releases  network tx 0xb69ff86d1438580595ad605db973420440ddd51485857900eab8a75736785d3c  block 336
+check  redemption in block 336, deadline 352
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-take-bond  proving 0x4f4d49e2090f8c3de9e305efe56a32210bfb04b8d588b3618f842c6c30d75922
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-redemption-take-bond  0x4f4d49e2090f8c3de9e305efe56a32210bfb04b8d588b3618f842c6c30d75922  block 337
+check  the originator's ledger names the payer: Held(V1(AccountIdV1 { suffix: 732465733631773952, prefix: 7236267313048679617 }))
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: provider's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 816
+check  issuer's ledger: pool's balance is the wallet's own: 816
+check  issuer's ledger: nobody else holds stablecoins: 1632
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-pledge-bond  proving 0x3d157f705638fa4758ccf77aa7d67f03c3adc0bbae3e2a502ebdf317ab5c7c42
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-pledge-bond  0x3d157f705638fa4758ccf77aa7d67f03c3adc0bbae3e2a502ebdf317ab5c7c42  block 338
+35-purchase-pool-lends  network tx 0x6a7b9e10635eda32068f0e450040947b631cca239a2d5e34041a6436758cb662  block 339
+check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 3279671937306334208, prefix: 6940857842292616081 }))
+check  the pool lent in block 339 and set the deadline 358
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 0
+check  issuer's ledger: provider's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 816
+check  issuer's ledger: pool's balance is the wallet's own: 16
+check  issuer's ledger: nobody else holds stablecoins: 832
+check  issuer's ledger: in notes nobody consumed: 1850
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-claim-loan  proving 0x5f1379498f84c968f1b10101c6a68c2bfab053ec2f0b3263e37b9314b4d3d266
+0x646c62c8260974c10a2a3db437448d-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-claim-loan  0x5f1379498f84c968f1b10101c6a68c2bfab053ec2f0b3263e37b9314b4d3d266  block 340
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-pay-pool  proving 0x24dd719d8cfb7e17d572ec5b51ba134b3f1dfa0ffb1c5357fc52b00fc173fb58
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-pay-pool  0x24dd719d8cfb7e17d572ec5b51ba134b3f1dfa0ffb1c5357fc52b00fc173fb58  block 341
+check  before the deadline the network refused the buyer's payment
+38-purchase-pool-releases  network tx 0xab12ae0ed9103c110734024d7447c2663975f5d2dcdc1c78e0bfb8a0ff6da948  block 363
+check  purchase in block 363, deadline 358
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-take-bond  proving 0x7a2ae34f8cdc1e6d0195b8f14a073461eccfc940acb11e222e25cda51553511a
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-purchase-take-bond  0x7a2ae34f8cdc1e6d0195b8f14a073461eccfc940acb11e222e25cda51553511a  block 364
+check  the originator's ledger names the payer: Held(V1(AccountIdV1 { suffix: 776452397292292864, prefix: 3798154025855964801 }))
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 800
+check  issuer's ledger: provider's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 0
+check  issuer's ledger: pool's balance is the wallet's own: 832
+check  issuer's ledger: nobody else holds stablecoins: 1632
+check  issuer's ledger: in notes nobody consumed: 1050
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-accept-repayment  proving 0xf41b6a87b911043c351ecdf57956e7200c764134dec69327ba2a13570087d873
+0x34b5c0f6895d56810ac683576d9b8b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-accept-repayment  0xf41b6a87b911043c351ecdf57956e7200c764134dec69327ba2a13570087d873  block 365
+0x5ef2049e9026b3f16e9f21fd0bee2b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-burn-bond  proving 0x5218d62ee6d284418d5b1f589db72d5655800a654327075c663e518bed83c34b
+0x5ef2049e9026b3f16e9f21fd0bee2b-0x4d4c120c6e246efd3123d370e98f143d1345556283e226e44f5bdca1e6e0175a-burn-bond  0x5218d62ee6d284418d5b1f589db72d5655800a654327075c663e518bed83c34b  block 366
+check  faucet burned the NFT: "burned"
+check  SCD tracked the bond to burn: Burned
+check  the fund keeps the second loan: AssetAmount(800)
+check  the buyer collects principal and interest: AssetAmount(1050)
+check  issuer's ledger: scd's balance is the wallet's own: 0
+check  issuer's ledger: fund's balance is the wallet's own: 800
+check  issuer's ledger: provider's balance is the wallet's own: 0
+check  issuer's ledger: borrower's balance is the wallet's own: 0
+check  issuer's ledger: buyer's balance is the wallet's own: 1050
+check  issuer's ledger: pool's balance is the wallet's own: 832
+check  issuer's ledger: nobody else holds stablecoins: 2682
+check  issuer's ledger: in notes nobody consumed: 0
+check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+check  authority's ledger: the pool holds both payments less the second loan: 832
+== pool passed ==
