@@ -1,0 +1,23 @@
+originator keys, storage and API isolation passed
+creditor keys, storage and API isolation passed
+investor keys, storage and API isolation passed
+borrower keys, storage and API isolation passed
+authority keys, storage and API isolation passed
+holder keys, storage and API isolation passed
+recovery keys, storage and API isolation passed
+pool holds no wallet and no key, and its storage and API isolation passed
+creditor verified private offers and repayment disclosure
+investor verified private offers and repayment disclosure
+pool serves and keeps no borrower account
+originator desk reaches only its own backend
+creditor desk reaches only its own backend
+investor desk reaches only its own backend
+borrower desk reaches only its own backend
+authority desk reaches only its own backend
+holder desk reaches only its own backend
+recovery desk reaches only its own backend
+pool desk reaches only its own backend
+time="2026-12-16T17:53:56+01:00" level=warning msg="Found orphan containers (lift-credit-v2-ccb-credit-web-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container lift-credit-v2-ccb-credit-provision-run-a79e0f2ee19a Creating 
+ Container lift-credit-v2-ccb-credit-provision-run-a79e0f2ee19a Created 
+Provisioner isolation passed

@@ -1,0 +1,60 @@
+   Compiling miden-protocol-build-utils v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-protocol-build-utils)
+   Compiling miden-protobuf-derive v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-protobuf-derive)
+   Compiling miden-protobuf v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-protobuf)
+   Compiling miden-objects v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-objects)
+   Compiling miden-protocol v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-protocol)
+   Compiling miden-tx-batch v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-tx-batch)
+   Compiling miden-block-prover v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-block-prover)
+   Compiling miden-standards v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-standards)
+   Compiling drex-credit v0.1.0 (<home>/Repos/ccb/lift-evidence/crates/credit)
+   Compiling miden-agglayer v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-agglayer)
+   Compiling miden-tx v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-tx)
+   Compiling miden-testing v1.0.0-rc.1 (<home>/Repos/ccb/lift-evidence/deps/protocol/crates/miden-testing)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 20s
+     Running unittests src/lib.rs (<home>/.cargo/shared-target/debug/deps/drex_credit-ff60280fa79bcb85)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/composability.rs (<home>/.cargo/shared-target/debug/deps/composability-4cc643c95edd9c30)
+
+running 5 tests
+test freezing_a_bond_stops_pending_pool_deposits_and_redemptions ... ok
+test only_listed_accounts_take_the_bond ... ok
+test an_unfilled_pledge_binds_the_lender_and_returns_to_the_depositor ... ok
+test a_bond_is_pledged_redeemed_and_liquidated ... ok
+test the_pool_releases_a_bond_only_by_its_rules ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.57s
+
+     Running tests/flow.rs (<home>/.cargo/shared-target/debug/deps/flow-02b37845c02a2492)
+
+running 10 tests
+test rejection_messages_are_the_protocol_ones ... ok
+test a_saved_fund_offer_verifies_all_commitments_without_private_loan_identifiers ... ok
+test ccb_replacement_chain_rejects_cycles ... ok
+test ccb_replacement_chain_preserves_issuance_order_and_final_restriction ... ok
+test signed_scd_issues_the_fund_bond_and_the_exact_private_principal ... ok
+test issuer_blocks_confiscates_and_remints_through_notes ... ok
+test credit_issuance_and_repayment_with_the_policy_stablecoin ... ok
+test seizure_with_open_payment_requires_reclaim_and_pays_only_the_replacement_holder ... ok
+test issuer_controls_bind_a_private_holder ... ok
+test sale_and_repayment_are_all_or_nothing ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.44s
+
+     Running tests/tracking.rs (<home>/.cargo/shared-target/debug/deps/tracking-f4f5ee0a1788492c)
+
+running 2 tests
+test originator_tracks_private_bond_transfers ... ok
+test ledgers_match_the_wallets_and_the_supply ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.19s
+
+   Doc-tests drex_credit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
