@@ -245,6 +245,24 @@ The role tests cannot run a single stage. The stages build on each other and on 
 
 **Recorded results.** The [test run of 2026-12-16](docs/evidence/2026-12-16-f45ef69/RUN.md) has the full output of all three kinds of tests, with every test, scenario and stage by name, so the results can be read without running anything.
 
+**The same tests with a block every 3 seconds.** The demo's network produces a block every 12 seconds. The [test run of 2026-12-21](docs/evidence/2026-12-21-f45ef69-3s/RUN.md) repeats all three kinds of tests on the same code with `MIDEN_NODE_BLOCK_INTERVAL=3s`. The in-process tests and the network scenarios passed on the first attempt. The role tests failed on their first run and passed on a second run with freshly enrolled roles. Both failures come from the shorter block time, and the record explains them:
+
+- A transfer expires 20 blocks after its reference block. That is 60 seconds at 3 seconds a block. Four first proofs that ran at the same moment took 54 to 56 seconds and expired. The backends proved them again by themselves.
+- SCD's backend refuses a freeze or a seizure if a block arrives while it reads the chain. The request then has to be sent again, and the test does not do that.
+
+| | At 12 s a block (2026-12-16) | At 3 s a block (2026-12-21) |
+| --- | --- | --- |
+| Seven network scenarios | 2843 s | 1831 s |
+| Role tests, 16 stages | 2633 s | 1547 s, in the run that passed |
+| Issuance, from the fund's escrow to the issuance | 24 to 36 s | 21 to 24 s |
+| Issuance, from the borrower's authorization until both hold their assets | 60 s | 51 s |
+| Whole flow with a resale, from the authorization to the burn of the CCB | 204 s | 156 s |
+| Repayment, from the borrower's repayment to the holder's collection | 24 s | 18 s |
+| Seizure after a freeze (a wait of 20 blocks) | 252 s | 72 s |
+| Proving one transaction, median and longest of 52 | 3.5 s and 20.1 s | 3.4 s and 13.5 s |
+
+At 3 seconds a block a step waits for its proof, not for the block, so most times fall by a quarter or less.
+
 This is part 3: where to find the tests LIFT asked for. The left column quotes LIFT's Development Scope v0.6. Each row names one test and what it asserts. The command that runs it is in the list under each table, by row number. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network). The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 
 How to read the commands:

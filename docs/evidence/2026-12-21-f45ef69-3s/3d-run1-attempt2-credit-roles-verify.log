@@ -1,0 +1,532 @@
+14:19:02 == setup: every role follows the chain, and each account holder claimed by itself what the issuer minted ==
+14:19:05   seen   originator: a block after 903, by its own sync
+14:19:07   seen   creditor: a block after 903, by its own sync
+14:19:07   seen   investor: a block after 903, by its own sync
+14:19:07   seen   borrower: a block after 903, by its own sync
+14:19:07   seen   authority: a block after 903, by its own sync
+14:19:07   seen   holder: a block after 903, by its own sync
+14:19:07   seen   recovery: a block after 903, by its own sync
+14:19:07   check  the issuer knows no loan: null
+14:19:07   check  every account claims by itself by default: [true,true,true,true,true]
+14:19:07   seen   borrower: its starting mint in the wallet
+14:19:07   seen   creditor: its starting mint in the wallet
+14:19:07   seen   investor: its starting mint in the wallet
+14:19:07   seen   holder: its starting mint in the wallet
+14:19:07   check  the originator and the issuer have no such wallet: [null,null]
+14:19:07   check  the authority decrypts nothing until asked: [false,null,null]
+14:19:07 REFUSED  authority: stop-decrypting {}
+14:19:07     The authority is not decrypting.
+14:19:07 passed: setup
+14:19:07 == tracking: issuer_tracks_private_stablecoin_transfers, between the two funds ==
+14:19:07 REFUSED  creditor: pay {"target":"borrower","amount":1}
+14:19:07     A fund and the borrower do not pay each other directly. The originator stands between them.
+14:19:07 REFUSED  investor: pay {"target":"borrower","amount":1}
+14:19:07     A fund and the borrower do not pay each other directly. The originator stands between them.
+14:19:07 REFUSED  borrower: pay {"target":"creditor","amount":1}
+14:19:07     A fund and the borrower do not pay each other directly. The originator stands between them.
+14:19:07 REFUSED  borrower: pay {"target":"investor","amount":1}
+14:19:07     A fund and the borrower do not pay each other directly. The originator stands between them.
+14:19:08 CONFIRMED  investor: manual-claim {}
+14:19:08     FIDC 2 (second fund) now claims the notes addressed to its account only when asked.
+14:19:08     transaction investor-claims-notes  0x23a56b9104854b1d8abfd50b504ff7029a71cc9b0870ee2f6db4a9a2f8571439  block 898
+14:19:08   check  investor claims by itself: false
+14:19:10 CONFIRMED  creditor: manual-claim {}
+14:19:10     FIDC 1 (first fund) now claims the notes addressed to its account only when asked.
+14:19:10     transaction creditor-claims-notes  0x13ae461f27a9c314b3c95b5a8213f60fb84e07a7dbf0412fe4471aa3e3f4f74b  block 898
+14:19:10   check  creditor claims by itself: false
+14:19:10 REFUSED  investor: manual-claim {}
+14:19:10     This account already claims only when asked.
+14:19:54 CONFIRMED  creditor: pay {"target":"investor","amount":1000}
+14:19:54     FIDC 1 (first fund) sent 1000 stablecoins in private note 0x38651038c0640f5010d6fbab023b41105c66d345485ca80aa9235ef8c0bf475e in block 920.
+14:19:54     transaction creditor-sends-payment  0x4d02d8e35ff5d44d2c58e18346a30e2e09bc351b09b4845d819e0971d8524174  block 920
+14:19:54   seen   authority: the block of the payment, not decrypted
+14:19:54   check  no balance is known before decrypting: [null,null,0]
+14:19:55 CONFIRMED  authority: decrypt {}
+14:19:55     The authority decrypts every private stablecoin note from the first block it read to the chain tip, and from now on every new block. It accepts a decrypted note only if the details recompute the note's ID.
+14:19:55 REFUSED  authority: decrypt {}
+14:19:55     The authority already decrypts every block.
+14:19:55   seen   authority: every block up to the tip, decrypted
+14:19:55   check  creditor consumed its confirmed starting mint: true
+14:19:55   check  investor consumed its confirmed starting mint: true
+14:19:55   check  borrower consumed its confirmed starting mint: true
+14:19:55   check  holder consumed its confirmed starting mint: true
+14:19:55   check  authority's ledger: the amount left the first fund and is in transit to the second: [0,1000,1000]
+14:19:55   seen   pool: the pool's public state at block 920 or later
+14:19:55   seen   authority: its ledger equal to every wallet (the unclaimed payment)
+14:19:55   check  ledger of the unclaimed payment: balances, in transit, confiscated, supply: [2550,1000,0,3550,true]
+14:19:55   check  nobody outside the desks holds stablecoins: []
+14:20:03   check  an account that claims by hand leaves the note alone: [1,1000]
+14:20:03   seen   investor: a note addressed to it
+14:20:15 CONFIRMED  investor: claim {}
+14:20:15     FIDC 2 (second fund) consumed 1 note(s) in block 927.
+14:20:15     transaction investor-claims-notes  0x392ac242713e231e1577f10e3b7d1f48d8737328e791f93772b3e12f55f90247  block 927
+14:20:15   check  investor's balance after claiming by hand: 2000
+14:20:15   check  the second fund's balance: 2000
+14:20:15   seen   pool: the pool's public state at block 927 or later
+14:20:16   seen   authority: its ledger equal to every wallet (the claimed payment)
+14:20:16   check  ledger of the claimed payment: balances, in transit, confiscated, supply: [3550,0,0,3550,true]
+14:20:16   check  nobody outside the desks holds stablecoins: []
+14:20:16   check  authority's ledger: the second fund holds it: [2000,0]
+14:20:33 CONFIRMED  investor: pay {"target":"creditor","amount":1050}
+14:20:33     FIDC 2 (second fund) sent 1050 stablecoins in private note 0x490378e0d90b0c09c892711bea56e90bf26182a756f7986c5656b975323b3a3b in block 933.
+14:20:33     transaction investor-sends-payment  0x387c9a4ac05a2b53de886e5f98a53d4ef5781cde32a88f03719c5051d3d83c45  block 933
+14:20:33   seen   authority: the payment back in transit to the first fund, by itself
+14:20:33   check  authority's ledger: the second fund paid it back with 50 more: 950
+14:20:34   seen   creditor: a note addressed to it
+14:20:44 CONFIRMED  creditor: claim {}
+14:20:44     FIDC 1 (first fund) consumed 1 note(s) in block 937.
+14:20:44     transaction creditor-claims-notes  0x0536d35dc09c35704ee226427bbfa90320d0d54e3e61e351208d4335a4a77778  block 937
+14:20:44   check  creditor's balance after claiming by hand: 1050
+14:20:44   check  balances: [1050,950]
+14:20:45   seen   pool: the pool's public state at block 937 or later
+14:20:45   seen   authority: its ledger equal to every wallet (the payment back)
+14:20:45   check  ledger of the payment back: balances, in transit, confiscated, supply: [3550,0,0,3550,true]
+14:20:45   check  nobody outside the desks holds stablecoins: []
+14:20:45   check  authority's log: the last movement: [1050,"0x7beebb456965a4417d93d9a54b73a3","0x3512c30168760041026c5569208556",true]
+14:20:47 CONFIRMED  creditor: auto-claim {}
+14:20:47     FIDC 1 (first fund) now claims the notes addressed to its account by itself.
+14:20:47   check  creditor claims by itself: true
+14:20:48 CONFIRMED  investor: auto-claim {}
+14:20:48     FIDC 2 (second fund) now claims the notes addressed to its account by itself.
+14:20:48   check  investor claims by itself: true
+14:20:48   check  no fund's state holds the borrower's account (the funds paid each other)
+14:20:48 passed: tracking
+14:20:48 == bond: prepare a loan and leave both issuance outputs unclaimed across restart ==
+14:20:50 CONFIRMED  borrower: manual-claim {}
+14:20:50     Company A (borrower) now claims the notes addressed to its account only when asked.
+14:20:50     transaction borrower-claims-notes  0x03608c5d29dd3f48ad71a43eb3bc315e4b78006e2e9bc243665ddc4b3e655550  block 898
+14:20:50   check  borrower claims by itself: false
+14:20:52 CONFIRMED  originator: propose-loan {"principal":1000,"interestPercent":5,"borrower":"borrower"}
+14:20:52     Terms sent to the borrower.
+14:20:52   check  terms: [1000,1050]
+14:20:52   seen   borrower: the private proposal
+14:20:52 REFUSED  originator: issue-bond {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:20:52     Issuance needs an unspent authorization and funded escrow.
+14:21:04 CONFIRMED  borrower: accept-terms {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:21:04     Loan authorization confirmed.
+14:21:04     transaction authorize-loan  0x932e2a91fb440c6c00f96793196d9345389c4e0a61135f1d1bfc761c80c34b54  block 943
+14:21:04   check  borrower authorization: the step's code and shape: ["accept-terms.confirmed",1,null,["own"]]
+14:21:04   check  borrower authorization: a record for each transaction: ["own"]
+14:21:04   check  borrower authorization: the records name the step's transactions: ["0x932e2a91fb440c6c00f96793196d9345389c4e0a61135f1d1bfc761c80c34b54"]
+14:21:04   check  private mint authorization: "private"
+14:21:04   seen   originator: confirmed borrower authorization
+14:21:04 REFUSED  creditor: fund-loan {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:21:04     FIDC 1 (first fund) knows no loan 0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce.
+14:21:04 REFUSED  investor: fund-loan {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:21:04     FIDC 2 (second fund) knows no loan 0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce.
+14:21:05 CONFIRMED  originator: offer-loan {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce","creditor":"creditor"}
+14:21:05     Offer sent to FIDC 1 (first fund).
+14:21:05   seen   creditor: the selected fund received an offer
+14:21:05   check  the fund can verify the amounts and faucet: [1000,"0x3512c30168760041026c5569208556"]
+14:21:05   check  authorization identifier withheld: false
+14:21:05   check  authorization identifier withheld: false
+14:21:05   check  other fund knows nothing about the loan: false
+14:21:05   check  no fund's state holds the borrower's account (the loan offered)
+14:21:07 CONFIRMED  creditor: manual-claim {}
+14:21:07     FIDC 1 (first fund) now claims the notes addressed to its account only when asked.
+14:21:07   check  creditor claims by itself: false
+14:21:07 passed: bond-open
+14:21:07  Container lift-credit-v2-ccb-credit-originator-1 Stopping 
+14:21:17  Container lift-credit-v2-ccb-credit-originator-1 Stopped 
+14:21:33 CONFIRMED  creditor: fund-loan {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:21:33     Principal reserved in escrow.
+14:21:33     transaction creditor-claims-notes  0x13ae461f27a9c314b3c95b5a8213f60fb84e07a7dbf0412fe4471aa3e3f4f74b  block 898
+14:21:33     transaction creditor-sends-payment  0x4d02d8e35ff5d44d2c58e18346a30e2e09bc351b09b4845d819e0971d8524174  block 920
+14:21:33     transaction creditor-claims-notes  0x0536d35dc09c35704ee226427bbfa90320d0d54e3e61e351208d4335a4a77778  block 937
+14:21:33     transaction fund-loan  0x906b7c85620635594787069b59b9577165db15f4faf8ad1a2ad77315389ef629  block 953
+14:21:33   check  principal withdrawn into escrow: 50
+14:21:33   check  reserve principal: the step's code and shape: ["fund-loan.confirmed",1,null,["own"]]
+14:21:33   check  reserve principal: a record for each transaction: ["own"]
+14:21:33   check  reserve principal: the records name the step's transactions: ["0x906b7c85620635594787069b59b9577165db15f4faf8ad1a2ad77315389ef629"]
+14:21:33   check  escrow carries the stablecoin attachment: [["ESCROW","private",1]]
+14:21:33   seen   pool: the pool's public state at block 953 or later
+14:21:34   seen   authority: its ledger equal to every wallet (escrow while SCD is offline)
+14:21:34   check  ledger of escrow while SCD is offline: balances, in transit, confiscated, supply: [2550,1000,0,3550,true]
+14:21:34   check  nobody outside the desks holds stablecoins: []
+14:21:34 passed: bond-fund
+14:21:34  Container lift-credit-v2-ccb-credit-originator-1 Starting 
+14:21:34  Container lift-credit-v2-ccb-credit-originator-1 Started 
+14:21:34  Container lift-credit-v2-ccb-credit-originator-1 Waiting 
+14:21:40  Container lift-credit-v2-ccb-credit-originator-1 Healthy 
+14:22:12   seen   originator: automatic issuance
+14:22:12   check  one final issuance receipt: ["confirmed"]
+14:22:12   check  SCD issued this loan once, automatically: [true]
+14:22:12   check  atomic SCD issuance: the step's code and shape: ["issue-bond.confirmed",1,null,["own"]]
+14:22:12   check  atomic SCD issuance: a record for each transaction: ["own"]
+14:22:12   check  atomic SCD issuance: the records name the step's transactions: ["0xe1aaca657cb8b926f46a08bbea9dab6c21f5261b2090507fc624c8ef392a070d"]
+14:22:12   check  authenticated inputs in protocol order: ["MINT_ON_PAYMENT","ESCROW"]
+14:22:12   check  one private bond and one private principal: [["P2ID","private"],["P2ID","private"]]
+14:22:12 REFUSED  originator: issue-bond {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:22:12     Issuance needs an unspent authorization and funded escrow.
+14:22:12   check  no fund's state holds the borrower's account (automatic issuance after restart)
+14:22:12   seen   pool: the pool's public state at block 966 or later
+14:22:12   seen   authority: its ledger equal to every wallet (issued principal)
+14:22:12   check  ledger of issued principal: balances, in transit, confiscated, supply: [2550,1000,0,3550,true]
+14:22:12   check  nobody outside the desks holds stablecoins: []
+14:22:12 passed: bond-issue
+14:22:14 passed: duplicate escrow acknowledged once
+14:22:14 == restart: the borrower's, the originator's and the issuer's backends, in the middle of a loan ==
+14:22:14  Container lift-credit-v2-ccb-credit-creditor-1 Restarting 
+14:22:14  Container lift-credit-v2-ccb-credit-authority-1 Restarting 
+14:22:14  Container lift-credit-v2-ccb-credit-originator-1 Restarting 
+14:22:14  Container lift-credit-v2-ccb-credit-borrower-1 Restarting 
+14:22:24  Container lift-credit-v2-ccb-credit-borrower-1 Started 
+14:22:24  Container lift-credit-v2-ccb-credit-originator-1 Started 
+14:22:24  Container lift-credit-v2-ccb-credit-creditor-1 Started 
+14:22:24  Container lift-credit-v2-ccb-credit-authority-1 Started 
+14:22:25  Container lift-credit-v2-ccb-credit-borrower-1 Running 
+14:22:25  Container lift-credit-v2-ccb-credit-originator-1 Running 
+14:22:25  Container lift-credit-v2-ccb-credit-creditor-1 Running 
+14:22:25  Container lift-credit-v2-ccb-credit-authority-1 Running 
+14:22:25  Container lift-credit-v2-ccb-credit-borrower-1 Waiting 
+14:22:25  Container lift-credit-v2-ccb-credit-originator-1 Waiting 
+14:22:25  Container lift-credit-v2-ccb-credit-creditor-1 Waiting 
+14:22:25  Container lift-credit-v2-ccb-credit-authority-1 Waiting 
+14:22:30  Container lift-credit-v2-ccb-credit-authority-1 Healthy 
+14:22:30  Container lift-credit-v2-ccb-credit-borrower-1 Healthy 
+14:22:30  Container lift-credit-v2-ccb-credit-originator-1 Healthy 
+14:22:30  Container lift-credit-v2-ccb-credit-creditor-1 Healthy 
+14:22:30 == bond: after the restart of the borrower's, the originator's and the issuer's backends ==
+14:22:30   seen   borrower: its synced state after the restart
+14:22:30   check  borrower kept the authorization and manual claiming: [true,false,false]
+14:22:30   seen   originator: the issued bond after restart
+14:22:30 REFUSED  originator: issue-bond {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:22:30     Issuance needs an unspent authorization and funded escrow.
+14:22:30   seen   creditor: the bond derived from its escrow serial
+14:22:48 CONFIRMED  creditor: claim-bond {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:22:48     Bond claimed.
+14:22:48     transaction claim-bond  0x4f2655f95d1e7a3e49ad51def189a329b56a0ebd680b9d5b1676aed5d81b0e2a  block 978
+14:22:50 CONFIRMED  creditor: auto-claim {}
+14:22:50     FIDC 1 (first fund) now claims the notes addressed to its account by itself.
+14:22:50   check  creditor claims by itself: true
+14:22:50   seen   borrower: the verified principal
+14:22:50   seen   originator: the bond held (creditor), read from the chain with its key
+14:22:50   seen   pool: the pool's public state at block 978 or later
+14:22:50   seen   authority: its ledger equal to every wallet (issued principal)
+14:22:50   check  ledger of issued principal: balances, in transit, confiscated, supply: [2550,1000,0,3550,true]
+14:22:50   check  nobody outside the desks holds stablecoins: []
+14:23:04 CONFIRMED  borrower: take-loan {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:23:04     Principal claimed.
+14:23:04     transaction take-loan  0x33de2e7232972056542835da0b78b00072c2b7d8c67194145e7d45f4474d2067  block 983
+14:23:04   check  borrower holds principal plus its own: 1050
+14:23:04   seen   pool: the pool's public state at block 983 or later
+14:23:04   seen   authority: its ledger equal to every wallet (the loan taken)
+14:23:04   check  ledger of the loan taken: balances, in transit, confiscated, supply: [3550,0,0,3550,true]
+14:23:04   check  nobody outside the desks holds stablecoins: []
+14:23:04   check  authority tracks the exact principal from SCD to the borrower: [1000,"0x035c12207f9b62315e63406377339d","0x1ab2949f5dca7d811df19df6f4c887"]
+14:23:30 CONFIRMED  borrower: repay {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:23:30     Repayment posted. Waiting for the bondholder to collect.
+14:23:30     transaction repay  0x7977eb429db03d0bc06d35bef35c6613d63c12e241cf1c407fe91a91e1a60a70  block 992
+14:23:30   check  borrower paid principal plus interest: 0
+14:23:30   seen   pool: the pool's public state at block 991 or later
+14:23:30   seen   authority: its ledger equal to every wallet (the repayment note)
+14:23:30   check  ledger of the repayment note: balances, in transit, confiscated, supply: [2500,1050,0,3550,true]
+14:23:30   check  nobody outside the desks holds stablecoins: []
+14:23:30   check  authority's ledger: the repayment names no recipient: 1050
+14:23:38   seen   creditor: the repayment note on-chain
+14:23:38   check  collecting holder learns the borrower: "0x1ab2949f5dca7d811df19df6f4c887"
+14:23:38 REFUSED  creditor: offer-sale {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:23:38     The bond is reserved for repayment collection.
+14:23:51 CONFIRMED  creditor: accept-repayment {"loan":"0xaea6ab8a1cd5c376e2013c9f0698f52e007f2b6949585cd8c03e9fb0144e19ce"}
+14:23:51     Repayment collected. Bond returned for burning.
+14:23:51     transaction accept-repayment  0xb91a7c236103582c40610507fdf8b847088e4b5c7332b229499ae0d16bff2719  block 999
+14:24:06   seen   creditor: SCD burned the paid bond
+14:24:06   check  creditor no longer holds the bond, which is burned: [false,true]
+14:24:06   check  the loan's stage at the fund, the borrower and the originator: ["repaid","repaid"]
+14:24:06   check  the uninvolved fund received no repayment: null
+14:24:06   check  creditor holds principal plus interest: 1100
+14:24:08   seen   originator: the bond burned in its faucet's public storage
+14:24:08   seen   originator: the bond burned (creditor), read from the chain with its key
+14:24:08   check  originator's ledger: the creditor was the last holder: "0x3512c30168760041026c5569208556"
+14:24:08   seen   pool: the pool's public state at block 1004 or later
+14:24:08   seen   authority: its ledger equal to every wallet (the repaid loan)
+14:24:08   check  ledger of the repaid loan: balances, in transit, confiscated, supply: [3550,0,0,3550,true]
+14:24:08   check  nobody outside the desks holds stablecoins: []
+14:24:08   check  the authority knows no loan: null
+14:24:08   check  the notes holding the bond stay closed to the authority: true
+14:24:08   check  the loan's stage at the originator: "repaid"
+14:24:10 CONFIRMED  borrower: auto-claim {}
+14:24:10     Company A (borrower) now claims the notes addressed to its account by itself.
+14:24:10   check  borrower claims by itself: true
+14:24:10 passed: bond-close
+14:24:10 == forgery: a backend rejects a message its sender may not send, and a fund and the borrower have no channel ==
+14:24:10 the creditor rejected a funding message that the holder sealed as the holder
+14:24:10 the creditor rejected a funding message that the holder sealed as the originator
+14:24:10 the borrower rejected a payment message that the holder sealed as the creditor
+14:24:10 the creditor rejected a payment message that the holder sealed as the borrower
+14:24:11 the creditor rejected a funding message that the investor sealed as the investor
+14:24:11 the creditor rejected a funding message that the investor sealed as the originator
+14:24:11 the investor holds no contact of the borrower and refuses to seal a payment for it
+14:24:11 the creditor holds no contact of the borrower and refuses to seal a payment for it
+14:24:11 the borrower holds no contact of the creditor and refuses to seal a payment for it
+14:24:11 the borrower holds no contact of the investor and refuses to seal a payment for it
+14:24:13 CONFIRMED  originator: propose-loan {"principal":37,"interestPercent":5,"borrower":"borrower"}
+14:24:13     Terms sent to the borrower.
+14:24:13     transaction burn-bond  0x3dae023256864c7e2bc03d2b7843fa178c528f2ae0e5901e91ec7e095425d756  block 1004
+14:24:13   check  terms: [37,38]
+14:24:14   seen   borrower: the private proposal
+14:24:14 REFUSED  originator: issue-bond {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:24:14     Issuance needs an unspent authorization and funded escrow.
+14:24:26 CONFIRMED  borrower: accept-terms {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:24:26     Loan authorization confirmed.
+14:24:26     transaction take-loan  0x33de2e7232972056542835da0b78b00072c2b7d8c67194145e7d45f4474d2067  block 983
+14:24:26     transaction repay  0x7977eb429db03d0bc06d35bef35c6613d63c12e241cf1c407fe91a91e1a60a70  block 992
+14:24:26     transaction authorize-loan  0x67ba19532d71462f2148d9bc0c24ef147e6e6e09bd2b4c3c023fe3f00ef9744e  block 1011
+14:24:26   check  borrower authorization: the step's code and shape: ["accept-terms.confirmed",1,null,["own"]]
+14:24:26   check  borrower authorization: a record for each transaction: ["own"]
+14:24:26   check  borrower authorization: the records name the step's transactions: ["0x67ba19532d71462f2148d9bc0c24ef147e6e6e09bd2b4c3c023fe3f00ef9744e"]
+14:24:26   check  private mint authorization: "private"
+14:24:26   seen   originator: confirmed borrower authorization
+14:24:26 REFUSED  creditor: fund-loan {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:24:26     FIDC 1 (first fund) knows no loan 0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a.
+14:24:26 REFUSED  investor: fund-loan {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:24:26     FIDC 2 (second fund) knows no loan 0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a.
+14:24:27 CONFIRMED  originator: offer-loan {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a","creditor":"creditor"}
+14:24:27     Offer sent to FIDC 1 (first fund).
+14:24:28   seen   creditor: the selected fund received an offer
+14:24:28   check  the fund can verify the amounts and faucet: [37,"0x3512c30168760041026c5569208556"]
+14:24:28   check  authorization identifier withheld: false
+14:24:28   check  authorization identifier withheld: false
+14:24:28   check  other fund knows nothing about the loan: false
+14:24:28   check  no fund's state holds the borrower's account (the loan offered)
+14:24:28 passed: reclaim-open
+14:24:29  Container lift-credit-v2-ccb-credit-originator-1 Stopping 
+14:24:39  Container lift-credit-v2-ccb-credit-originator-1 Stopped 
+14:24:57 CONFIRMED  creditor: fund-loan {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:24:57     Principal reserved in escrow.
+14:24:57     transaction claim-bond  0x4f2655f95d1e7a3e49ad51def189a329b56a0ebd680b9d5b1676aed5d81b0e2a  block 978
+14:24:57     transaction accept-repayment  0xb91a7c236103582c40610507fdf8b847088e4b5c7332b229499ae0d16bff2719  block 999
+14:24:57     transaction fund-loan  0xbc9f3a67a1373d66df3527158bf5e74047dfd9cd41dd85548350b92dee1adc15  block 1021
+14:25:08 CONFIRMED  borrower: cancel-request {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:25:08     Authorization cancelled.
+14:25:08     transaction take-loan  0x33de2e7232972056542835da0b78b00072c2b7d8c67194145e7d45f4474d2067  block 983
+14:25:08     transaction repay  0x7977eb429db03d0bc06d35bef35c6613d63c12e241cf1c407fe91a91e1a60a70  block 992
+14:25:08     transaction authorize-loan  0x67ba19532d71462f2148d9bc0c24ef147e6e6e09bd2b4c3c023fe3f00ef9744e  block 1011
+14:25:08     transaction cancel-request  0x935e2953a0aa8518d84b6d3ec3b3ac627b3491e72d4d9f01aaf991aaed6e883a  block 1025
+14:25:08 passed: reclaim-cancel
+14:25:08  Container lift-credit-v2-ccb-credit-originator-1 Starting 
+14:25:08  Container lift-credit-v2-ccb-credit-originator-1 Started 
+14:25:08  Container lift-credit-v2-ccb-credit-originator-1 Waiting 
+14:25:14  Container lift-credit-v2-ccb-credit-originator-1 Healthy 
+14:25:14   seen   creditor: SCD observed cancellation
+14:25:14   check  SCD left the cancelled loan unissued: "not issued"
+14:25:28 CONFIRMED  creditor: reclaim-escrow {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:25:28     Escrow reclaimed.
+14:25:28     transaction claim-bond  0x4f2655f95d1e7a3e49ad51def189a329b56a0ebd680b9d5b1676aed5d81b0e2a  block 978
+14:25:28     transaction accept-repayment  0xb91a7c236103582c40610507fdf8b847088e4b5c7332b229499ae0d16bff2719  block 999
+14:25:28     transaction fund-loan  0xbc9f3a67a1373d66df3527158bf5e74047dfd9cd41dd85548350b92dee1adc15  block 1021
+14:25:28     transaction reclaim-escrow  0xd6eb415309372338d21b4b70e8edfe077824e15e2b1f23048d40bfaf8c450779  block 1031
+14:25:28   check  escrow returns the full principal: 1100
+14:25:28 REFUSED  originator: issue-bond {"loan":"0xa52d29bf59d68dfcb6acc59d3a5d225702fa643c8359baedcaf135b65168196a"}
+14:25:28     Issuance needs an unspent authorization and funded escrow.
+14:25:28   seen   pool: the pool's public state at block 1031 or later
+14:25:28   seen   authority: its ledger equal to every wallet (reclaimed escrow)
+14:25:28   check  ledger of reclaimed escrow: balances, in transit, confiscated, supply: [3550,0,0,3550,true]
+14:25:28   check  nobody outside the desks holds stablecoins: []
+14:25:28 passed: reclaim-close
+14:25:28 == sale: the creditor sells the bond before repayment (not in the protocol's test) ==
+14:25:29 CONFIRMED  originator: propose-loan {"principal":500,"interestPercent":4,"borrower":"borrower"}
+14:25:29     Terms sent to the borrower.
+14:25:29   check  terms: [500,520]
+14:25:30   seen   borrower: the private proposal
+14:25:30 REFUSED  originator: issue-bond {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:25:30     Issuance needs an unspent authorization and funded escrow.
+14:25:41 CONFIRMED  borrower: accept-terms {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:25:41     Loan authorization confirmed.
+14:25:41     transaction take-loan  0x33de2e7232972056542835da0b78b00072c2b7d8c67194145e7d45f4474d2067  block 983
+14:25:41     transaction repay  0x7977eb429db03d0bc06d35bef35c6613d63c12e241cf1c407fe91a91e1a60a70  block 992
+14:25:41     transaction authorize-loan  0x67ba19532d71462f2148d9bc0c24ef147e6e6e09bd2b4c3c023fe3f00ef9744e  block 1011
+14:25:41     transaction cancel-request  0x935e2953a0aa8518d84b6d3ec3b3ac627b3491e72d4d9f01aaf991aaed6e883a  block 1025
+14:25:41     transaction authorize-loan  0xc5551424b0af62252ad49c05b92b5821ef63bdc59a6a9a457e7d075a4f355a1c  block 1036
+14:25:41   check  borrower authorization: the step's code and shape: ["accept-terms.confirmed",1,null,["own"]]
+14:25:41   check  borrower authorization: a record for each transaction: ["own"]
+14:25:41   check  borrower authorization: the records name the step's transactions: ["0xc5551424b0af62252ad49c05b92b5821ef63bdc59a6a9a457e7d075a4f355a1c"]
+14:25:41   check  private mint authorization: "private"
+14:25:42   seen   originator: confirmed borrower authorization
+14:25:42 REFUSED  creditor: fund-loan {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:25:42     FIDC 1 (first fund) knows no loan 0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2.
+14:25:42 REFUSED  investor: fund-loan {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:25:42     FIDC 2 (second fund) knows no loan 0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2.
+14:25:43 CONFIRMED  originator: offer-loan {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2","creditor":"creditor"}
+14:25:43     Offer sent to FIDC 1 (first fund).
+14:25:44   seen   creditor: the selected fund received an offer
+14:25:44   check  the fund can verify the amounts and faucet: [500,"0x3512c30168760041026c5569208556"]
+14:25:44   check  authorization identifier withheld: false
+14:25:44   check  authorization identifier withheld: false
+14:25:44   check  other fund knows nothing about the loan: false
+14:25:44   check  no fund's state holds the borrower's account (the loan offered)
+14:25:44   check  the loan's stage before the bond is with a fund: ["proposed","open"]
+14:26:03 CONFIRMED  creditor: fund-loan {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:26:03     Principal reserved in escrow.
+14:26:03     transaction fund-loan  0xd021d90d7977856346e96ce8c4a24353cadd681a05c33921684d63d784ecc14b  block 1043
+14:26:40   seen   originator: automatic issuance
+14:26:40   check  one final issuance receipt: ["confirmed"]
+14:26:40   check  SCD issued this loan once, automatically: [true]
+14:26:40   check  atomic SCD issuance: the step's code and shape: ["issue-bond.confirmed",1,null,["own"]]
+14:26:40   check  atomic SCD issuance: a record for each transaction: ["own"]
+14:26:40   check  atomic SCD issuance: the records name the step's transactions: ["0xaa7f1059838e5262a3ff6a0765b48e4f3fd432e7383c16337d88bb0c34274529"]
+14:26:40   check  authenticated inputs in protocol order: ["MINT_ON_PAYMENT","ESCROW"]
+14:26:40   check  one private bond and one private principal: [["P2ID","private"],["P2ID","private"]]
+14:26:40 REFUSED  originator: issue-bond {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:26:40     Issuance needs an unspent authorization and funded escrow.
+14:26:53   seen   originator: the bond held (creditor), read from the chain with its key
+14:26:57   seen   borrower: the loan taken by itself
+14:26:57   check  borrower holds the principal: 500
+14:26:57   check  the borrower took the loan without being asked: ["Take the loan (automatic)","confirmed"]
+14:26:57 REFUSED  investor: buy-bond {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:26:57     FIDC 2 (second fund) knows no loan 0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2.
+14:27:20 CONFIRMED  creditor: offer-sale {"price":505,"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:27:20     Bond offered for sale.
+14:27:20     transaction claim-bond  0xe74fcbdd88cc1b55fa6160c399cb73373a1d91583b37fa5b57b1a5603f222f2e  block 1060
+14:27:20     transaction offer-sale  0xe0be1ffbb4ef586bdb1cf92bc71d017d17506d290fe767754e629a5c3cebef1d  block 1069
+14:27:22   seen   originator: the bond offered (creditor), read from the chain with its key
+14:27:22   seen   investor: the sale offer, from the creditor's message, and the sale note on-chain
+14:27:22   check  the investor received the amounts and the price: [500,505]
+14:27:22   check  no fund's state holds the borrower's account (the bond offered to the second fund)
+14:27:48 CONFIRMED  authority: mint {"target":"borrower","amount":20}
+14:27:48     The faucet minted 20 stablecoins into public note 0x2a695a488ca9ff03cb50fb19a397e47e4e6e81d0931d157380140bdf84947342 for Company A (borrower), which has yet to claim it.
+14:27:48     transaction issuer-sends-mint-to-borrower  0xde6ee6f4c158b960ac42f2aa62c05e7b648b48a0e3b28812df1dc231f171fa45  block 1074
+14:27:48     network     faucet-executes-mint-to-borrower  0xb10f1a0139367e5ef60ebd7f5958ac386a1ee1efd0a8fc467c3c63d6297c244d  block 1078
+14:28:02   seen   borrower: 520 in its account, claimed by itself
+14:28:02   check  borrower claimed without being asked: ["Claim received notes (automatic)","confirmed"]
+14:28:02   check  borrower's automatic claim is a step with its own transaction record: [true,true,1,["own"],"0x1ab2949f5dca7d811df19df6f4c887"]
+14:28:20 CONFIRMED  borrower: repay {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:28:20     Repayment posted. Waiting for the bondholder to collect.
+14:28:20     transaction take-loan  0xb4483c2ef2324d0ec4a03fa9c24aec121ecef75d99520b54c8d2f58efc0de64b  block 1061
+14:28:20     transaction borrower-claims-notes  0xde695bf050778a75d37769d0c33c6355010ba06a719fd93e82ea7b3ce1a98323  block 1083
+14:28:20     transaction repay  0xe9d1e6652a55e61a9b743a2843d95a01c6697c61f4dff43d5813baec8f829241  block 1089
+14:28:20   check  SCD waits while the sale is in flight: false
+14:28:35 CONFIRMED  investor: buy-bond {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:28:35     Bond purchased.
+14:28:35     transaction investor-claims-notes  0x23a56b9104854b1d8abfd50b504ff7029a71cc9b0870ee2f6db4a9a2f8571439  block 898
+14:28:35     transaction investor-claims-notes  0x392ac242713e231e1577f10e3b7d1f48d8737328e791f93772b3e12f55f90247  block 927
+14:28:35     transaction investor-sends-payment  0x387c9a4ac05a2b53de886e5f98a53d4ef5781cde32a88f03719c5051d3d83c45  block 933
+14:28:35     transaction buy-bond  0x0a5b5c66d6b967300810f0bba3ecec53d243222281a0215846d4b372689c5a25  block 1094
+14:28:35   check  investor holds the bond: true
+14:28:35   check  the buyer cannot offer the same bond back: false
+14:28:35 REFUSED  investor: offer-sale {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:28:35     This CCB has already been offered for sale.
+14:28:35   seen   originator: the bond held (investor), read from the chain with its key
+14:28:35   check  originator's ledger: the bond's holder is the investor's account: "0x7beebb456965a4417d93d9a54b73a3"
+14:28:42   seen   creditor: 1105 in its account, claimed by itself
+14:28:42   check  creditor claimed without being asked: ["Claim received notes (automatic)","confirmed"]
+14:28:42   check  creditor's automatic claim is a step with its own transaction record: [true,true,1,["own"],"0x3512c30168760041026c5569208556"]
+14:28:42   check  creditor no longer holds it, and the loan is among its sold ones: [false,"sold"]
+14:28:42 REFUSED  creditor: accept-repayment {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:28:42     The fund does not hold the bond.
+14:28:42   seen   investor: the repayment note on-chain
+14:28:53 CONFIRMED  investor: accept-repayment {"loan":"0xe725038dda01c4a48ab3dd64517fd5b91935175224a80fe62a001f1c4a78baf2"}
+14:28:53     Repayment collected. Bond returned for burning.
+14:28:53     transaction accept-repayment  0xa8496acc7032d33ad06ae0da0fba9320926a44df24b50c6ebfd6478b24cc7505  block 1100
+14:28:53   check  investor collected the repayment: 965
+14:28:53   check  the new holder alone received repayment metadata: ["0x1ab2949f5dca7d811df19df6f4c887",null]
+14:29:09   seen   originator: the bond burned
+14:29:09   seen   originator: the bond burned (investor), read from the chain with its key
+14:29:09   seen   creditor: the sold bond's final burn
+14:29:09   check  the seller keeps a sale receipt after the buyer collects: ["sold",false]
+14:29:09   check  the originator learnt no amount: null
+14:29:09   seen   pool: the pool's public state at block 1105 or later
+14:29:09   seen   authority: its ledger equal to every wallet (the sold and repaid loan)
+14:29:09   check  ledger of the sold and repaid loan: balances, in transit, confiscated, supply: [3570,0,0,3570,true]
+14:29:09   check  nobody outside the desks holds stablecoins: []
+14:29:10 CONFIRMED  authority: stop-decrypting {}
+14:29:10     The authority stopped decrypting and discarded what it had read. Balances are hidden from it again until it decrypts.
+14:29:10   check  the authority forgot the balances: [false,null,null]
+14:29:19 CONFIRMED  authority: decrypt {}
+14:29:19     The authority decrypts every private stablecoin note from the first block it read to the chain tip, and from now on every new block. It accepts a decrypted note only if the details recompute the note's ID.
+14:29:19   seen   pool: the pool's public state at block 1108 or later
+14:29:19   seen   authority: its ledger equal to every wallet (the chain decrypted again from the first block)
+14:29:19   check  ledger of the chain decrypted again from the first block: balances, in transit, confiscated, supply: [3570,0,0,3570,true]
+14:29:19   check  nobody outside the desks holds stablecoins: []
+14:29:19   check  same balances as before: [1105,965,0,500,0,1000]
+14:29:19 passed: sale
+14:29:19 == SCD freezes a CCB with a repayment already set aside ==
+14:29:21 CONFIRMED  investor: manual-claim {}
+14:29:21     FIDC 2 (second fund) now claims the notes addressed to its account only when asked.
+14:29:21   check  investor claims by itself: false
+14:29:22 CONFIRMED  originator: propose-loan {"principal":200,"interestPercent":5,"borrower":"borrower"}
+14:29:22     Terms sent to the borrower.
+14:29:22     transaction issue-credit  0xaa7f1059838e5262a3ff6a0765b48e4f3fd432e7383c16337d88bb0c34274529  block 1055
+14:29:22     transaction burn-bond  0x285439054259cc06aea1443a1bf0f5367453fa1fc093cf4bae439c9fa0f6a406  block 1104
+14:29:22   check  terms: [200,210]
+14:29:22   seen   borrower: the private proposal
+14:29:22 REFUSED  originator: issue-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:22     Issuance needs an unspent authorization and funded escrow.
+14:29:33 CONFIRMED  borrower: accept-terms {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:33     Loan authorization confirmed.
+14:29:33     transaction authorize-loan  0x9e35ed8e1c01e8703ac443a19693bc29d35fd438fc50647fdedb06f0a8796e51  block 1113
+14:29:33   check  borrower authorization: the step's code and shape: ["accept-terms.confirmed",1,null,["own"]]
+14:29:33   check  borrower authorization: a record for each transaction: ["own"]
+14:29:33   check  borrower authorization: the records name the step's transactions: ["0x9e35ed8e1c01e8703ac443a19693bc29d35fd438fc50647fdedb06f0a8796e51"]
+14:29:33   check  private mint authorization: "private"
+14:29:34   seen   originator: confirmed borrower authorization
+14:29:34 REFUSED  creditor: fund-loan {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:34     FIDC 1 (first fund) knows no loan 0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28.
+14:29:34 REFUSED  investor: fund-loan {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:34     FIDC 2 (second fund) knows no loan 0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28.
+14:29:35 CONFIRMED  originator: offer-loan {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28","creditor":"creditor"}
+14:29:35     Offer sent to FIDC 1 (first fund).
+14:29:36   seen   creditor: the selected fund received an offer
+14:29:36   check  the fund can verify the amounts and faucet: [200,"0x3512c30168760041026c5569208556"]
+14:29:36   check  authorization identifier withheld: false
+14:29:36   check  authorization identifier withheld: false
+14:29:36   check  other fund knows nothing about the loan: false
+14:29:36   check  no fund's state holds the borrower's account (the loan offered)
+14:29:36 REFUSED  authority: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:36     The authority has no action `freeze-bond`.
+14:29:36 REFUSED  borrower: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:36     The borrower has no action `freeze-bond`.
+14:29:36 REFUSED  creditor: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:36     The creditor has no action `freeze-bond`.
+14:29:36 REFUSED  investor: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:36     The investor has no action `freeze-bond`.
+14:29:36 REFUSED  originator: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:36     Only an issued, unsettled CCB can be restricted.
+14:29:53 CONFIRMED  creditor: fund-loan {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:29:53     Principal reserved in escrow.
+14:29:53     transaction creditor-claims-notes  0x84c89db0328f6443df9c3511d7d18e2bba6e21a16876c3504bded540166fc566  block 1096
+14:29:53     transaction fund-loan  0xb057df3a8ae4611f9b8a93f16c53c654d96c771c01ed724863d158d9d5f9543f  block 1120
+14:30:18   seen   originator: automatic issuance
+14:30:18   check  one final issuance receipt: ["confirmed"]
+14:30:18   check  SCD issued this loan once, automatically: [true]
+14:30:18   check  atomic SCD issuance: the step's code and shape: ["issue-bond.confirmed",1,null,["own"]]
+14:30:18   check  atomic SCD issuance: a record for each transaction: ["own"]
+14:30:18   check  atomic SCD issuance: the records name the step's transactions: ["0xe30ddc77742e14006e3177aef705e6378fcc892b2cd00e6e42cd9de0de41e75b"]
+14:30:18   check  authenticated inputs in protocol order: ["MINT_ON_PAYMENT","ESCROW"]
+14:30:18   check  one private bond and one private principal: [["P2ID","private"],["P2ID","private"]]
+14:30:18 REFUSED  originator: issue-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:30:18     Issuance needs an unspent authorization and funded escrow.
+14:30:31   seen   originator: the bond held (creditor), read from the chain with its key
+14:30:31   seen   borrower: its principal
+14:30:48 CONFIRMED  authority: mint {"target":"borrower","amount":10}
+14:30:48     The faucet minted 10 stablecoins into public note 0xe94fddc54b7c224e5e0549792a1af9230ce076a6657d26275deb2f2c3953e400 for Company A (borrower), which has yet to claim it.
+14:30:48     transaction issuer-sends-mint-to-borrower  0xef1902158ecea1086743f571572b406e73715240e192442ab42cf0fafcc4b235  block 1136
+14:30:48     network     faucet-executes-mint-to-borrower  0xf3874082299ef90ade0a8ec4be4454285d90b086867962317e02951bc3aaf055  block 1138
+14:31:00   seen   borrower: 210 in its account, claimed by itself
+14:31:00   check  borrower claimed without being asked: ["Claim received notes (automatic)","confirmed"]
+14:31:00   check  borrower's automatic claim is a step with its own transaction record: [true,true,1,["own"],"0x1ab2949f5dca7d811df19df6f4c887"]
+14:31:00 REFUSED  originator: seize-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28","target":"investor"}
+14:31:00     Freeze this CCB first.
+14:31:13 CONFIRMED  borrower: repay {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:31:13     Repayment posted. Waiting for the bondholder to collect.
+14:31:13     transaction take-loan  0x9fc3839fb3d29a069667477b42943f5554411a4837975518288d2a8716fbfc19  block 1132
+14:31:13     transaction borrower-claims-notes  0x8706632f5ffdb222416cdf14fcf03f27df9c4bd5967a6e09d8371bec1ffa8839  block 1142
+14:31:13     transaction repay  0x2fbad37f6fa9b662ab247469aaa7144ef0436fdbf178106d5abfcf5453a1252e  block 1147
+14:31:13   check  posting is distinct from collection: [false,true]
+14:31:13 REFUSED  borrower: repay {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:31:13     A repayment is already outstanding.
+14:31:18   seen   creditor: the original payment
+14:31:20 FAILED  originator: freeze-bond {"loan":"0x88244e0a2f9d9e1d146a19ffea0f089be4e8c7cd32dcbc9f7b50a5d3ccb12c28"}
+14:31:20     catching up the CCB tracker
+14:31:20     transaction issue-credit  0xe30ddc77742e14006e3177aef705e6378fcc892b2cd00e6e42cd9de0de41e75b  block 1128
+14:31:20 file:///web/apps/credit/[eval1]:80
+14:31:20   if (result.outcome !== expected) throw new Error(`${role} ${name}: expected ${expected}`);
+14:31:20                                          ^
+14:31:20 
+14:31:20 Error: originator freeze-bond: expected confirmed
+14:31:20     at act (file:///web/apps/credit/[eval1]:80:42)
+14:31:20     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+14:31:20     at async file:///web/apps/credit/[eval1]:698:20
+14:31:20 
+14:31:20 Node.js v22.24.0
+14:31:20 make: *** [credit-roles-verify] Error 1

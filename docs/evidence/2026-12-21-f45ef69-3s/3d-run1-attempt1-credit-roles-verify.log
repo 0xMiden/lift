@@ -1,0 +1,24 @@
+14:16:07 == setup: every role follows the chain, and each account holder claimed by itself what the issuer minted ==
+14:16:09   seen   originator: a block after 844, by its own sync
+14:16:35   seen   creditor: a block after 844, by its own sync
+14:16:35   seen   investor: a block after 844, by its own sync
+14:16:35   seen   borrower: a block after 844, by its own sync
+14:16:35   seen   authority: a block after 844, by its own sync
+14:16:35   seen   holder: a block after 844, by its own sync
+14:16:35   seen   recovery: a block after 844, by its own sync
+14:16:35   check  the issuer knows no loan: null
+14:16:35   check  every account claims by itself by default: [true,true,true,true,true]
+14:18:36 file:///web/apps/credit/[eval1]:120
+14:18:36   throw new Error(`timed out waiting for the ${role} to see: ${what}`);
+14:18:36         ^
+14:18:36 
+14:18:36 Error: timed out waiting for the creditor to see: its starting mint in the wallet
+14:18:36     at until (file:///web/apps/credit/[eval1]:120:9)
+14:18:36     at runNextTicks (node:internal/process/task_queues:64:5)
+14:18:36     at listOnTimeout (node:internal/timers:547:9)
+14:18:36     at process.processTimers (node:internal/timers:521:7)
+14:18:36     at async Promise.all (index 0)
+14:18:36     at async file:///web/apps/credit/[eval1]:281:5
+14:18:36 
+14:18:36 Node.js v22.24.0
+14:18:37 make: *** [credit-roles-verify] Error 1

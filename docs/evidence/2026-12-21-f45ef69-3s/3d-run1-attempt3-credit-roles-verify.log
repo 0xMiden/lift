@@ -1,0 +1,20 @@
+14:32:10 == setup: every role follows the chain, and each account holder claimed by itself what the issuer minted ==
+14:32:12   seen   originator: a block after 1165, by its own sync
+14:32:13   seen   creditor: a block after 1165, by its own sync
+14:32:13   seen   investor: a block after 1165, by its own sync
+14:32:13   seen   borrower: a block after 1165, by its own sync
+14:32:13   seen   authority: a block after 1165, by its own sync
+14:32:13   seen   holder: a block after 1165, by its own sync
+14:32:13   seen   recovery: a block after 1165, by its own sync
+14:32:13   check  the issuer knows no loan: null
+14:32:13 file:///web/apps/credit/[eval1]:124
+14:32:13     throw new Error(`${what}: expected ${JSON.stringify(expected)}, found ${JSON.stringify(actual)}`);
+14:32:13           ^
+14:32:13 
+14:32:13 Error: every account claims by itself by default: expected [true,true,true,true,true], found [true,false,true,true,true]
+14:32:13     at check (file:///web/apps/credit/[eval1]:124:11)
+14:32:13     at file:///web/apps/credit/[eval1]:280:5
+14:32:13     at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+14:32:13 
+14:32:13 Node.js v22.24.0
+14:32:13 make: *** [credit-roles-verify] Error 1
