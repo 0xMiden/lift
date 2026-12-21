@@ -1,0 +1,22 @@
+14:15:43 originator keys, storage and API isolation passed
+14:15:45 creditor keys, storage and API isolation passed
+14:15:46 investor keys, storage and API isolation passed
+14:15:47 borrower keys, storage and API isolation passed
+14:15:47 authority keys, storage and API isolation passed
+14:15:48 holder keys, storage and API isolation passed
+14:15:49 recovery keys, storage and API isolation passed
+14:15:50 pool holds no wallet and no key, and its storage and API isolation passed
+14:15:51 creditor verified private offers and repayment disclosure
+14:15:52 investor verified private offers and repayment disclosure
+14:15:53 pool serves and keeps no borrower account
+14:15:55 originator desk reaches only its own backend
+14:15:55 creditor desk reaches only its own backend
+14:15:56 investor desk reaches only its own backend
+14:15:57 borrower desk reaches only its own backend
+14:15:59 authority desk reaches only its own backend
+14:16:01 holder desk reaches only its own backend
+14:16:01 recovery desk reaches only its own backend
+14:16:03 pool desk reaches only its own backend
+14:16:04  Container lift-credit-v2-ccb-credit-provision-run-978234804b01 Creating 
+14:16:04  Container lift-credit-v2-ccb-credit-provision-run-978234804b01 Created 
+14:16:05 Provisioner isolation passed

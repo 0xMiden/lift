@@ -1,0 +1,2294 @@
+14:04:53  Image docker.io/gatewayfm/midenscan-frontend:v0.8.10@sha256:150d48c8a37e3ee55b06ec8d1eeaff910fb42c3e0ad42656190d6531424b449a Pulling 
+14:04:53  Image docker.io/gatewayfm/midenscan-db-migration:v0.8.7@sha256:5092e8c7b0e9c682163917da5fb97f7696eb4338057f6033b34d301acb3f2091 Pulling 
+14:04:53  Image postgres:18 Pulling 
+14:04:53  Image docker.io/gatewayfm/midenscan-backend:v0.8.7@sha256:5e47a109f3a76bbc85aa7a7ad1401858dc634df1dafa5e56552f426d995612bb Pulling 
+14:04:55  0b02c31185e9 Pulling fs layer 0B
+14:04:55  058ba604ae7f Pulling fs layer 0B
+14:04:55  898bf75c91d4 Pulling fs layer 0B
+14:04:55  54add2cf0f68 Pulling fs layer 0B
+14:04:55  cf9c50b90c95 Pulling fs layer 0B
+14:04:55  0c8c6cbde8a9 Pulling fs layer 0B
+14:04:55  2f90239cbc03 Pulling fs layer 0B
+14:04:55  cdc62d1263d2 Pulling fs layer 0B
+14:04:55  02814486650b Pulling fs layer 0B
+14:04:55  d710228effa6 Pulling fs layer 0B
+14:04:55  45ecc6607057 Pulling fs layer 0B
+14:04:55  a90dc8dc6e4a Pulling fs layer 0B
+14:04:55  7bd03e3cf291 Pulling fs layer 0B
+14:04:55  b90627b8f429 Pulling fs layer 0B
+14:04:55  7add9904a116 Pulling fs layer 0B
+14:04:55  f16406587782 Pulling fs layer 0B
+14:04:55  1fa8fc2ad3df Pulling fs layer 0B
+14:04:55  095d613088f9 Pulling fs layer 0B
+14:04:55  b0bbcd0d28f0 Pulling fs layer 0B
+14:04:55  12e1b33b46c6 Pulling fs layer 0B
+14:04:55  8349681b9a22 Pulling fs layer 0B
+14:04:55  a9986cd6f37d Pulling fs layer 0B
+14:04:55  e24b77bf7ab8 Pulling fs layer 0B
+14:04:55  25b182954eb5 Pulling fs layer 0B
+14:04:55  77d06d6b3e7b Pulling fs layer 0B
+14:04:55  cd8b88859576 Pulling fs layer 0B
+14:04:55  902b4701d558 Pulling fs layer 0B
+14:04:55  d710228effa6 Download complete 0B
+14:04:56  54add2cf0f68 Download complete 0B
+14:04:56  0b02c31185e9 Download complete 0B
+14:04:56  45ecc6607057 Download complete 0B
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  a90dc8dc6e4a Download complete 0B
+14:04:56  2f90239cbc03 Download complete 0B
+14:04:56  cdc62d1263d2 Download complete 0B
+14:04:56  0c8c6cbde8a9 Download complete 0B
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 1.049MB
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 1.049MB
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 1.049MB
+14:04:56  f16406587782 Download complete 0B
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 2.097MB
+14:04:56  25b182954eb5 Download complete 0B
+14:04:56  7bd03e3cf291 Download complete 0B
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 2.097MB
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  cd8b88859576 Download complete 0B
+14:04:56  12e1b33b46c6 Download complete 0B
+14:04:56  058ba604ae7f Downloading 2.097MB
+14:04:56  e24b77bf7ab8 Download complete 0B
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:56  058ba604ae7f Downloading 2.097MB
+14:04:56  54add2cf0f68 Extracting 1B
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  54add2cf0f68 Extracting 1B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  1fa8fc2ad3df Download complete 0B
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  77d06d6b3e7b Download complete 0B
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 3.146MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  a9986cd6f37d Downloading 1.049MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 4.194MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  058ba604ae7f Downloading 4.194MB
+14:04:57  b0bbcd0d28f0 Downloading 1.049MB
+14:04:57  cf9c50b90c95 Downloading 1.049MB
+14:04:57  8349681b9a22 Downloading 1.049MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  a9986cd6f37d Downloading 2.097MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  8349681b9a22 Downloading 1.049MB
+14:04:57  a9986cd6f37d Downloading 2.097MB
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 4.194MB
+14:04:57  cf9c50b90c95 Downloading 1.049MB
+14:04:57  b0bbcd0d28f0 Downloading 1.049MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:57  b0bbcd0d28f0 Downloading 1.049MB
+14:04:57  058ba604ae7f Downloading 4.194MB
+14:04:57  cf9c50b90c95 Download complete 0B
+14:04:57  02814486650b Downloading 1.049MB
+14:04:57  8349681b9a22 Download complete 0B
+14:04:57  a9986cd6f37d Downloading 2.097MB
+14:04:57  54add2cf0f68 Extracting 2B
+14:04:58  02814486650b Downloading 1.049MB
+14:04:58  058ba604ae7f Downloading 4.194MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 2.097MB
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  54add2cf0f68 Extracting 2B
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 2.097MB
+14:04:58  02814486650b Downloading 1.049MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  058ba604ae7f Downloading 4.194MB
+14:04:58  54add2cf0f68 Extracting 3B
+14:04:58  02814486650b Downloading 1.049MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 3.146MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  54add2cf0f68 Extracting 3B
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 3.146MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  54add2cf0f68 Extracting 3B
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 3.146MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  54add2cf0f68 Extracting 3B
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 1.049MB
+14:04:58  a9986cd6f37d Downloading 3.146MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  54add2cf0f68 Extracting 3B
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 2.097MB
+14:04:58  a9986cd6f37d Downloading 3.146MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  54add2cf0f68 Pull complete 0B
+14:04:58  d2c8b3008861 Pulling fs layer 0B
+14:04:58  0114f3bcbe90 Pulling fs layer 0B
+14:04:58  44136fa355b3 Download complete 0B
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  a9986cd6f37d Download complete 0B
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 2.097MB
+14:04:58  44136fa355b3 Download complete 0B
+14:04:58  44136fa355b3 Download complete 0B
+14:04:58  a9986cd6f37d Extracting 1B
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 2.097MB
+14:04:58  058ba604ae7f Downloading 5.243MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  f6054c7a08c4 Download complete 0B
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  a9986cd6f37d Pull complete 0B
+14:04:58  b90627b8f429 Downloading 1.049MB
+14:04:58  02814486650b Downloading 2.097MB
+14:04:58  058ba604ae7f Downloading 6.291MB
+14:04:58  898bf75c91d4 Downloading 1.049MB
+14:04:58  b0bbcd0d28f0 Downloading 2.097MB
+14:04:58  902b4701d558 Downloading 1.049MB
+14:04:58  095d613088f9 Downloading 1.049MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 2.097MB
+14:04:59  b90627b8f429 Downloading 1.049MB
+14:04:59  02814486650b Downloading 2.097MB
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  898bf75c91d4 Downloading 1.049MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 2.097MB
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  898bf75c91d4 Downloading 1.049MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  b90627b8f429 Downloading 1.049MB
+14:04:59  067c4f990932 Download complete 0B
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  b90627b8f429 Downloading 1.049MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 2.097MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  b69e0af79268 Download complete 0B
+14:04:59  b90627b8f429 Downloading 1.049MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  b90627b8f429 Downloading 1.049MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  b90627b8f429 Downloading 2.097MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 6.291MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 1.049MB
+14:04:59  0114f3bcbe90 Download complete 0B
+14:04:59  0114f3bcbe90 Pull complete 0B
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 7.34MB
+14:04:59  b90627b8f429 Downloading 2.097MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  f2814ceee1d1 Download complete 0B
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 2.097MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 7.34MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  b90627b8f429 Downloading 2.097MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  d87c19d76976 Downloading 1.049MB
+14:04:59  058ba604ae7f Downloading 7.34MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  b90627b8f429 Downloading 2.097MB
+14:04:59  095d613088f9 Downloading 2.097MB
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  d2c8b3008861 Downloading 1.049MB
+14:04:59  02814486650b Downloading 3.146MB
+14:04:59  d87c19d76976 Downloading 2.097MB
+14:04:59  058ba604ae7f Downloading 7.34MB
+14:04:59  898bf75c91d4 Downloading 2.097MB
+14:04:59  b90627b8f429 Downloading 2.097MB
+14:04:59  7add9904a116 Downloading 1.049MB
+14:04:59  b0bbcd0d28f0 Downloading 3.146MB
+14:04:59  902b4701d558 Downloading 1.049MB
+14:04:59  095d613088f9 Downloading 2.097MB
+14:04:59  d2c8b3008861 Downloading 1.049MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 2.097MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 3.146MB
+14:05:00  02814486650b Downloading 3.146MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 3.146MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 3.146MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d2c8b3008861 Downloading 3.146MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 3.146MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 4.194MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  d2c8b3008861 Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d2c8b3008861 Downloading 4.194MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d2c8b3008861 Downloading 5.243MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  902b4701d558 Downloading 1.049MB
+14:05:00  095d613088f9 Downloading 2.097MB
+14:05:00  b0bbcd0d28f0 Downloading 4.194MB
+14:05:00  d87c19d76976 Downloading 2.097MB
+14:05:00  058ba604ae7f Downloading 7.34MB
+14:05:00  898bf75c91d4 Downloading 2.097MB
+14:05:00  02814486650b Downloading 4.194MB
+14:05:00  b90627b8f429 Downloading 2.097MB
+14:05:00  7add9904a116 Downloading 1.049MB
+14:05:00  d2c8b3008861 Downloading 5.243MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  898bf75c91d4 Downloading 2.097MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  058ba604ae7f Downloading 7.34MB
+14:05:01  7add9904a116 Downloading 1.049MB
+14:05:01  902b4701d558 Downloading 1.049MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  b0bbcd0d28f0 Downloading 4.194MB
+14:05:01  d2c8b3008861 Downloading 6.291MB
+14:05:01  902b4701d558 Downloading 1.049MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  b0bbcd0d28f0 Downloading 4.194MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 1.049MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  058ba604ae7f Downloading 7.34MB
+14:05:01  898bf75c91d4 Downloading 2.097MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d2c8b3008861 Downloading 6.291MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 1.049MB
+14:05:01  d2c8b3008861 Downloading 6.291MB
+14:05:01  b0bbcd0d28f0 Downloading 4.194MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  898bf75c91d4 Downloading 2.097MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  058ba604ae7f Download complete 0B
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  d2c8b3008861 Downloading 7.34MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 1.049MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 1.049MB
+14:05:01  d2c8b3008861 Downloading 8.389MB
+14:05:01  d2c8b3008861 Downloading 8.389MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 2.097MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  d2c8b3008861 Downloading 9.437MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  7add9904a116 Downloading 2.097MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  d2c8b3008861 Downloading 9.437MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  02814486650b Downloading 4.194MB
+14:05:01  7add9904a116 Download complete 0B
+14:05:01  d2c8b3008861 Downloading 10.49MB
+14:05:01  902b4701d558 Downloading 2.097MB
+14:05:01  095d613088f9 Downloading 2.097MB
+14:05:01  02814486650b Downloading 5.243MB
+14:05:01  d87c19d76976 Downloading 3.146MB
+14:05:01  898bf75c91d4 Downloading 3.146MB
+14:05:01  b0bbcd0d28f0 Downloading 5.243MB
+14:05:01  b90627b8f429 Downloading 2.097MB
+14:05:01  d2c8b3008861 Downloading 10.49MB
+14:05:02  b90627b8f429 Downloading 2.097MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 4.194MB
+14:05:02  b0bbcd0d28f0 Downloading 5.243MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  095d613088f9 Downloading 2.097MB
+14:05:02  d2c8b3008861 Download complete 0B
+14:05:02  d2c8b3008861 Extracting 1B
+14:05:02  d2c8b3008861 Pull complete 0B
+14:05:02  Image docker.io/gatewayfm/midenscan-backend:v0.8.7@sha256:5e47a109f3a76bbc85aa7a7ad1401858dc634df1dafa5e56552f426d995612bb Pulled 
+14:05:02  b0bbcd0d28f0 Downloading 6.291MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  095d613088f9 Downloading 2.097MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 4.194MB
+14:05:02  b90627b8f429 Downloading 2.097MB
+14:05:02  095d613088f9 Downloading 2.097MB
+14:05:02  b0bbcd0d28f0 Downloading 6.291MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 4.194MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b90627b8f429 Downloading 2.097MB
+14:05:02  b90627b8f429 Downloading 2.097MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  095d613088f9 Downloading 2.097MB
+14:05:02  b0bbcd0d28f0 Downloading 6.291MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 4.194MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  095d613088f9 Downloading 3.146MB
+14:05:02  b0bbcd0d28f0 Downloading 6.291MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 5.243MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b0bbcd0d28f0 Downloading 6.291MB
+14:05:02  902b4701d558 Downloading 2.097MB
+14:05:02  02814486650b Downloading 5.243MB
+14:05:02  d87c19d76976 Downloading 5.243MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  095d613088f9 Download complete 0B
+14:05:02  b0bbcd0d28f0 Downloading 7.34MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  902b4701d558 Downloading 3.146MB
+14:05:02  02814486650b Downloading 6.291MB
+14:05:02  d87c19d76976 Downloading 5.243MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  02814486650b Downloading 6.291MB
+14:05:02  b0bbcd0d28f0 Downloading 7.34MB
+14:05:02  902b4701d558 Downloading 3.146MB
+14:05:02  d87c19d76976 Download complete 0B
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  902b4701d558 Downloading 3.146MB
+14:05:02  b0bbcd0d28f0 Downloading 7.34MB
+14:05:02  02814486650b Downloading 6.291MB
+14:05:02  898bf75c91d4 Downloading 3.146MB
+14:05:02  b90627b8f429 Downloading 3.146MB
+14:05:02  b0bbcd0d28f0 Downloading 7.34MB
+14:05:02  902b4701d558 Downloading 3.146MB
+14:05:02  898bf75c91d4 Downloading 4.194MB
+14:05:02  02814486650b Downloading 6.291MB
+14:05:03  b0bbcd0d28f0 Downloading 8.389MB
+14:05:03  902b4701d558 Downloading 3.146MB
+14:05:03  02814486650b Downloading 6.291MB
+14:05:03  b90627b8f429 Downloading 3.146MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  b90627b8f429 Downloading 3.146MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  02814486650b Downloading 6.291MB
+14:05:03  902b4701d558 Downloading 3.146MB
+14:05:03  b0bbcd0d28f0 Downloading 8.389MB
+14:05:03  b0bbcd0d28f0 Downloading 8.389MB
+14:05:03  902b4701d558 Downloading 4.194MB
+14:05:03  b90627b8f429 Downloading 3.146MB
+14:05:03  02814486650b Downloading 7.34MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  902b4701d558 Downloading 4.194MB
+14:05:03  b0bbcd0d28f0 Downloading 8.389MB
+14:05:03  02814486650b Downloading 7.34MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  b90627b8f429 Downloading 3.146MB
+14:05:03  02814486650b Downloading 7.34MB
+14:05:03  902b4701d558 Downloading 4.194MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  b0bbcd0d28f0 Downloading 9.437MB
+14:05:03  b90627b8f429 Download complete 0B
+14:05:03  b90627b8f429 Extracting 1B
+14:05:03  b0bbcd0d28f0 Downloading 9.437MB
+14:05:03  902b4701d558 Downloading 4.194MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  02814486650b Downloading 7.34MB
+14:05:03  7bd03e3cf291 Pull complete 0B
+14:05:03  7add9904a116 Extracting 1B
+14:05:03  b90627b8f429 Pull complete 0B
+14:05:03  a90dc8dc6e4a Pull complete 0B
+14:05:03  f16406587782 Pull complete 0B
+14:05:03  7add9904a116 Pull complete 0B
+14:05:03  Image docker.io/gatewayfm/midenscan-db-migration:v0.8.7@sha256:5092e8c7b0e9c682163917da5fb97f7696eb4338057f6033b34d301acb3f2091 Pulled 
+14:05:03  b0bbcd0d28f0 Downloading 9.437MB
+14:05:03  902b4701d558 Downloading 4.194MB
+14:05:03  02814486650b Downloading 7.34MB
+14:05:03  898bf75c91d4 Downloading 4.194MB
+14:05:03  902b4701d558 Downloading 5.243MB
+14:05:03  b0bbcd0d28f0 Downloading 9.437MB
+14:05:03  898bf75c91d4 Downloading 5.243MB
+14:05:03  02814486650b Downloading 8.389MB
+14:05:03  b0bbcd0d28f0 Downloading 10.49MB
+14:05:03  02814486650b Downloading 8.389MB
+14:05:03  902b4701d558 Downloading 5.243MB
+14:05:03  898bf75c91d4 Downloading 5.243MB
+14:05:03  902b4701d558 Downloading 5.243MB
+14:05:03  b0bbcd0d28f0 Downloading 10.49MB
+14:05:03  02814486650b Downloading 8.389MB
+14:05:03  898bf75c91d4 Downloading 5.243MB
+14:05:04  902b4701d558 Downloading 5.243MB
+14:05:04  b0bbcd0d28f0 Downloading 10.49MB
+14:05:04  898bf75c91d4 Downloading 5.243MB
+14:05:04  02814486650b Downloading 8.389MB
+14:05:04  902b4701d558 Downloading 5.243MB
+14:05:04  b0bbcd0d28f0 Downloading 10.49MB
+14:05:04  898bf75c91d4 Downloading 5.243MB
+14:05:04  02814486650b Downloading 9.437MB
+14:05:04  898bf75c91d4 Downloading 5.243MB
+14:05:04  02814486650b Downloading 9.437MB
+14:05:04  b0bbcd0d28f0 Downloading 11.53MB
+14:05:04  902b4701d558 Downloading 6.291MB
+14:05:04  02814486650b Downloading 9.437MB
+14:05:04  902b4701d558 Downloading 6.291MB
+14:05:04  b0bbcd0d28f0 Downloading 11.53MB
+14:05:04  898bf75c91d4 Downloading 5.243MB
+14:05:04  b0bbcd0d28f0 Downloading 11.53MB
+14:05:04  902b4701d558 Downloading 6.291MB
+14:05:04  898bf75c91d4 Downloading 6.235MB
+14:05:04  02814486650b Downloading 9.437MB
+14:05:04  b0bbcd0d28f0 Downloading 11.53MB
+14:05:04  902b4701d558 Downloading 6.291MB
+14:05:04  898bf75c91d4 Download complete 0B
+14:05:04  02814486650b Downloading 10.49MB
+14:05:04  898bf75c91d4 Extracting 1B
+14:05:04  b0bbcd0d28f0 Downloading 12.58MB
+14:05:04  902b4701d558 Downloading 7.34MB
+14:05:04  02814486650b Downloading 10.49MB
+14:05:04  45ecc6607057 Pull complete 0B
+14:05:04  058ba604ae7f Extracting 1B
+14:05:04  898bf75c91d4 Pull complete 0B
+14:05:04  b0bbcd0d28f0 Downloading 12.58MB
+14:05:04  902b4701d558 Downloading 7.34MB
+14:05:04  02814486650b Downloading 10.49MB
+14:05:04  058ba604ae7f Extracting 1B
+14:05:04  02814486650b Downloading 10.49MB
+14:05:04  902b4701d558 Downloading 7.34MB
+14:05:04  b0bbcd0d28f0 Downloading 12.58MB
+14:05:04  2f90239cbc03 Pull complete 0B
+14:05:04  0c8c6cbde8a9 Pull complete 0B
+14:05:04  cf9c50b90c95 Pull complete 0B
+14:05:04  058ba604ae7f Pull complete 0B
+14:05:04  b0bbcd0d28f0 Downloading 13.63MB
+14:05:04  902b4701d558 Downloading 7.34MB
+14:05:04  02814486650b Downloading 11.53MB
+14:05:05  902b4701d558 Downloading 8.389MB
+14:05:05  02814486650b Downloading 11.53MB
+14:05:05  b0bbcd0d28f0 Downloading 13.63MB
+14:05:05  b0bbcd0d28f0 Downloading 13.63MB
+14:05:05  902b4701d558 Downloading 8.389MB
+14:05:05  02814486650b Downloading 11.53MB
+14:05:05  b0bbcd0d28f0 Downloading 14.68MB
+14:05:05  902b4701d558 Downloading 8.389MB
+14:05:05  02814486650b Downloading 11.53MB
+14:05:05  b0bbcd0d28f0 Downloading 14.68MB
+14:05:05  902b4701d558 Downloading 9.437MB
+14:05:05  02814486650b Downloading 12.58MB
+14:05:05  902b4701d558 Downloading 9.437MB
+14:05:05  b0bbcd0d28f0 Downloading 15.73MB
+14:05:05  02814486650b Downloading 12.58MB
+14:05:05  902b4701d558 Downloading 9.437MB
+14:05:05  b0bbcd0d28f0 Downloading 15.73MB
+14:05:05  02814486650b Downloading 12.58MB
+14:05:05  02814486650b Downloading 13.63MB
+14:05:05  b0bbcd0d28f0 Downloading 16.78MB
+14:05:05  902b4701d558 Downloading 10.49MB
+14:05:05  b0bbcd0d28f0 Downloading 16.78MB
+14:05:05  902b4701d558 Downloading 10.49MB
+14:05:05  02814486650b Downloading 13.63MB
+14:05:05  902b4701d558 Downloading 10.49MB
+14:05:05  b0bbcd0d28f0 Downloading 16.78MB
+14:05:05  02814486650b Downloading 13.63MB
+14:05:05  b0bbcd0d28f0 Downloading 17.83MB
+14:05:05  902b4701d558 Downloading 10.49MB
+14:05:05  02814486650b Downloading 13.75MB
+14:05:06  b0bbcd0d28f0 Downloading 17.83MB
+14:05:06  902b4701d558 Downloading 11.53MB
+14:05:06  02814486650b Downloading 14.68MB
+14:05:06  902b4701d558 Downloading 11.53MB
+14:05:06  b0bbcd0d28f0 Downloading 18.87MB
+14:05:06  02814486650b Downloading 14.68MB
+14:05:06  b0bbcd0d28f0 Downloading 18.87MB
+14:05:06  902b4701d558 Downloading 11.53MB
+14:05:06  02814486650b Downloading 14.68MB
+14:05:06  02814486650b Downloading 14.68MB
+14:05:06  b0bbcd0d28f0 Downloading 18.87MB
+14:05:06  902b4701d558 Downloading 11.53MB
+14:05:06  b0bbcd0d28f0 Downloading 19.75MB
+14:05:06  902b4701d558 Downloading 12.58MB
+14:05:06  02814486650b Downloading 15.73MB
+14:05:06  b0bbcd0d28f0 Downloading 19.92MB
+14:05:06  902b4701d558 Downloading 12.58MB
+14:05:06  02814486650b Downloading 15.73MB
+14:05:06  b0bbcd0d28f0 Downloading 19.92MB
+14:05:06  902b4701d558 Downloading 12.58MB
+14:05:06  02814486650b Downloading 15.73MB
+14:05:06  902b4701d558 Downloading 12.58MB
+14:05:06  b0bbcd0d28f0 Downloading 20.97MB
+14:05:06  02814486650b Downloading 15.73MB
+14:05:06  b0bbcd0d28f0 Downloading 20.97MB
+14:05:06  902b4701d558 Downloading 13.63MB
+14:05:06  02814486650b Downloading 16.78MB
+14:05:06  b0bbcd0d28f0 Downloading 20.97MB
+14:05:06  902b4701d558 Downloading 13.63MB
+14:05:06  02814486650b Downloading 16.78MB
+14:05:07  b0bbcd0d28f0 Downloading 22.02MB
+14:05:07  902b4701d558 Downloading 13.63MB
+14:05:07  02814486650b Downloading 16.78MB
+14:05:07  b0bbcd0d28f0 Downloading 22.02MB
+14:05:07  902b4701d558 Downloading 13.63MB
+14:05:07  02814486650b Downloading 16.78MB
+14:05:07  02814486650b Downloading 17.83MB
+14:05:07  902b4701d558 Downloading 14.68MB
+14:05:07  b0bbcd0d28f0 Downloading 23.07MB
+14:05:07  02814486650b Downloading 17.83MB
+14:05:07  b0bbcd0d28f0 Downloading 23.07MB
+14:05:07  902b4701d558 Downloading 14.68MB
+14:05:07  b0bbcd0d28f0 Downloading 24.12MB
+14:05:07  902b4701d558 Downloading 14.68MB
+14:05:07  02814486650b Downloading 17.83MB
+14:05:07  902b4701d558 Downloading 14.68MB
+14:05:07  b0bbcd0d28f0 Downloading 24.12MB
+14:05:07  02814486650b Downloading 18.87MB
+14:05:07  02814486650b Downloading 18.87MB
+14:05:07  b0bbcd0d28f0 Downloading 25.17MB
+14:05:07  902b4701d558 Downloading 15.73MB
+14:05:07  02814486650b Downloading 18.87MB
+14:05:07  902b4701d558 Downloading 15.73MB
+14:05:07  b0bbcd0d28f0 Downloading 25.17MB
+14:05:07  902b4701d558 Downloading 15.73MB
+14:05:07  b0bbcd0d28f0 Downloading 25.17MB
+14:05:07  02814486650b Downloading 19.92MB
+14:05:07  902b4701d558 Downloading 16.78MB
+14:05:07  b0bbcd0d28f0 Downloading 26.21MB
+14:05:07  02814486650b Downloading 19.92MB
+14:05:08  02814486650b Downloading 19.92MB
+14:05:08  b0bbcd0d28f0 Downloading 26.21MB
+14:05:08  902b4701d558 Downloading 16.78MB
+14:05:08  902b4701d558 Downloading 16.78MB
+14:05:08  b0bbcd0d28f0 Downloading 27.26MB
+14:05:08  02814486650b Downloading 19.92MB
+14:05:08  b0bbcd0d28f0 Downloading 27.26MB
+14:05:08  902b4701d558 Downloading 17.83MB
+14:05:08  02814486650b Downloading 20.97MB
+14:05:08  b0bbcd0d28f0 Downloading 27.26MB
+14:05:08  902b4701d558 Downloading 17.83MB
+14:05:08  02814486650b Downloading 20.97MB
+14:05:08  902b4701d558 Downloading 17.83MB
+14:05:08  b0bbcd0d28f0 Downloading 28.31MB
+14:05:08  02814486650b Downloading 20.97MB
+14:05:08  902b4701d558 Downloading 17.83MB
+14:05:08  b0bbcd0d28f0 Downloading 28.31MB
+14:05:08  02814486650b Downloading 20.97MB
+14:05:08  02814486650b Downloading 22.02MB
+14:05:08  b0bbcd0d28f0 Downloading 28.31MB
+14:05:08  902b4701d558 Downloading 17.83MB
+14:05:08  b0bbcd0d28f0 Downloading 29.36MB
+14:05:08  902b4701d558 Downloading 18.87MB
+14:05:08  02814486650b Downloading 22.02MB
+14:05:08  902b4701d558 Downloading 18.87MB
+14:05:08  b0bbcd0d28f0 Downloading 29.36MB
+14:05:08  02814486650b Downloading 22.02MB
+14:05:08  b0bbcd0d28f0 Downloading 30.41MB
+14:05:08  902b4701d558 Downloading 18.87MB
+14:05:08  02814486650b Downloading 22.02MB
+14:05:09  b0bbcd0d28f0 Downloading 30.41MB
+14:05:09  902b4701d558 Downloading 19.92MB
+14:05:09  02814486650b Downloading 23.07MB
+14:05:09  02814486650b Downloading 23.07MB
+14:05:09  b0bbcd0d28f0 Downloading 30.41MB
+14:05:09  902b4701d558 Downloading 19.92MB
+14:05:09  02814486650b Downloading 23.07MB
+14:05:09  b0bbcd0d28f0 Downloading 31.46MB
+14:05:09  902b4701d558 Downloading 19.92MB
+14:05:09  b0bbcd0d28f0 Downloading 31.46MB
+14:05:09  902b4701d558 Downloading 20.97MB
+14:05:09  02814486650b Downloading 23.07MB
+14:05:09  b0bbcd0d28f0 Downloading 31.46MB
+14:05:09  902b4701d558 Downloading 20.97MB
+14:05:09  02814486650b Downloading 24.12MB
+14:05:09  902b4701d558 Downloading 20.97MB
+14:05:09  b0bbcd0d28f0 Downloading 32.51MB
+14:05:09  02814486650b Downloading 24.12MB
+14:05:09  902b4701d558 Downloading 20.97MB
+14:05:09  b0bbcd0d28f0 Downloading 32.51MB
+14:05:09  02814486650b Downloading 24.12MB
+14:05:09  02814486650b Downloading 24.12MB
+14:05:09  b0bbcd0d28f0 Downloading 32.51MB
+14:05:09  902b4701d558 Downloading 22.02MB
+14:05:09  b0bbcd0d28f0 Downloading 33.55MB
+14:05:09  902b4701d558 Downloading 22.02MB
+14:05:09  02814486650b Downloading 25.17MB
+14:05:09  b0bbcd0d28f0 Downloading 33.55MB
+14:05:09  902b4701d558 Downloading 22.02MB
+14:05:09  02814486650b Downloading 25.17MB
+14:05:10  902b4701d558 Downloading 22.02MB
+14:05:10  b0bbcd0d28f0 Downloading 33.55MB
+14:05:10  02814486650b Downloading 25.17MB
+14:05:10  02814486650b Downloading 25.17MB
+14:05:10  b0bbcd0d28f0 Downloading 34.6MB
+14:05:10  902b4701d558 Downloading 23.07MB
+14:05:10  902b4701d558 Downloading 23.07MB
+14:05:10  b0bbcd0d28f0 Downloading 34.6MB
+14:05:10  02814486650b Downloading 26.21MB
+14:05:10  02814486650b Downloading 26.21MB
+14:05:10  b0bbcd0d28f0 Downloading 34.6MB
+14:05:10  902b4701d558 Downloading 23.07MB
+14:05:10  02814486650b Downloading 26.21MB
+14:05:10  902b4701d558 Downloading 23.07MB
+14:05:10  b0bbcd0d28f0 Downloading 35.65MB
+14:05:10  02814486650b Downloading 26.21MB
+14:05:10  902b4701d558 Downloading 24.12MB
+14:05:10  b0bbcd0d28f0 Downloading 35.65MB
+14:05:10  b0bbcd0d28f0 Downloading 35.65MB
+14:05:10  902b4701d558 Downloading 24.12MB
+14:05:10  02814486650b Downloading 27.26MB
+14:05:10  b0bbcd0d28f0 Downloading 36.7MB
+14:05:10  902b4701d558 Downloading 24.12MB
+14:05:10  02814486650b Downloading 27.26MB
+14:05:10  02814486650b Downloading 27.26MB
+14:05:10  b0bbcd0d28f0 Downloading 36.7MB
+14:05:10  902b4701d558 Download complete 0B
+14:05:10  b0bbcd0d28f0 Downloading 36.7MB
+14:05:10  02814486650b Downloading 27.26MB
+14:05:11  b0bbcd0d28f0 Downloading 37.75MB
+14:05:11  02814486650b Downloading 28.31MB
+14:05:11  b0bbcd0d28f0 Downloading 37.75MB
+14:05:11  02814486650b Downloading 28.31MB
+14:05:11  b0bbcd0d28f0 Downloading 38.8MB
+14:05:11  02814486650b Downloading 29.36MB
+14:05:11  b0bbcd0d28f0 Downloading 38.8MB
+14:05:11  02814486650b Downloading 29.36MB
+14:05:11  b0bbcd0d28f0 Downloading 39.85MB
+14:05:11  02814486650b Downloading 29.36MB
+14:05:11  b0bbcd0d28f0 Downloading 39.85MB
+14:05:11  02814486650b Downloading 30.41MB
+14:05:11  b0bbcd0d28f0 Downloading 40.89MB
+14:05:11  02814486650b Downloading 30.41MB
+14:05:11  b0bbcd0d28f0 Downloading 40.89MB
+14:05:11  02814486650b Downloading 31.46MB
+14:05:11  b0bbcd0d28f0 Downloading 41.94MB
+14:05:11  02814486650b Downloading 31.46MB
+14:05:11  b0bbcd0d28f0 Downloading 42.99MB
+14:05:11  02814486650b Downloading 32.51MB
+14:05:12  b0bbcd0d28f0 Downloading 42.99MB
+14:05:12  02814486650b Downloading 32.51MB
+14:05:12  02814486650b Downloading 32.51MB
+14:05:12  b0bbcd0d28f0 Downloading 42.99MB
+14:05:12  b0bbcd0d28f0 Downloading 44.04MB
+14:05:12  02814486650b Downloading 33.55MB
+14:05:12  b0bbcd0d28f0 Downloading 44.04MB
+14:05:12  02814486650b Downloading 33.55MB
+14:05:12  b0bbcd0d28f0 Downloading 44.04MB
+14:05:12  02814486650b Downloading 33.55MB
+14:05:12  b0bbcd0d28f0 Downloading 45.09MB
+14:05:12  02814486650b Downloading 34.6MB
+14:05:12  02814486650b Downloading 34.6MB
+14:05:12  b0bbcd0d28f0 Downloading 45.09MB
+14:05:12  b0bbcd0d28f0 Downloading 46.14MB
+14:05:12  02814486650b Downloading 34.6MB
+14:05:12  b0bbcd0d28f0 Downloading 46.14MB
+14:05:12  02814486650b Downloading 35.65MB
+14:05:12  b0bbcd0d28f0 Downloading 46.14MB
+14:05:12  02814486650b Downloading 35.65MB
+14:05:13  b0bbcd0d28f0 Downloading 47.19MB
+14:05:13  02814486650b Downloading 35.65MB
+14:05:13  02814486650b Downloading 35.65MB
+14:05:13  b0bbcd0d28f0 Downloading 47.19MB
+14:05:13  02814486650b Downloading 36.7MB
+14:05:13  b0bbcd0d28f0 Downloading 48.23MB
+14:05:13  b0bbcd0d28f0 Downloading 48.23MB
+14:05:13  02814486650b Downloading 36.7MB
+14:05:13  b0bbcd0d28f0 Downloading 48.23MB
+14:05:13  02814486650b Downloading 36.7MB
+14:05:13  02814486650b Downloading 37.75MB
+14:05:13  b0bbcd0d28f0 Downloading 49.28MB
+14:05:13  b0bbcd0d28f0 Downloading 50.33MB
+14:05:13  02814486650b Downloading 37.75MB
+14:05:13  b0bbcd0d28f0 Downloading 50.33MB
+14:05:13  02814486650b Downloading 37.75MB
+14:05:13  02814486650b Downloading 38.14MB
+14:05:13  b0bbcd0d28f0 Downloading 51.38MB
+14:05:13  b0bbcd0d28f0 Downloading 51.38MB
+14:05:13  02814486650b Downloading 38.8MB
+14:05:14  02814486650b Downloading 38.8MB
+14:05:14  b0bbcd0d28f0 Downloading 51.38MB
+14:05:14  b0bbcd0d28f0 Downloading 52.43MB
+14:05:14  02814486650b Downloading 38.8MB
+14:05:14  02814486650b Downloading 39.85MB
+14:05:14  b0bbcd0d28f0 Downloading 52.43MB
+14:05:14  b0bbcd0d28f0 Downloading 53.48MB
+14:05:14  02814486650b Downloading 39.85MB
+14:05:14  b0bbcd0d28f0 Downloading 53.48MB
+14:05:14  02814486650b Downloading 39.85MB
+14:05:14  b0bbcd0d28f0 Downloading 53.48MB
+14:05:14  02814486650b Downloading 39.85MB
+14:05:14  b0bbcd0d28f0 Downloading 54.53MB
+14:05:14  02814486650b Downloading 40.89MB
+14:05:14  b0bbcd0d28f0 Downloading 54.53MB
+14:05:14  02814486650b Downloading 40.89MB
+14:05:14  02814486650b Downloading 40.89MB
+14:05:14  b0bbcd0d28f0 Downloading 55.7MB
+14:05:14  02814486650b Downloading 41.94MB
+14:05:14  b0bbcd0d28f0 Download complete 0B
+14:05:14  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 41.94MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 41.94MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 42.99MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 42.99MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 42.99MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 44.04MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 44.04MB
+14:05:15  b0bbcd0d28f0 Extracting 1B
+14:05:15  02814486650b Downloading 45.09MB
+14:05:15  25b182954eb5 Pull complete 0B
+14:05:15  cd8b88859576 Pull complete 0B
+14:05:15  12e1b33b46c6 Pull complete 0B
+14:05:15  e24b77bf7ab8 Pull complete 0B
+14:05:15  8349681b9a22 Pull complete 0B
+14:05:15  095d613088f9 Pull complete 0B
+14:05:15  902b4701d558 Extracting 1B
+14:05:15  b0bbcd0d28f0 Pull complete 0B
+14:05:15  02814486650b Downloading 45.09MB
+14:05:15  902b4701d558 Extracting 1B
+14:05:15  02814486650b Downloading 45.09MB
+14:05:15  902b4701d558 Extracting 1B
+14:05:16  02814486650b Downloading 46.14MB
+14:05:16  902b4701d558 Extracting 1B
+14:05:16  02814486650b Downloading 46.14MB
+14:05:16  77d06d6b3e7b Extracting 1B
+14:05:16  902b4701d558 Pull complete 0B
+14:05:16  1fa8fc2ad3df Pull complete 0B
+14:05:16  77d06d6b3e7b Pull complete 0B
+14:05:16  Image docker.io/gatewayfm/midenscan-frontend:v0.8.10@sha256:150d48c8a37e3ee55b06ec8d1eeaff910fb42c3e0ad42656190d6531424b449a Pulled 
+14:05:16  02814486650b Downloading 46.14MB
+14:05:16  02814486650b Downloading 47.19MB
+14:05:16  02814486650b Downloading 47.19MB
+14:05:16  02814486650b Downloading 48.23MB
+14:05:16  02814486650b Downloading 48.23MB
+14:05:16  02814486650b Downloading 49.28MB
+14:05:16  02814486650b Downloading 49.28MB
+14:05:16  02814486650b Downloading 50.33MB
+14:05:17  02814486650b Downloading 51.38MB
+14:05:17  02814486650b Downloading 52.43MB
+14:05:17  02814486650b Downloading 53.48MB
+14:05:17  02814486650b Downloading 54.53MB
+14:05:17  02814486650b Downloading 54.53MB
+14:05:17  02814486650b Downloading 55.57MB
+14:05:17  02814486650b Downloading 56.62MB
+14:05:17  02814486650b Downloading 57.67MB
+14:05:17  02814486650b Downloading 58.72MB
+14:05:17  02814486650b Downloading 59.77MB
+14:05:18  02814486650b Downloading 60.82MB
+14:05:18  02814486650b Downloading 60.82MB
+14:05:18  02814486650b Downloading 61.87MB
+14:05:18  02814486650b Downloading 62.91MB
+14:05:18  02814486650b Downloading 63.96MB
+14:05:18  02814486650b Downloading 65.01MB
+14:05:18  02814486650b Downloading 65.01MB
+14:05:18  02814486650b Downloading 66.06MB
+14:05:18  02814486650b Downloading 67.11MB
+14:05:18  02814486650b Downloading 68.16MB
+14:05:19  02814486650b Downloading 69.21MB
+14:05:19  02814486650b Downloading 69.71MB
+14:05:19  02814486650b Downloading 70.25MB
+14:05:19  02814486650b Downloading 71.3MB
+14:05:19  02814486650b Downloading 72.35MB
+14:05:19  02814486650b Downloading 73.4MB
+14:05:19  02814486650b Downloading 74.45MB
+14:05:19  02814486650b Downloading 74.45MB
+14:05:19  02814486650b Downloading 75.5MB
+14:05:19  02814486650b Downloading 76.55MB
+14:05:20  02814486650b Downloading 77.59MB
+14:05:20  02814486650b Downloading 78.64MB
+14:05:20  02814486650b Downloading 79.69MB
+14:05:20  02814486650b Downloading 80.74MB
+14:05:20  02814486650b Downloading 80.74MB
+14:05:20  02814486650b Downloading 81.79MB
+14:05:20  02814486650b Downloading 82.84MB
+14:05:20  02814486650b Downloading 83.89MB
+14:05:20  02814486650b Downloading 83.89MB
+14:05:20  02814486650b Downloading 84.93MB
+14:05:21  02814486650b Downloading 85.98MB
+14:05:21  02814486650b Downloading 87.03MB
+14:05:21  02814486650b Downloading 88.08MB
+14:05:21  02814486650b Downloading 89.13MB
+14:05:21  02814486650b Downloading 90.18MB
+14:05:21  02814486650b Downloading 91.23MB
+14:05:21  02814486650b Downloading 91.23MB
+14:05:21  02814486650b Downloading 92.27MB
+14:05:21  02814486650b Downloading 93.32MB
+14:05:21  02814486650b Downloading 94.37MB
+14:05:22  02814486650b Downloading 95.42MB
+14:05:22  02814486650b Downloading 97.52MB
+14:05:22  02814486650b Downloading 98.57MB
+14:05:22  02814486650b Downloading 99.61MB
+14:05:22  02814486650b Downloading 100.7MB
+14:05:22  02814486650b Downloading 101.7MB
+14:05:22  02814486650b Downloading 102.8MB
+14:05:22  02814486650b Downloading 103.8MB
+14:05:22  02814486650b Downloading 104.9MB
+14:05:22  02814486650b Downloading 105.9MB
+14:05:23  02814486650b Downloading 107MB
+14:05:23  02814486650b Downloading 108MB
+14:05:23  02814486650b Downloading 109.1MB
+14:05:23  02814486650b Downloading 110.1MB
+14:05:23  02814486650b Downloading 111.1MB
+14:05:23  02814486650b Downloading 112.2MB
+14:05:23  02814486650b Downloading 112.2MB
+14:05:23  02814486650b Downloading 113.2MB
+14:05:23  02814486650b Downloading 113.2MB
+14:05:23  02814486650b Downloading 114.3MB
+14:05:24  02814486650b Downloading 115.3MB
+14:05:24  02814486650b Downloading 115.3MB
+14:05:24  02814486650b Downloading 116.4MB
+14:05:24  02814486650b Downloading 117.4MB
+14:05:24  02814486650b Downloading 118.5MB
+14:05:24  02814486650b Downloading 119.9MB
+14:05:24  02814486650b Download complete 0B
+14:05:24  02814486650b Extracting 1B
+14:05:24  02814486650b Extracting 1B
+14:05:24  02814486650b Extracting 1B
+14:05:24  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 1B
+14:05:25  02814486650b Extracting 2B
+14:05:25  02814486650b Extracting 2B
+14:05:25  02814486650b Extracting 2B
+14:05:25  02814486650b Extracting 2B
+14:05:26  02814486650b Extracting 2B
+14:05:26  02814486650b Extracting 2B
+14:05:26  02814486650b Extracting 2B
+14:05:26  d710228effa6 Pull complete 0B
+14:05:26  0b02c31185e9 Pull complete 0B
+14:05:26  cdc62d1263d2 Pull complete 0B
+14:05:26  02814486650b Pull complete 0B
+14:05:26  Image postgres:18 Pulled 
+14:05:26  Image lift-credit-v2-ccb-midenscan-indexer Building 
+14:05:26 #1 [internal] load local bake definitions
+14:05:26 #1 reading from stdin 594B done
+14:05:26 #1 DONE 0.0s
+14:05:26 
+14:05:26 #2 [internal] load build definition from Dockerfile
+14:05:26 #2 transferring dockerfile: 1.25kB done
+14:05:26 #2 DONE 0.0s
+14:05:26 
+14:05:26 #3 [internal] load metadata for docker.io/library/debian:bookworm-slim
+14:05:27 #3 DONE 0.8s
+14:05:27 
+14:05:27 #4 [internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+14:05:27 #4 DONE 0.8s
+14:05:27 
+14:05:27 #5 [internal] load .dockerignore
+14:05:27 #5 transferring context: 453B done
+14:05:27 #5 DONE 0.0s
+14:05:27 
+14:05:27 #6 [stage-1 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+14:05:27 #6 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+14:05:27 #6 DONE 0.0s
+14:05:27 
+14:05:27 #7 [build 1/7] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+14:05:27 #7 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c 0.0s done
+14:05:27 #7 CACHED
+14:05:27 
+14:05:27 #8 [internal] load build context
+14:05:27 #8 transferring context: 332.06kB 0.1s done
+14:05:27 #8 DONE 0.1s
+14:05:27 
+14:05:27 #9 [build 2/7] ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d65c140d48eaa4dbf /src/
+14:05:27 #9 0.066 Initialized empty Git repository in /var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/144/fs/
+14:05:27 #9 0.075 fatal: Not a valid object name 1578b0e6c9463ce9106cc05d65c140d48eaa4dbf^{commit}
+14:05:28 #9 1.147 From https://github.com/gateway-fm/midenscan-indexer
+14:05:28 #9 1.147  * branch            1578b0e6c9463ce9106cc05d65c140d48eaa4dbf -> FETCH_HEAD
+14:05:28 #9 1.148  * [new tag]         v0.0.2          -> v0.0.2
+14:05:28 #9 1.148  * [new tag]         v0.1.0-valeriiohii-rpc-1088-improve-know-digest.0 -> v0.1.0-valeriiohii-rpc-1088-improve-know-digest.0
+14:05:28 #9 1.148  * [new tag]         v0.1.0-valeriiohii-rpc-1088-improve-know-digest.1 -> v0.1.0-valeriiohii-rpc-1088-improve-know-digest.1
+14:05:28 #9 1.148  * [new tag]         v0.14.0         -> v0.14.0
+14:05:28 #9 1.148  * [new tag]         v0.14.1         -> v0.14.1
+14:05:28 #9 1.148  * [new tag]         v0.14.2         -> v0.14.2
+14:05:28 #9 1.148  * [new tag]         v0.14.3         -> v0.14.3
+14:05:28 #9 1.148  * [new tag]         v0.14.4         -> v0.14.4
+14:05:28 #9 1.149  * [new tag]         v0.14.5         -> v0.14.5
+14:05:28 #9 1.149  * [new tag]         v0.15.0         -> v0.15.0
+14:05:28 #9 1.149  * [new tag]         v0.15.1         -> v0.15.1
+14:05:29 #9 1.149  * [new tag]         v0.16.0         -> v0.16.0
+14:05:29 #9 1.149  * [new tag]         v0.16.0-alpha.1 -> v0.16.0-alpha.1
+14:05:29 #9 1.149  * [new tag]         v0.16.0-alpha.2 -> v0.16.0-alpha.2
+14:05:29 #9 1.149  * [new tag]         v0.16.0-rc.1    -> v0.16.0-rc.1
+14:05:29 #9 1.149  * [new tag]         v0.16.1         -> v0.16.1
+14:05:29 #9 1.149  * [new tag]         v0.16.2         -> v0.16.2
+14:05:29 #9 1.149  * [new tag]         v0.17.0         -> v0.17.0
+14:05:29 #9 1.149  * [new tag]         v0.17.0-rc.1    -> v0.17.0-rc.1
+14:05:29 #9 1.149  * [new tag]         v0.17.0-rc.4    -> v0.17.0-rc.4
+14:05:29 #9 1.149  * [new tag]         v0.17.4         -> v0.17.4
+14:05:29 #9 1.149  * [new tag]         v0.18.0         -> v0.18.0
+14:05:29 #9 1.149  * [new tag]         v0.18.1         -> v0.18.1
+14:05:29 #9 1.150  * [new tag]         v0.19.0         -> v0.19.0
+14:05:29 #9 1.152 1578b0e6c9463ce9106cc05d65c140d48eaa4dbf
+14:05:29 #9 DONE 1.2s
+14:05:29 
+14:05:29 #10 [build 2/7] ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d65c140d48eaa4dbf /src/
+14:05:29 #10 DONE 0.8s
+14:05:29 
+14:05:29 #11 [build 3/7] WORKDIR /src
+14:05:29 #11 DONE 0.0s
+14:05:29 
+14:05:29 #12 [build 4/7] COPY deps/protocol deps/protocol
+14:05:30 #12 DONE 0.5s
+14:05:30 
+14:05:30 #13 [build 5/7] COPY explorer/node-next.patch explorer/Cargo.lock /tmp/
+14:05:30 #13 DONE 0.0s
+14:05:30 
+14:05:30 #14 [build 6/7] RUN git apply /tmp/node-next.patch && cp /tmp/Cargo.lock Cargo.lock
+14:05:30 #14 DONE 0.4s
+14:05:30 
+14:05:30 #15 [build 7/7] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     cargo build --locked --release && cp target/release/midenscan-indexer /usr/local/bin/
+14:05:31 #15 0.745     Updating crates.io index
+14:05:31 #15 0.756     Updating git repository `https://github.com/0xMiden/miden-client`
+14:05:35 #15 4.769     Updating git submodule `https://github.com/foundry-rs/forge-std`
+14:05:35 #15 5.466     Updating git submodule `https://github.com/OpenZeppelin/openzeppelin-contracts-upgradeable`
+14:05:37 #15 6.521     Updating git submodule `https://github.com/dapphub/ds-test`
+14:05:37 #15 6.993     Updating git submodule `https://github.com/0xPolygonHermez/zkevm-contracts`
+14:05:41 #15 11.19  Downloading crates ...
+14:05:42 #15 11.49   Downloaded const_format v0.2.36
+14:05:42 #15 11.50   Downloaded build-rs v0.3.5
+14:05:42 #15 11.50   Downloaded block-buffer v0.10.4
+14:05:42 #15 11.50   Downloaded atoi v2.0.0
+14:05:42 #15 11.50   Downloaded alloy-rlp v0.3.16
+14:05:42 #15 11.50   Downloaded cpufeatures v0.2.17
+14:05:42 #15 11.50   Downloaded defmt-parser v1.0.0
+14:05:42 #15 11.50   Downloaded crc v3.4.0
+14:05:42 #15 11.50   Downloaded axum-core v0.4.5
+14:05:42 #15 11.50   Downloaded bitflags v1.3.2
+14:05:42 #15 11.51   Downloaded crc-catalog v2.5.0
+14:05:42 #15 11.51   Downloaded ctutils v0.4.2
+14:05:42 #15 11.51   Downloaded const_format_proc_macros v0.2.34
+14:05:42 #15 11.51   Downloaded crossbeam-queue v0.3.14
+14:05:42 #15 11.51   Downloaded deranged v0.5.8
+14:05:42 #15 11.51   Downloaded defmt-macros v1.1.1
+14:05:42 #15 11.52   Downloaded allocator-api2 v0.2.21
+14:05:42 #15 11.52   Downloaded dotenvy v0.15.7
+14:05:42 #15 11.52   Downloaded equivalent v1.0.2
+14:05:42 #15 11.52   Downloaded form_urlencoded v1.2.2
+14:05:42 #15 11.53   Downloaded either v1.18.0
+14:05:42 #15 11.53   Downloaded const-oid v0.9.6
+14:05:42 #15 11.53   Downloaded defmt v1.1.1
+14:05:42 #15 11.53   Downloaded fixedbitset v0.5.7
+14:05:42 #15 11.54   Downloaded fs-err v3.3.1
+14:05:42 #15 11.54   Downloaded auto_impl v1.3.0
+14:05:42 #15 11.54   Downloaded elliptic-curve v0.14.1
+14:05:42 #15 11.55   Downloaded event-listener v5.4.2
+14:05:42 #15 11.55   Downloaded find-msvc-tools v0.1.13
+14:05:42 #15 11.55   Downloaded const-oid v0.10.2
+14:05:42 #15 11.55   Downloaded bon v3.10.1
+14:05:42 #15 11.56   Downloaded home v0.5.12
+14:05:42 #15 11.56   Downloaded icu_locale_fallback_data v2.3.0
+14:05:42 #15 11.56   Downloaded inout v0.2.2
+14:05:42 #15 11.56   Downloaded bon-macros v3.10.1
+14:05:42 #15 11.57   Downloaded idna_adapter v1.2.2
+14:05:42 #15 11.57   Downloaded itoa v1.0.18
+14:05:42 #15 11.57   Downloaded erased-serde v0.4.10
+14:05:42 #15 11.57   Downloaded flume v0.11.1
+14:05:42 #15 11.57   Downloaded lazy_static v1.5.0
+14:05:42 #15 11.58   Downloaded md-5 v0.10.6
+14:05:42 #15 11.58   Downloaded cc v1.4.7
+14:05:42 #15 11.58   Downloaded icu_locale_fallback v2.3.0
+14:05:42 #15 11.58   Downloaded hmac v0.12.1
+14:05:42 #15 11.59   Downloaded mime v0.3.17
+14:05:42 #15 11.60   Downloaded openssl-probe v0.2.1
+14:05:42 #15 11.61   Downloaded futures-intrusive v0.5.0
+14:05:42 #15 11.61   Downloaded der v0.7.10
+14:05:42 #15 11.62   Downloaded matchit v0.7.3
+14:05:42 #15 11.64   Downloaded rand_xorshift v0.4.0
+14:05:42 #15 11.68   Downloaded powerfmt v0.2.0
+14:05:42 #15 11.71   Downloaded serde_spanned v1.1.1
+14:05:42 #15 11.72   Downloaded sha1 v0.10.7
+14:05:42 #15 11.72   Downloaded signature v2.2.0
+14:05:42 #15 11.72   Downloaded sha1_smol v1.0.1
+14:05:42 #15 11.73   Downloaded tonic-prost-build v0.14.6
+14:05:42 #15 11.74   Downloaded sqlx-macros v0.8.6
+14:05:42 #15 11.76   Downloaded parking v2.2.1
+14:05:42 #15 11.76   Downloaded pkcs8 v0.10.2
+14:05:42 #15 11.77   Downloaded prost-derive v0.14.4
+14:05:42 #15 11.78   Downloaded tonic-build v0.14.6
+14:05:42 #15 11.79   Downloaded utf8_iter v1.0.4
+14:05:42 #15 11.80   Downloaded der v0.8.2
+14:05:42 #15 11.81   Downloaded icu_provider v2.3.1
+14:05:42 #15 11.82   Downloaded tonic-prost v0.14.6
+14:05:42 #15 11.87   Downloaded icu_locale_core v2.3.0
+14:05:42 #15 11.89   Downloaded bigdecimal v0.4.10
+14:05:42 #15 11.89   Downloaded pem-rfc7468 v0.7.0
+14:05:42 #15 11.89   Downloaded signal-hook-registry v1.4.8
+14:05:42 #15 11.89   Downloaded sha2 v0.10.9
+14:05:42 #15 11.90   Downloaded smallvec v1.16.1
+14:05:42 #15 11.90   Downloaded spki v0.7.3
+14:05:42 #15 11.90   Downloaded stringprep v0.1.5
+14:05:42 #15 11.90   Downloaded spki v0.8.0
+14:05:42 #15 11.91   Downloaded sqlx-macros-core v0.8.6
+14:05:42 #15 11.91   Downloaded yoke-derive v0.8.3
+14:05:42 #15 11.91   Downloaded want v0.3.1
+14:05:42 #15 11.91   Downloaded log v0.4.34
+14:05:42 #15 11.92   Downloaded zeroize v1.9.0
+14:05:42 #15 11.92   Downloaded thiserror v1.0.69
+14:05:42 #15 11.93   Downloaded pkcs1 v0.7.5
+14:05:42 #15 11.93   Downloaded thiserror v2.0.20
+14:05:42 #15 11.93   Downloaded thiserror-impl v1.0.69
+14:05:42 #15 11.93   Downloaded thiserror-impl v2.0.20
+14:05:42 #15 11.94   Downloaded prost-build v0.14.3
+14:05:42 #15 11.94   Downloaded tinystr v0.8.4
+14:05:42 #15 11.94   Downloaded rustls-native-certs v0.8.4
+14:05:42 #15 11.94   Downloaded tokio-rustls v0.26.5
+14:05:42 #15 11.95   Downloaded unicase v2.9.0
+14:05:42 #15 11.95   Downloaded yoke v0.8.3
+14:05:42 #15 11.96   Downloaded icu_normalizer_data v2.3.0
+14:05:42 #15 11.97   Downloaded prost v0.14.3
+14:05:42 #15 11.98   Downloaded pulldown-cmark-to-cmark v22.0.1
+14:05:42 #15 11.98   Downloaded rustls-pki-types v1.15.1
+14:05:42 #15 12.01   Downloaded pin-project v1.1.13
+14:05:42 #15 12.02   Downloaded zerovec-derive v0.11.6
+14:05:42 #15 12.02   Downloaded whoami v1.6.1
+14:05:42 #15 12.02   Downloaded axum v0.7.9
+14:05:42 #15 12.03   Downloaded sha2 v0.11.0
+14:05:42 #15 12.07   Downloaded pin-project-internal v1.1.13
+14:05:42 #15 12.07   Downloaded toml_writer v1.1.2+spec-1.1.0
+14:05:42 #15 12.07   Downloaded toml_datetime v1.1.1+spec-1.1.0
+14:05:42 #15 12.07   Downloaded toml_parser v1.1.3+spec-1.1.0
+14:05:42 #15 12.11   Downloaded icu_collections v2.3.0
+14:05:42 #15 12.12   Downloaded prost-types v0.14.3
+14:05:42 #15 12.17   Downloaded unicode-ident v1.0.26
+14:05:42 #15 12.17   Downloaded trybuild v1.0.121
+14:05:42 #15 12.20   Downloaded toml v1.1.6+spec-1.1.0
+14:05:42 #15 12.21   Downloaded hyper-util v0.1.20
+14:05:42 #15 12.25   Downloaded unicode-properties v0.1.4
+14:05:42 #15 12.26   Downloaded sqlx-mysql v0.8.6
+14:05:42 #15 12.28   Downloaded toml_edit v0.25.15+spec-1.1.0
+14:05:42 #15 12.30   Downloaded icu_properties v2.3.0
+14:05:42 #15 12.31   Downloaded prometheus v0.13.4
+14:05:42 #15 12.31   Downloaded rsa v0.9.10
+14:05:42 #15 12.31   Downloaded rustls-webpki v0.103.16
+14:05:42 #15 12.32   Downloaded uuid v1.26.1
+14:05:42 #15 12.32   Downloaded url v2.5.8
+14:05:42 #15 12.33   Downloaded zerocopy-derive v0.8.57
+14:05:42 #15 12.34   Downloaded sqlx-sqlite v0.8.6
+14:05:42 #15 12.34   Downloaded wincode v0.6.1
+14:05:42 #15 12.35   Downloaded unicode-bidi v0.3.18
+14:05:42 #15 12.36   Downloaded mio v1.2.3
+14:05:42 #15 12.38   Downloaded zerovec v0.11.8
+14:05:42 #15 12.39   Downloaded schemars v1.2.2
+14:05:42 #15 12.40   Downloaded jiff-core v0.1.1
+14:05:42 #15 12.42   Downloaded h2 v0.4.19
+14:05:42 #15 12.42   Downloaded num-bigint-dig v0.8.6
+14:05:42 #15 12.45   Downloaded uint v0.10.1
+14:05:42 #15 12.45   Downloaded sqlx-core v0.8.6
+14:05:42 #15 12.46   Downloaded hyper v1.11.1
+14:05:42 #15 12.46   Downloaded idna v1.1.0
+14:05:43 #15 12.47   Downloaded winnow v1.0.4
+14:05:43 #15 12.49   Downloaded itertools v0.14.0
+14:05:43 #15 12.51   Downloaded hkdf v0.12.4
+14:05:43 #15 12.51   Downloaded pest v2.9.2
+14:05:43 #15 12.52   Downloaded icu_properties_data v2.3.0
+14:05:43 #15 12.54   Downloaded tokio-util v0.7.19
+14:05:43 #15 12.55   Downloaded unicode-width v0.2.2
+14:05:43 #15 12.55   Downloaded tonic v0.14.6
+14:05:43 #15 12.56   Downloaded protobuf v2.28.0
+14:05:43 #15 12.57   Downloaded pulldown-cmark v0.13.4
+14:05:43 #15 12.57   Downloaded ruint v1.20.1
+14:05:43 #15 12.58   Downloaded sqlx-postgres v0.8.6
+14:05:43 #15 12.59   Downloaded unicode-normalization v0.1.25
+14:05:43 #15 12.60   Downloaded serde_json v1.0.151
+14:05:43 #15 12.62   Downloaded crypto-bigint v0.7.5
+14:05:43 #15 12.63   Downloaded sqlx v0.8.6
+14:05:43 #15 12.64   Downloaded proptest v1.11.0
+14:05:43 #15 12.65   Downloaded serde_with v3.23.0
+14:05:43 #15 12.74   Downloaded syn v3.0.6
+14:05:43 #15 12.75   Downloaded zerocopy v0.8.57
+14:05:43 #15 12.83   Downloaded rustls v0.23.45
+14:05:43 #15 12.85   Downloaded rustix v1.1.5
+14:05:43 #15 12.94   Downloaded icu_normalizer v2.3.0
+14:05:43 #15 13.01   Downloaded jiff v0.2.37
+14:05:43 #15 13.10   Downloaded libc v0.2.189
+14:05:43 #15 13.14   Downloaded tokio v1.53.1
+14:05:44 #15 13.90   Downloaded icu_segmenter_data v2.3.0
+14:05:44 #15 14.05   Downloaded icu_segmenter v2.3.0
+14:05:44 #15 14.12   Downloaded libsqlite3-sys v0.30.1
+14:05:44 #15 14.41    Compiling unicode-ident v1.0.26
+14:05:45 #15 14.41    Compiling libc v0.2.189
+14:05:45 #15 14.63    Compiling proc-macro2 v1.0.107
+14:05:45 #15 14.95    Compiling quote v1.0.47
+14:05:45 #15 15.06    Compiling syn v3.0.6
+14:05:45 #15 15.20    Compiling syn v2.0.119
+14:05:47 #15 16.90    Compiling thiserror v2.0.20
+14:05:47 #15 16.95    Compiling serde_derive v1.0.229
+14:05:47 #15 17.00    Compiling tracing-attributes v0.1.31
+14:05:48 #15 17.49    Compiling thiserror-impl v2.0.20
+14:05:48 #15 17.95    Compiling synstructure v0.14.0
+14:05:48 #15 18.01    Compiling serde v1.0.229
+14:05:48 #15 18.14    Compiling zerofrom-derive v0.1.8
+14:05:48 #15 18.20    Compiling yoke-derive v0.8.3
+14:05:49 #15 18.56    Compiling zerovec-derive v0.11.6
+14:05:49 #15 18.59    Compiling displaydoc v0.2.7
+14:05:49 #15 18.92    Compiling zeroize v1.9.0
+14:05:49 #15 18.98    Compiling hybrid-array v0.4.15
+14:05:49 #15 19.00    Compiling either v1.18.0
+14:05:49 #15 19.07    Compiling serde_core v1.0.229
+14:05:49 #15 19.19    Compiling crypto-common v0.2.2
+14:05:49 #15 19.47    Compiling block-buffer v0.12.1
+14:05:50 #15 19.52    Compiling subtle v2.6.1
+14:05:50 #15 19.57    Compiling jobserver v0.1.35
+14:05:50 #15 19.68    Compiling find-msvc-tools v0.1.13
+14:05:50 #15 19.75    Compiling cc v1.4.7
+14:05:50 #15 19.93    Compiling once_cell v1.21.4
+14:05:50 #15 20.00    Compiling log v0.4.34
+14:05:50 #15 20.31    Compiling zerocopy v0.8.57
+14:05:50 #15 20.36    Compiling icu_locale_fallback_data v2.3.0
+14:05:50 #15 20.47    Compiling zerocopy-derive v0.8.57
+14:05:51 #15 20.48    Compiling icu_segmenter_data v2.3.0
+14:05:51 #15 20.53    Compiling num-integer v0.1.47
+14:05:51 #15 20.66    Compiling zerofrom v0.1.8
+14:05:51 #15 20.69    Compiling wincode v0.6.1
+14:05:51 #15 20.82    Compiling yoke v0.8.3
+14:05:51 #15 21.04    Compiling zerovec v0.11.8
+14:05:51 #15 21.09    Compiling smallvec v1.16.1
+14:05:51 #15 21.15    Compiling tracing-core v0.1.36
+14:05:51 #15 21.31    Compiling ctutils v0.4.2
+14:05:51 #15 21.35    Compiling tinystr v0.8.4
+14:05:51 #15 21.37    Compiling tracing v0.1.44
+14:05:51 #15 21.40    Compiling inout v0.2.2
+14:05:51 #15 21.43    Compiling icu_locale_core v2.3.0
+14:05:52 #15 21.45    Compiling potential_utf v0.1.6
+14:05:52 #15 21.49    Compiling zerotrie v0.2.5
+14:05:52 #15 21.68    Compiling cipher v0.5.2
+14:05:52 #15 21.98    Compiling icu_provider v2.3.1
+14:05:52 #15 22.02    Compiling blake3 v1.8.7
+14:05:52 #15 22.13    Compiling utf8_iter v1.0.4
+14:05:52 #15 22.16    Compiling chacha20 v0.10.2
+14:05:52 #15 22.17    Compiling icu_collections v2.3.0
+14:05:52 #15 22.23    Compiling rayon v1.12.0
+14:05:52 #15 22.31    Compiling const-oid v0.10.2
+14:05:52 #15 22.36    Compiling getrandom v0.4.3
+14:05:52 #15 22.41    Compiling rustix v1.1.5
+14:05:53 #15 22.53    Compiling rand v0.10.3
+14:05:53 #15 22.73    Compiling num-bigint v0.5.1
+14:05:53 #15 22.93    Compiling p3-maybe-rayon v0.8.0
+14:05:53 #15 22.97    Compiling p3-util v0.8.0
+14:05:53 #15 23.07    Compiling itertools v0.15.0
+14:05:54 #15 23.51    Compiling p3-field v0.8.0
+14:05:54 #15 23.85    Compiling miden-crypto v1.0.0-rc.1
+14:05:54 #15 23.96    Compiling digest v0.11.3
+14:05:54 #15 24.01    Compiling miden-crypto-derive v1.0.0-rc.1
+14:05:54 #15 24.18    Compiling miden-miette-derive v8.0.0
+14:05:54 #15 24.33    Compiling num-traits v0.2.19
+14:05:55 #15 24.59    Compiling p3-matrix v0.8.0
+14:05:55 #15 24.68    Compiling p3-symmetric v0.8.0
+14:05:55 #15 24.83    Compiling p3-dft v0.8.0
+14:05:55 #15 24.94    Compiling icu_locale_fallback v2.3.0
+14:05:55 #15 25.02    Compiling icu_segmenter v2.3.0
+14:05:55 #15 25.13    Compiling unicode-width v0.2.2
+14:05:55 #15 25.19    Compiling crypto-bigint v0.7.5
+14:05:55 #15 25.26    Compiling textwrap v0.16.4
+14:05:56 #15 25.96    Compiling der v0.8.2
+14:05:56 #15 26.47    Compiling num-bigint v0.4.8
+14:05:57 #15 26.86    Compiling derive_more-impl v2.1.1
+14:05:57 #15 26.97    Compiling parking_lot_core v0.9.12
+14:05:57 #15 27.04    Compiling ppv-lite86 v0.2.21
+14:05:57 #15 27.10    Compiling syn v1.0.109
+14:05:57 #15 27.27    Compiling p3-mds v0.8.0
+14:05:57 #15 27.32    Compiling hmac v0.13.0
+14:05:57 #15 27.36    Compiling parking_lot v0.12.5
+14:05:57 #15 27.46    Compiling spki v0.8.0
+14:05:58 #15 27.52    Compiling cpufeatures v0.3.1
+14:05:58 #15 27.54    Compiling sec1 v0.8.1
+14:05:58 #15 28.16    Compiling pkcs8 v0.11.0
+14:05:58 #15 28.23    Compiling hkdf v0.13.0
+14:05:58 #15 28.26    Compiling p3-poseidon2 v0.8.0
+14:05:58 #15 28.31    Compiling p3-poseidon1 v0.8.0
+14:05:59 #15 28.37    Compiling signature v3.0.0
+14:05:59 #15 28.40    Compiling p3-goldilocks v0.8.0
+14:05:59 #15 28.51    Compiling miden-utils-core-derive v1.0.0-rc.1
+14:05:59 #15 28.73    Compiling elliptic-curve v0.14.1
+14:05:59 #15 28.87    Compiling primefield v0.14.0
+14:05:59 #15 29.06    Compiling wnaf v0.14.1
+14:05:59 #15 29.10    Compiling miden-serde-utils v1.0.0-rc.1
+14:05:59 #15 29.11    Compiling sha2 v0.11.0
+14:05:59 #15 29.22    Compiling rfc6979 v0.6.0
+14:05:59 #15 29.25    Compiling curve25519-dalek v5.0.0
+14:05:59 #15 29.35    Compiling ecdsa v0.17.0
+14:05:59 #15 29.46    Compiling primeorder v0.14.0
+14:06:00 #15 29.50    Compiling p3-keccak v0.8.0
+14:06:00 #15 29.61    Compiling universal-hash v0.6.1
+14:06:00 #15 29.64    Compiling poly1305 v0.9.1
+14:06:00 #15 29.67    Compiling p3-challenger v0.8.0
+14:06:00 #15 29.94    Compiling ed25519 v3.0.0
+14:06:00 #15 29.97    Compiling keccak v0.2.2
+14:06:00 #15 30.02    Compiling num-rational v0.4.2
+14:06:00 #15 30.03    Compiling miden-field v1.0.0-rc.1
+14:06:00 #15 30.03    Compiling aead v0.6.1
+14:06:00 #15 30.15    Compiling num-iter v0.1.46
+14:06:00 #15 30.18    Compiling sha3 v0.12.0
+14:06:00 #15 30.19    Compiling num v0.4.3
+14:06:00 #15 30.21    Compiling chacha20poly1305 v0.11.0
+14:06:00 #15 30.24    Compiling p3-blake3 v0.8.0
+14:06:00 #15 30.32    Compiling ed25519-dalek v3.0.0
+14:06:01 #15 30.35    Compiling k256 v0.14.0
+14:06:01 #15 30.38    Compiling x25519-dalek v3.0.0
+14:06:01 #15 30.40    Compiling rand_chacha v0.10.0
+14:06:01 #15 30.64    Compiling serde_spanned v1.1.1
+14:06:01 #15 30.75    Compiling miden-miette v8.0.0
+14:06:01 #15 31.18    Compiling miden-utils-indexing v1.0.0-rc.1
+14:06:01 #15 31.22    Compiling miden-utils-sync v1.0.0-rc.1
+14:06:01 #15 31.32    Compiling equivalent v1.0.2
+14:06:02 #15 31.41    Compiling derive_more v2.1.1
+14:06:02 #15 31.51    Compiling indexmap v2.14.2
+14:06:03 #15 32.80    Compiling miden-debug-types v1.0.0-rc.1
+14:06:03 #15 33.19    Compiling miden-core v1.0.0-rc.1
+14:06:06 #15 36.14    Compiling ruint v1.20.1
+14:06:06 #15 36.36    Compiling miden-precompiles v1.0.0-rc.1
+14:06:07 #15 36.51    Compiling winnow v1.0.4
+14:06:07 #15 36.96    Compiling toml_parser v1.1.3+spec-1.1.0
+14:06:08 #15 38.03    Compiling p3-commit v0.8.0
+14:06:08 #15 38.13    Compiling p3-air v0.8.0
+14:06:08 #15 38.41    Compiling toml_datetime v1.1.1+spec-1.1.0
+14:06:09 #15 38.50    Compiling p3-security v0.8.0
+14:06:09 #15 39.30    Compiling miden-stark v1.0.0-rc.1
+14:06:10 #15 39.31    Compiling erased-serde v0.4.10
+14:06:10 #15 39.39    Compiling getrandom v0.3.4
+14:06:10 #15 40.27    Compiling miden-constraint-compiler v1.0.0-rc.1
+14:06:11 #15 40.83    Compiling ff v0.14.0
+14:06:11 #15 40.92    Compiling miden-ace v1.0.0-rc.1
+14:06:12 #15 41.72    Compiling tempfile v3.27.0
+14:06:12 #15 41.85    Compiling miden-air-definitions v1.0.0-rc.1
+14:06:13 #15 43.40    Compiling group v0.14.0
+14:06:14 #15 43.45    Compiling miden-utils-diagnostics v1.0.0-rc.1
+14:06:15 #15 45.47    Compiling miden-assembly-syntax-cst v1.0.0-rc.1
+14:06:16 #15 46.11    Compiling midenc-hir-type v1.0.0-rc.1
+14:06:17 #15 46.63    Compiling miden-assembly-syntax v1.0.0-rc.1
+14:06:19 #15 48.68    Compiling miden-mast-package v1.0.0-rc.1
+14:06:21 #15 50.46    Compiling priority-queue v2.7.0
+14:06:21 #15 50.54    Compiling version-ranges v0.1.3
+14:06:21 #15 50.61    Compiling pubgrub v0.3.0
+14:06:22 #15 51.72    Compiling toml_writer v1.1.2+spec-1.1.0
+14:06:22 #15 51.79    Compiling toml v1.1.6+spec-1.1.0
+14:06:22 #15 52.31    Compiling serde-untagged v0.1.9
+14:06:22 #15 52.42    Compiling miden-package-registry v1.0.0-rc.1
+14:06:23 #15 52.94    Compiling num-complex v0.4.6
+14:06:23 #15 53.08    Compiling fs-err v3.3.1
+14:06:23 #15 53.15    Compiling version_check v0.9.5
+14:06:23 #15 53.31    Compiling generic-array v0.14.7
+14:06:24 #15 53.69    Compiling miden-project v1.0.0-rc.1
+14:06:25 #15 55.16    Compiling itertools v0.14.0
+14:06:26 #15 55.60    Compiling jiff-core v0.1.1
+14:06:26 #15 55.94    Compiling jiff v0.2.37
+14:06:27 #15 56.50    Compiling prost-derive v0.14.4
+14:06:27 #15 57.12    Compiling miden-assembly v1.0.0-rc.1
+14:06:29 #15 59.07    Compiling miden-air v1.0.0-rc.1
+14:06:30 #15 59.89    Compiling env_filter v2.0.0
+14:06:30 #15 60.05    Compiling allocator-api2 v0.2.21
+14:06:32 #15 61.88    Compiling hashbrown v0.15.5
+14:06:32 #15 62.07    Compiling env_logger v0.11.11
+14:06:32 #15 62.23    Compiling miden-core-lib-codegen v1.0.0-rc.1
+14:06:33 #15 63.03    Compiling miden-core-lib v1.0.0-rc.1
+14:06:35 #15 65.34    Compiling prost v0.14.3
+14:06:35 #15 65.48    Compiling darling_core v0.24.1
+14:06:39 #15 68.84    Compiling prost-types v0.14.3
+14:06:42 #15 72.36    Compiling miden-processor v1.0.0-rc.1
+14:06:44 #15 74.40    Compiling p256 v0.14.0
+14:06:45 #15 74.73    Compiling icu_normalizer_data v2.3.0
+14:06:45 #15 74.79    Compiling pulldown-cmark v0.13.4
+14:06:45 #15 74.85    Compiling icu_properties_data v2.3.0
+14:06:45 #15 74.91    Compiling backtrace v0.3.77
+14:06:45 #15 75.37    Compiling miden-protocol-build-utils v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protocol-build-utils)
+14:06:46 #15 75.52    Compiling darling_macro v0.24.1
+14:06:46 #15 75.77    Compiling unicase v2.9.0
+14:06:46 #15 75.85    Compiling itoa v1.0.18
+14:06:46 #15 75.94    Compiling lazy_static v1.5.0
+14:06:46 #15 75.98    Compiling logos-codegen v0.15.1
+14:06:47 #15 76.90    Compiling darling v0.24.1
+14:06:47 #15 76.92    Compiling backtrace-ext v0.2.1
+14:06:47 #15 76.95    Compiling prettyplease v0.3.0
+14:06:47 #15 77.19    Compiling prettyplease v0.2.37
+14:06:47 #15 77.47    Compiling logos-codegen v0.16.1
+14:06:48 #15 78.02    Compiling toml_edit v0.25.15+spec-1.1.0
+14:06:48 #15 78.36    Compiling terminal_size v0.4.4
+14:06:49 #15 78.39    Compiling errno v0.3.14
+14:06:49 #15 78.44    Compiling miette-derive v7.6.0
+14:06:49 #15 78.93    Compiling fixedbitset v0.5.7
+14:06:49 #15 79.03    Compiling petgraph v0.8.3
+14:06:50 #15 79.57    Compiling miette v7.6.0
+14:06:50 #15 79.99    Compiling signal-hook-registry v1.4.8
+14:06:50 #15 80.14    Compiling proc-macro-crate v3.5.0
+14:06:50 #15 80.29    Compiling logos-derive v0.16.1
+14:06:51 #15 80.61    Compiling bon-macros v3.10.1
+14:06:52 #15 82.33    Compiling pulldown-cmark-to-cmark v22.0.1
+14:06:53 #15 82.42    Compiling logos-derive v0.15.1
+14:06:53 #15 83.02    Compiling aho-corasick v1.1.5
+14:06:55 #15 84.72    Compiling socket2 v0.6.5
+14:06:55 #15 85.09    Compiling mio v1.2.3
+14:06:55 #15 85.32    Compiling tokio-macros v2.7.2
+14:06:56 #15 85.59    Compiling regex-syntax v0.8.11
+14:06:59 #15 88.69    Compiling regex-automata v0.4.18
+14:07:03 #15 93.48    Compiling prost-build v0.14.3
+14:07:04 #15 94.02    Compiling tokio v1.53.1
+14:07:10 #15 100.2    Compiling logos v0.15.1
+14:07:10 #15 100.2    Compiling logos v0.16.1
+14:07:10 #15 100.3    Compiling miden-protobuf-derive v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protobuf-derive)
+14:07:11 #15 100.6    Compiling serde-wincode v0.1.2
+14:07:11 #15 100.7    Compiling futures-macro v0.3.34
+14:07:11 #15 101.0    Compiling futures-io v0.3.34
+14:07:11 #15 101.0    Compiling futures-util v0.3.34
+14:07:12 #15 102.0    Compiling prost-reflect v0.16.5
+14:07:13 #15 103.2    Compiling protox-parse v0.9.0
+14:07:14 #15 103.5    Compiling regex v1.13.1
+14:07:14 #15 104.1    Compiling protox v0.9.1
+14:07:14 #15 104.2    Compiling miden-protocol v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protocol)
+14:07:15 #15 104.7    Compiling miden-precompiles-stark v1.0.0-rc.1
+14:07:16 #15 105.7    Compiling miden-vm-stark v1.0.0-rc.1
+14:07:16 #15 106.4    Compiling miden-protobuf v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protobuf)
+14:07:18 #15 107.8    Compiling miden-verifier v1.0.0-rc.1
+14:07:20 #15 109.7    Compiling bon v3.10.1
+14:07:23 #15 112.7    Compiling getrandom v0.2.17
+14:07:23 #15 112.8    Compiling semver v1.0.28
+14:07:23 #15 113.0    Compiling serde_json v1.0.151
+14:07:39 #15 129.3    Compiling http v1.5.0
+14:07:40 #15 130.1    Compiling bigdecimal v0.4.10
+14:07:42 #15 132.1    Compiling block-buffer v0.10.4
+14:07:42 #15 132.2    Compiling crypto-common v0.1.7
+14:07:42 #15 132.2    Compiling digest v0.10.7
+14:07:42 #15 132.3    Compiling http-body v1.1.0
+14:07:42 #15 132.3    Compiling tokio-util v0.7.19
+14:07:43 #15 133.4    Compiling ring v0.17.14
+14:07:44 #15 133.5    Compiling futures-core v0.3.34
+14:07:46 #15 136.4    Compiling icu_properties v2.3.0
+14:07:47 #15 136.8    Compiling icu_normalizer v2.3.0
+14:07:47 #15 137.0    Compiling miden-objects v1.0.0-rc.1 (/src/deps/protocol/crates/miden-objects)
+14:07:48 #15 138.1    Compiling want v0.3.1
+14:07:49 #15 139.4    Compiling h2 v0.4.19
+14:07:50 #15 140.2    Compiling idna_adapter v1.2.2
+14:07:52 #15 142.3    Compiling zmij v1.0.23
+14:07:52 #15 142.3    Compiling rustls-pki-types v1.15.1
+14:07:53 #15 142.9    Compiling futures-sink v0.3.34
+14:07:53 #15 143.0    Compiling hex v0.4.3
+14:07:53 #15 143.0    Compiling percent-encoding v2.3.2
+14:07:53 #15 143.1    Compiling byteorder v1.5.0
+14:07:53 #15 143.2    Compiling form_urlencoded v1.2.2
+14:07:53 #15 143.2    Compiling hyper v1.11.1
+14:07:55 #15 145.1    Compiling rand_core v0.6.4
+14:07:57 #15 146.7    Compiling idna v1.1.0
+14:08:26 #15 176.3    Compiling tokio-stream v0.1.19
+14:08:37 #15 186.5    Compiling codegen v0.3.0
+14:08:37 #15 186.7    Compiling async-trait v0.1.92
+14:08:37 #15 187.1    Compiling cpufeatures v0.2.17
+14:08:37 #15 187.1    Compiling build-rs v0.3.5
+14:08:37 #15 187.2    Compiling rustls v0.23.45
+14:08:37 #15 187.3    Compiling futures-task v0.3.34
+14:08:37 #15 187.3    Compiling slab v0.4.12
+14:08:37 #15 187.3    Compiling tinyvec v1.13.3
+14:08:37 #15 187.4    Compiling crc-catalog v2.5.0
+14:08:38 #15 187.6    Compiling parking v2.2.1
+14:08:38 #15 187.6    Compiling event-listener v5.4.2
+14:08:39 #15 188.9    Compiling crc v3.4.0
+14:08:39 #15 188.9    Compiling unicode-normalization v0.1.25
+14:08:39 #15 189.1    Compiling miden-node-proto-build v0.18.3 (https://github.com/0xMiden/node?rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053#cb483a65)
+14:08:41 #15 191.0    Compiling sha2 v0.10.9
+14:09:02 #15 212.3    Compiling url v2.5.8
+14:09:03 #15 212.6    Compiling rand_chacha v0.3.1
+14:09:03 #15 212.7    Compiling hyper-util v0.1.20
+14:09:04 #15 214.0    Compiling rustls-webpki v0.103.16
+14:09:05 #15 214.9    Compiling futures-intrusive v0.5.0
+14:09:05 #15 215.1    Compiling http-body-util v0.1.5
+14:09:05 #15 215.2    Compiling hmac v0.12.1
+14:09:05 #15 215.2    Compiling tonic-build v0.14.6
+14:09:05 #15 215.5    Compiling hashlink v0.10.0
+14:09:06 #15 215.7    Compiling crossbeam-queue v0.3.14
+14:09:06 #15 215.8    Compiling unicode-properties v0.1.4
+14:09:06 #15 216.0    Compiling unicode-bidi v0.3.18
+14:09:06 #15 216.1    Compiling base64 v0.22.1
+14:09:06 #15 216.2    Compiling uuid v1.26.1
+14:09:06 #15 216.3    Compiling sqlx-core v0.8.6
+14:09:07 #15 217.5    Compiling stringprep v0.1.5
+14:09:17 #15 226.7    Compiling tonic-prost-build v0.14.6
+14:09:18 #15 227.9    Compiling hkdf v0.12.4
+14:09:25 #15 234.6    Compiling rand v0.8.8
+14:09:26 #15 235.8    Compiling uint v0.10.1
+14:09:26 #15 235.8    Compiling tower v0.5.3
+14:09:26 #15 235.9    Compiling futures-channel v0.3.34
+14:09:26 #15 235.9    Compiling md-5 v0.10.6
+14:09:26 #15 236.0    Compiling miden-standards v1.0.0-rc.1 (/src/deps/protocol/crates/miden-standards)
+14:09:27 #15 237.2    Compiling atoi v2.0.0
+14:09:27 #15 237.3    Compiling pin-project-internal v1.1.13
+14:09:28 #15 238.0    Compiling rustversion v1.0.23
+14:09:28 #15 238.1    Compiling home v0.5.12
+14:09:28 #15 238.2    Compiling whoami v1.6.1
+14:09:28 #15 238.2    Compiling openssl-probe v0.2.1
+14:09:28 #15 238.3    Compiling sha1_smol v1.0.1
+14:09:28 #15 238.4    Compiling dotenvy v0.15.7
+14:09:29 #15 238.5    Compiling sqlx-postgres v0.8.6
+14:09:31 #15 240.9    Compiling rustls-native-certs v0.8.4
+14:09:32 #15 241.5    Compiling pin-project v1.1.13
+14:09:35 #15 244.6    Compiling primitive-types v0.14.0
+14:09:37 #15 247.4    Compiling tokio-rustls v0.26.5
+14:09:38 #15 247.7    Compiling hyper-timeout v0.5.2
+14:09:38 #15 247.8    Compiling futures-executor v0.3.34
+14:09:38 #15 248.3    Compiling protobuf v2.28.0
+14:09:39 #15 248.9    Compiling thiserror v1.0.69
+14:09:40 #15 249.8    Compiling chrono v0.4.45
+14:09:44 #15 253.8    Compiling futures v0.3.34
+14:09:44 #15 253.9    Compiling tonic v0.14.6
+14:10:01 #15 271.0    Compiling miden-client-grpc v0.18.2 (https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6)
+14:10:03 #15 273.5    Compiling sqlx-macros-core v0.8.6
+14:10:04 #15 274.2    Compiling thiserror-impl v1.0.69
+14:10:05 #15 274.7    Compiling prometheus v0.13.4
+14:10:06 #15 275.8    Compiling mime v0.3.17
+14:10:07 #15 277.3    Compiling anstream v1.0.0
+14:10:07 #15 277.4    Compiling serde_urlencoded v0.7.1
+14:10:08 #15 277.5    Compiling axum-core v0.4.5
+14:10:12 #15 281.9    Compiling sqlx-macros v0.8.6
+14:10:13 #15 282.8    Compiling miden-client-core v0.18.2 (https://github.com/0xMiden/miden-client?rev=706173c6c4d025c3deafdd59738db417b5c8c9f8#706173c6)
+14:10:17 #15 287.3    Compiling tonic-prost v0.14.6
+14:10:18 #15 288.4    Compiling serde_path_to_error v0.1.20
+14:10:19 #15 288.5    Compiling matchit v0.7.3
+14:10:19 #15 288.7    Compiling axum v0.7.9
+14:10:26 #15 296.5    Compiling sqlx v0.8.6
+14:10:33 #15 303.3    Compiling midenscan-indexer v0.14.1 (/src)
+14:10:46 #15 315.5     Finished `release` profile [optimized] target(s) in 5m 15s
+14:10:46 #15 DONE 315.7s
+14:10:46 
+14:10:46 #16 [stage-1 2/4] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+14:10:46 #16 CACHED
+14:10:46 
+14:10:46 #17 [stage-1 3/4] COPY --from=build /usr/local/bin/midenscan-indexer /usr/local/bin/
+14:10:46 #17 DONE 0.1s
+14:10:46 
+14:10:46 #18 [stage-1 4/4] COPY --from=build /src/LICENSE /usr/share/doc/midenscan-indexer/copyright
+14:10:46 #18 DONE 0.0s
+14:10:46 
+14:10:46 #19 exporting to image
+14:10:46 #19 exporting layers
+14:10:47 #19 exporting layers 0.8s done
+14:10:47 #19 exporting manifest sha256:b0bfcea2dbaf422f2e68cf20bcb10200dbd94849e9104554094de1ef95b812aa done
+14:10:47 #19 exporting config sha256:aba4f05e806ec75b7db82234d9073221e40d7b0a531c78ee653deedf2a2d8ae7 done
+14:10:47 #19 exporting attestation manifest sha256:f550c9e45a8c8836bfdaec675a59f2ae08366cb9d1cc9a8a614fd91c404d8708 done
+14:10:47 #19 exporting manifest list sha256:c2578315d77de922a5f9a1695fc011cf8d323cea4005d425dc59bca8ebb7e4ca done
+14:10:47 #19 naming to docker.io/library/lift-credit-v2-ccb-midenscan-indexer:latest done
+14:10:47 #19 unpacking to docker.io/library/lift-credit-v2-ccb-midenscan-indexer:latest 0.1s done
+14:10:47 #19 DONE 0.9s
+14:10:47 
+14:10:47 #20 resolving provenance for metadata file
+14:10:47 #20 DONE 0.0s
+14:10:47  Image lift-credit-v2-ccb-midenscan-indexer Built 
+14:10:47  Volume lift-credit-v2-ccb_explorer-data Creating 
+14:10:47  Volume lift-credit-v2-ccb_explorer-data Created 
+14:10:47  Container lift-credit-v2-ccb-validator-1-1 Running 
+14:10:47  Container lift-credit-v2-ccb-tx-prover-1 Running 
+14:10:47  Container lift-credit-v2-ccb-sequencer-1 Running 
+14:10:47  Container lift-credit-v2-ccb-ntx-builder-1 Running 
+14:10:47  Container lift-credit-v2-ccb-validator-3-1 Running 
+14:10:47  Container lift-credit-v2-ccb-otel-collector-1 Running 
+14:10:47  Container lift-credit-v2-ccb-validator-2-1 Running 
+14:10:47  Container lift-credit-v2-ccb-explorer-database-1 Creating 
+14:10:47  Container lift-credit-v2-ccb-explorer-database-1 Created 
+14:10:47  Container lift-credit-v2-ccb-explorer-migration-1 Creating 
+14:10:47  Container lift-credit-v2-ccb-explorer-migration-1 Created 
+14:10:47  Container lift-credit-v2-ccb-explorer-indexer-1 Creating 
+14:10:47  Container lift-credit-v2-ccb-explorer-backend-1 Creating 
+14:10:47  Container lift-credit-v2-ccb-explorer-indexer-1 Created 
+14:10:47  Container lift-credit-v2-ccb-explorer-backend-1 Created 
+14:10:47  Container lift-credit-v2-ccb-explorer-frontend-1 Creating 
+14:10:47  Container lift-credit-v2-ccb-explorer-frontend-1 Created 
+14:10:47  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Starting 
+14:10:47  Container lift-credit-v2-ccb-explorer-database-1 Starting 
+14:10:47  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Started 
+14:10:47  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+14:10:47  Container lift-credit-v2-ccb-explorer-database-1 Started 
+14:10:47  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-genesis-1 Starting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-genesis-1 Started 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Starting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Started 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:10:48  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-node-1 Starting 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-node-1 Started 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:10:49  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:10:50  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:10:50  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:10:50  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Starting 
+14:10:50  Container lift-credit-v2-ccb-deploy-fee-collector-1 Starting 
+14:10:50  Container lift-credit-v2-ccb-deploy-fee-collector-1 Started 
+14:10:50  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+14:10:50  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Started 
+14:10:50  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+14:10:50  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+14:10:50  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+14:10:51  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+14:10:51  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+14:10:53  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Starting 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Started 
+14:10:53  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:10:53  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:10:53  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:10:53  Container lift-credit-v2-ccb-explorer-indexer-1 Starting 
+14:10:53  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:10:53  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:10:53  Container lift-credit-v2-ccb-explorer-backend-1 Starting 
+14:10:53  Container lift-credit-v2-ccb-explorer-backend-1 Started 
+14:10:53  Container lift-credit-v2-ccb-explorer-frontend-1 Starting 
+14:10:53  Container lift-credit-v2-ccb-explorer-indexer-1 Started 
+14:10:54  Container lift-credit-v2-ccb-explorer-frontend-1 Started 
+14:10:54  Container lift-credit-v2-ccb-validator-3-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-otel-collector-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-tx-prover-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-frontend-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-ntx-builder-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-backend-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-validator-1-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-validator-2-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-indexer-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+14:10:54  Container lift-credit-v2-ccb-explorer-indexer-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-tx-prover-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-validator-3-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-validator-2-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-otel-collector-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-ntx-builder-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-explorer-frontend-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-validator-1-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+14:10:54  Container lift-credit-v2-ccb-explorer-backend-1 Healthy 
+14:10:54  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+14:10:54  Image caddy:2.11.4-alpine Pulling 
+14:10:56  4f4fb700ef54 Pulling fs layer 0B
+14:10:56  3aeb8ad86aa4 Pulling fs layer 0B
+14:10:56  4b7f9d8aea54 Pulling fs layer 0B
+14:10:56  ace1621be7ff Pulling fs layer 0B
+14:10:56  aa6c010e613e Pulling fs layer 0B
+14:10:57  ace1621be7ff Downloading 1.049MB
+14:10:57  ace1621be7ff Downloading 1.049MB
+14:10:57  ace1621be7ff Downloading 2.097MB
+14:10:57  3aeb8ad86aa4 Download complete 0B
+14:10:57  ace1621be7ff Downloading 2.097MB
+14:10:57  4f4fb700ef54 Download complete 0B
+14:10:57  ace1621be7ff Downloading 3.146MB
+14:10:57  ace1621be7ff Download complete 0B
+14:10:57  ace1621be7ff Extracting 1B
+14:10:57  aa6c010e613e Downloading 1.049MB
+14:10:57  ace1621be7ff Extracting 1B
+14:10:57  4b7f9d8aea54 Downloading 1.049MB
+14:10:57  aa6c010e613e Downloading 1.049MB
+14:10:57  ace1621be7ff Extracting 1B
+14:10:58  4b7f9d8aea54 Downloading 1.049MB
+14:10:58  aa6c010e613e Downloading 1.049MB
+14:10:58  ace1621be7ff Extracting 1B
+14:10:58  4b7f9d8aea54 Downloading 1.049MB
+14:10:58  aa6c010e613e Downloading 2.097MB
+14:10:58  ace1621be7ff Extracting 1B
+14:10:58  4b7f9d8aea54 Downloading 2.097MB
+14:10:58  aa6c010e613e Downloading 2.097MB
+14:10:58  ace1621be7ff Pull complete 0B
+14:10:58  6170f6d55e00 Downloading 18.61kB
+14:10:58  4b7f9d8aea54 Downloading 2.097MB
+14:10:58  aa6c010e613e Downloading 3.146MB
+14:10:58  4b7f9d8aea54 Download complete 0B
+14:10:58  aa6c010e613e Downloading 3.146MB
+14:10:58  6170f6d55e00 Download complete 0B
+14:10:58  4b7f9d8aea54 Extracting 1B
+14:10:58  aa6c010e613e Downloading 4.194MB
+14:10:58  86a8cc7a2396 Download complete 0B
+14:10:58  3aeb8ad86aa4 Pull complete 0B
+14:10:58  4b7f9d8aea54 Pull complete 0B
+14:10:58  aa6c010e613e Downloading 5.243MB
+14:10:58  aa6c010e613e Downloading 5.243MB
+14:10:58  aa6c010e613e Downloading 6.291MB
+14:10:58  aa6c010e613e Downloading 7.34MB
+14:10:59  aa6c010e613e Downloading 8.389MB
+14:10:59  aa6c010e613e Downloading 9.437MB
+14:10:59  aa6c010e613e Downloading 10.49MB
+14:10:59  aa6c010e613e Downloading 10.49MB
+14:10:59  aa6c010e613e Downloading 11.53MB
+14:10:59  aa6c010e613e Downloading 12.58MB
+14:10:59  aa6c010e613e Downloading 13.63MB
+14:10:59  aa6c010e613e Downloading 14.68MB
+14:10:59  aa6c010e613e Downloading 14.68MB
+14:10:59  aa6c010e613e Download complete 0B
+14:10:59  aa6c010e613e Extracting 1B
+14:11:00  4f4fb700ef54 Pull complete 0B
+14:11:00  aa6c010e613e Pull complete 0B
+14:11:00  Image caddy:2.11.4-alpine Pulled 
+14:11:00  Container lift-credit-v2-ccb-router-1 Creating 
+14:11:00  Container lift-credit-v2-ccb-router-1 Created 
+14:11:00  Container lift-credit-v2-ccb-router-1 Starting 
+14:11:00  Container lift-credit-v2-ccb-router-1 Started 
+14:11:00  Container lift-credit-v2-ccb-router-1 Waiting 
+14:11:00  Container lift-credit-v2-ccb-router-1 Healthy 
+14:11:01  Image lift-credit-v2-ccb-credit-role Building 
+14:11:01  Image lift-credit-v2-ccb-credit-desk Building 
+14:11:01 #1 [internal] load local bake definitions
+14:11:01 #1 reading from stdin 1.20kB done
+14:11:01 #1 DONE 0.0s
+14:11:01 
+14:11:01 #2 [credit-originator internal] load build definition from Dockerfile.roles
+14:11:01 #2 transferring dockerfile: 7.20kB done
+14:11:01 #2 DONE 0.0s
+14:11:01 
+14:11:01 #3 [credit-originator-web internal] load build definition from Dockerfile
+14:11:01 #3 transferring dockerfile: 1.15kB done
+14:11:01 #3 DONE 0.0s
+14:11:01 
+14:11:01 #4 [credit-originator-web internal] load metadata for docker.io/library/node:22-bookworm-slim
+14:11:02 #4 ...
+14:11:02 
+14:11:02 #5 [credit-originator internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+14:11:02 #5 DONE 0.7s
+14:11:02 
+14:11:02 #6 [credit-originator internal] load metadata for docker.io/library/debian:bookworm-slim
+14:11:02 #6 DONE 0.7s
+14:11:02 
+14:11:02 #7 [credit-originator internal] load .dockerignore
+14:11:02 #7 transferring context: 453B done
+14:11:02 #7 DONE 0.0s
+14:11:02 
+14:11:02 #8 [credit-originator internal] preparing inline document
+14:11:02 #8 DONE 0.0s
+14:11:02 
+14:11:02 #9 [credit-originator runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+14:11:02 #9 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+14:11:02 #9 DONE 0.0s
+14:11:02 
+14:11:02 #10 [credit-originator build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+14:11:02 #10 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c 0.0s done
+14:11:02 #10 DONE 0.0s
+14:11:02 
+14:11:02 #11 [credit-originator internal] load build context
+14:11:02 #11 transferring context: 1.83MB 0.1s done
+14:11:02 #11 DONE 0.1s
+14:11:02 
+14:11:02 #12 [credit-originator build  2/10] WORKDIR /src
+14:11:02 #12 CACHED
+14:11:02 
+14:11:02 #13 [credit-originator build  3/10] COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+14:11:02 #13 CACHED
+14:11:02 
+14:11:02 #14 [credit-originator build  4/10] COPY deps/protocol ./deps/protocol
+14:11:02 #14 CACHED
+14:11:02 
+14:11:02 #15 [credit-originator build  8/10] COPY crates ./crates
+14:11:02 #15 CACHED
+14:11:02 
+14:11:02 #16 [credit-originator build  9/10] COPY verification/atomic-ccb ./verification/atomic-ccb
+14:11:02 #16 CACHED
+14:11:02 
+14:11:02 #17 [credit-originator build  5/10] COPY deps/client-credit.patch ./deps/client-credit.patch
+14:11:02 #17 CACHED
+14:11:02 
+14:11:02 #18 [credit-originator build 10/10] COPY --chmod=0755 <<EOF /usr/local/bin/build-bins
+14:11:02 #18 CACHED
+14:11:02 
+14:11:02 #19 [credit-originator build  6/10] COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh
+14:11:02 #19 CACHED
+14:11:02 
+14:11:02 #20 [credit-originator build  7/10] RUN ./scripts/prepare-credit-sdk.sh
+14:11:02 #20 CACHED
+14:11:02 
+14:11:02 #21 [credit-originator runtime 2/2] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+14:11:02 #21 CACHED
+14:11:02 
+14:11:02 #22 [credit-originator build-credit 1/1] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
+14:11:02 #22 CACHED
+14:11:02 
+14:11:02 #23 [credit-originator credit-role 1/2] RUN set -e; uid=11011;     for role in originator creditor investor borrower authority holder recovery pool; do       install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role";       install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role";       install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role";       uid=$((uid + 1));     done;     install -d -m 0700 -o 10001 -g 11010 /var/lib/lift/credit-provision
+14:11:02 #23 DONE 0.2s
+14:11:02 
+14:11:02 #4 [credit-originator-web internal] load metadata for docker.io/library/node:22-bookworm-slim
+14:11:02 #4 ...
+14:11:03 
+14:11:03 #24 [credit-originator credit-role 2/2] COPY --from=build-credit /out/bin/drex-credit-role /usr/local/bin/drex-credit-role
+14:11:03 #24 DONE 0.1s
+14:11:03 
+14:11:03 #4 [credit-originator-web internal] load metadata for docker.io/library/node:22-bookworm-slim
+14:11:03 #4 DONE 1.3s
+14:11:03 
+14:11:03 #25 [credit-originator-web internal] load .dockerignore
+14:11:03 #25 transferring context: 85B done
+14:11:03 #25 DONE 0.0s
+14:11:03 
+14:11:03 #26 [credit-originator-web internal] load build context
+14:11:03 #26 transferring context: 480.41kB done
+14:11:03 #26 DONE 0.0s
+14:11:03 
+14:11:03 #27 [credit-originator-web build  1/15] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+14:11:03 #27 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+14:11:03 #27 sha256:faf997e8764165e91df00dd294a3a056fd7dd1e99a71a17cd264c622dab2bdae 447B / 447B 0.1s done
+14:11:03 #27 sha256:f7dee4f7bf1de3fa78e23cc90da4eb353954e913860c176711a700f55d2999e9 0B / 1.71MB 0.3s
+14:11:03 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 0B / 50.04MB 0.2s
+14:11:03 #27 sha256:be72b960c918cf1ac396fcfc549e5cf2923ad57c5c866aaefd2e0b952dc9b817 0B / 3.31kB 0.2s
+14:11:03 #27 sha256:f7dee4f7bf1de3fa78e23cc90da4eb353954e913860c176711a700f55d2999e9 1.71MB / 1.71MB 0.5s done
+14:11:03 #27 sha256:be72b960c918cf1ac396fcfc549e5cf2923ad57c5c866aaefd2e0b952dc9b817 3.31kB / 3.31kB 0.6s done
+14:11:03 #27 extracting sha256:be72b960c918cf1ac396fcfc549e5cf2923ad57c5c866aaefd2e0b952dc9b817 0.0s done
+14:11:03 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 4.19MB / 50.04MB 0.9s
+14:11:04 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 7.34MB / 50.04MB 1.2s
+14:11:04 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 10.49MB / 50.04MB 1.5s
+14:11:04 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 13.63MB / 50.04MB 1.8s
+14:11:05 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 18.87MB / 50.04MB 2.3s
+14:11:05 #27 ...
+14:11:05 
+14:11:05 #28 [credit-originator] exporting to image
+14:11:05 #28 exporting layers 2.1s done
+14:11:05 #28 exporting manifest sha256:779332bfc3bec0e98e63577cbb70e92558958547b92d472d9610fb20455167cc done
+14:11:05 #28 exporting config sha256:76fe40a7960b63cf8bacf1dbfbc0e2d3b479879920bfbcd46b31b88b7b4e3ec9 done
+14:11:05 #28 exporting attestation manifest sha256:1541e7acb839cc9cbd8d97e8287bd8e4f190c494c38bf869300ef9ed0113da8a done
+14:11:05 #28 exporting manifest list sha256:f6c7f145590dda8654cfdb354fa86c31c67842ad27b334fae206b5af667fae65 done
+14:11:05 #28 naming to docker.io/library/lift-credit-v2-ccb-credit-role:latest done
+14:11:05 #28 unpacking to docker.io/library/lift-credit-v2-ccb-credit-role:latest 0.3s done
+14:11:05 #28 DONE 2.4s
+14:11:05 
+14:11:05 #29 [credit-originator] resolving provenance for metadata file
+14:11:05 #29 DONE 0.0s
+14:11:05 
+14:11:05 #27 [credit-originator-web build  1/15] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+14:11:05 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 23.07MB / 50.04MB 2.7s
+14:11:06 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 27.26MB / 50.04MB 3.2s
+14:11:06 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 30.41MB / 50.04MB 3.6s
+14:11:06 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 33.55MB / 50.04MB 3.9s
+14:11:07 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 36.70MB / 50.04MB 4.2s
+14:11:07 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 40.89MB / 50.04MB 4.7s
+14:11:08 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 44.04MB / 50.04MB 5.1s
+14:11:08 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 47.19MB / 50.04MB 5.4s
+14:11:09 #27 sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 50.04MB / 50.04MB 5.8s done
+14:11:09 #27 extracting sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c
+14:11:09 #27 extracting sha256:534dd0450f15e7eb1c8dfc48730a1aa540b39885cdd3deeef429bef6b3d2975c 0.6s done
+14:11:09 #27 DONE 6.5s
+14:11:09 
+14:11:09 #27 [credit-originator-web build  1/15] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+14:11:09 #27 extracting sha256:f7dee4f7bf1de3fa78e23cc90da4eb353954e913860c176711a700f55d2999e9 0.0s done
+14:11:09 #27 extracting sha256:faf997e8764165e91df00dd294a3a056fd7dd1e99a71a17cd264c622dab2bdae 0.0s done
+14:11:09 #27 DONE 6.5s
+14:11:09 
+14:11:09 #30 [credit-originator-web build  2/15] WORKDIR /web
+14:11:09 #30 DONE 0.2s
+14:11:09 
+14:11:09 #31 [credit-originator-web build  3/15] COPY package*.json ./
+14:11:09 #31 DONE 0.0s
+14:11:09 
+14:11:09 #32 [credit-originator-web build  4/15] COPY ui/package.json ./ui/
+14:11:09 #32 DONE 0.0s
+14:11:09 
+14:11:09 #33 [credit-originator-web build  5/15] COPY apps/scd/package.json ./apps/scd/
+14:11:09 #33 DONE 0.0s
+14:11:09 
+14:11:09 #34 [credit-originator-web build  6/15] COPY apps/fidc/package.json ./apps/fidc/
+14:11:09 #34 DONE 0.0s
+14:11:09 
+14:11:09 #35 [credit-originator-web build  7/15] COPY apps/debtor/package.json ./apps/debtor/
+14:11:09 #35 DONE 0.0s
+14:11:09 
+14:11:09 #36 [credit-originator-web build  8/15] COPY apps/ccb-issuer/package.json ./apps/ccb-issuer/
+14:11:10 #36 DONE 0.0s
+14:11:10 
+14:11:10 #37 [credit-originator-web build  9/15] COPY apps/brl-issuer/package.json ./apps/brl-issuer/
+14:11:10 #37 DONE 0.0s
+14:11:10 
+14:11:10 #38 [credit-originator-web build 10/15] COPY apps/credit/package.json ./apps/credit/
+14:11:10 #38 DONE 0.0s
+14:11:10 
+14:11:10 #39 [credit-originator-web build 11/15] RUN npm ci --no-audit --no-fund
+14:11:36 #39 27.13 
+14:11:36 #39 27.13 added 38 packages in 27s
+14:11:37 #39 27.13 npm notice
+14:11:37 #39 27.13 npm notice New major version of npm available! 10.9.9 -> 12.2.3
+14:11:37 #39 27.13 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+14:11:37 #39 27.13 npm notice To update run: npm install -g npm@12.2.3
+14:11:37 #39 27.13 npm notice
+14:11:37 #39 DONE 27.5s
+14:11:37 
+14:11:37 #40 [credit-originator-web build 12/15] COPY ui ./ui
+14:11:37 #40 DONE 0.1s
+14:11:37 
+14:11:37 #41 [credit-originator-web build 13/15] COPY apps/credit ./apps/credit
+14:11:37 #41 DONE 0.0s
+14:11:37 
+14:11:37 #42 [credit-originator-web build 14/15] COPY docker.next.config.mjs ./apps/credit/next.config.mjs
+14:11:37 #42 DONE 0.0s
+14:11:37 
+14:11:37 #43 [credit-originator-web build 15/15] RUN npm run build --workspace="@lift/credit"
+14:11:37 #43 0.193 
+14:11:37 #43 0.193 > build
+14:11:37 #43 0.193 > next build
+14:11:37 #43 0.193 
+14:11:37 #43 0.385 ▲ Next.js 16.4.6 (Turbopack)
+14:11:38 #43 0.396 ✓ Running next.config.mjs took 10ms
+14:11:38 #43 0.419 
+14:11:38 #43 0.431   Creating an optimized production build ...
+14:11:40 #43 2.658 ✓ Compiled successfully in 2.2s
+14:11:40 #43 2.661   Running TypeScript ...
+14:11:40 #43 2.663   Finished TypeScript in 1ms ...
+14:11:40 #43 2.664   Collecting page data using 3 workers ...
+14:11:40 #43 3.469   Generating static pages using 3 workers (0/2) ...
+14:11:41 #43 3.534 ✓ Generating static pages using 3 workers (2/2) in 65ms
+14:11:41 #43 3.537 Turbopack build encountered 1 warning:
+14:11:41 #43 3.537 ./ui/seat.js:36:30
+14:11:41 #43 3.537 Warning: Dynamic filesystem access causes tracing of the whole project
+14:11:41 #43 3.537   [90m34 |[0m   [36mif[0m (![33mFILE[0m) [36mreturn[0m fresh;
+14:11:41 #43 3.537   [90m35 |[0m   [36mtry[0m {
+14:11:41 #43 3.537 [33m[1m>[0m [90m36 |[0m     [36mconst[0m saved = [33mJSON[0m.parse(readFileSync([33mFILE[0m, [32m"utf8"[0m));
+14:11:41 #43 3.537   [90m   |[0m                              [33m[1m^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+14:11:41 #43 3.537   [90m37 |[0m     [36mreturn[0m { seats: saved.seats ?? {}, failures: [] };
+14:11:41 #43 3.537   [90m38 |[0m   } [36mcatch[0m {
+14:11:41 #43 3.537   [90m39 |[0m     [90m// no file yet: nobody has signed in since the volume was created[0m
+14:11:41 #43 3.537 
+14:11:41 #43 3.537 Static analysis determined that this filesystem access causes the whole project to be traced and included in the output.
+14:11:41 #43 3.537 This is usually unintentional and leads to all source files (including the public folder) to be deployed as part of the server code.
+14:11:41 #43 3.537 This can slow down deployments or lead to failures when size limits are exceeded.
+14:11:41 #43 3.537 To resolve this, you can
+14:11:41 #43 3.537 - make sure the path is statically scoped to some subfolder, for example path.join(process.cwd(), 'data', bar), or
+14:11:41 #43 3.537 - only use them in development, or
+14:11:41 #43 3.537 - opt out by adding an ignore comment to the highlighted call: fs.readFileSync(/*turbopackIgnore: true*/ ...), or
+14:11:41 #43 3.537 - remove them.
+14:11:41 #43 3.537 
+14:11:41 #43 3.537 Import trace:
+14:11:41 #43 3.537   Server Component:
+14:11:41 #43 3.537     ./ui/seat.js
+14:11:41 #43 3.537     ./ui/credit.jsx
+14:11:41 #43 3.537     ./apps/credit/app/[desk]/page.jsx
+14:11:41 #43 3.537 
+14:11:41 #43 3.537 
+14:11:41 #43 3.537   Finalizing page optimization ...
+14:11:41 #43 3.643 
+14:11:41 #43 3.645 Route (app)
+14:11:41 #43 3.645 ┌ ƒ /
+14:11:41 #43 3.645 ├ ○ /_not-found
+14:11:41 #43 3.645 └ ƒ /[desk]
+14:11:41 #43 3.645 
+14:11:41 #43 3.645 
+14:11:41 #43 3.645 ○  (Static)   prerendered as static content
+14:11:41 #43 3.645 ƒ  (Dynamic)  server-rendered on demand
+14:11:41 #43 3.645 
+14:11:41 #43 DONE 3.7s
+14:11:41 
+14:11:41 #44 [credit-originator-web stage-1 3/6] COPY --from=build /web/apps/credit/.next/standalone ./
+14:11:41 #44 DONE 0.2s
+14:11:41 
+14:11:41 #45 [credit-originator-web stage-1 4/6] COPY --from=build /web/apps/credit/.next/static ./apps/credit/.next/static
+14:11:41 #45 DONE 0.0s
+14:11:41 
+14:11:41 #46 [credit-originator-web stage-1 5/6] WORKDIR /web/apps/credit
+14:11:41 #46 DONE 0.0s
+14:11:41 
+14:11:41 #47 [credit-originator-web stage-1 6/6] RUN install -d -o node -g node -m 0700 /run/credit-seat
+14:11:41 #47 DONE 0.1s
+14:11:41 
+14:11:41 #48 [credit-originator-web] exporting to image
+14:11:41 #48 exporting layers
+14:11:43 #48 exporting layers 1.3s done
+14:11:43 #48 exporting manifest sha256:d2f100c55df78badd36cd7905bd14259cb98c94f7620eed279a985f34fd78098 done
+14:11:43 #48 exporting config sha256:9209884fd8ef200522c9980133c989ef56150905c1507f6feb9e8d8a9fb81a13 done
+14:11:43 #48 exporting attestation manifest sha256:e1de5fdb3dec38bdeb2fe46d2956c9f13c8d0aaa9bfe1f5bff64c066d99113af done
+14:11:43 #48 exporting manifest list sha256:884d1d61c64637970b4ff39716046a4d7c12ead1704be365f67bb507df213498 done
+14:11:43 #48 naming to docker.io/library/lift-credit-v2-ccb-credit-desk:latest done
+14:11:43 #48 unpacking to docker.io/library/lift-credit-v2-ccb-credit-desk:latest
+14:11:43 #48 unpacking to docker.io/library/lift-credit-v2-ccb-credit-desk:latest 0.4s done
+14:11:43 #48 DONE 1.7s
+14:11:43 
+14:11:43 #49 [credit-originator-web] resolving provenance for metadata file
+14:11:43 #49 DONE 0.0s
+14:11:43  Image lift-credit-v2-ccb-credit-role Built 
+14:11:43  Image lift-credit-v2-ccb-credit-desk Built 
+14:11:43  Volume lift-credit-v2-ccb_credit-borrower-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-borrower-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-recovery-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-recovery-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-authority-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-authority-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-investor-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-investor-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-creditor-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-creditor-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-originator-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-originator-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-holder-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-holder-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-authority-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-authority-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-originator-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-originator-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-investor-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-investor-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-holder-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-holder-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-borrower-state Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-borrower-state Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-recovery-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-recovery-enrollment Created 
+14:11:43  Volume lift-credit-v2-ccb_credit-creditor-enrollment Creating 
+14:11:43  Volume lift-credit-v2-ccb_credit-creditor-enrollment Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Creating 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Created 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Starting 
+14:11:43  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Starting 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Started 
+14:11:44  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Started 
+14:11:44  Volume lift-credit-v2-ccb_credit-pool-enrollment Creating 
+14:11:44  Volume lift-credit-v2-ccb_credit-pool-enrollment Created 
+14:11:44  Volume lift-credit-v2-ccb_credit-provision-state Creating 
+14:11:44  Volume lift-credit-v2-ccb_credit-provision-state Created 
+14:11:44  Container lift-credit-v2-ccb-credit-provision-run-211328d90226 Creating 
+14:11:44  Container lift-credit-v2-ccb-credit-provision-run-211328d90226 Created 
+14:11:56 01-fund-wallets  tx 0xdcc16e19923c640053229f12e4b42f078f631b6a21e6f13a04f7b872d3709058  block 761
+14:13:33 funded and enrolled 7 roles
+14:13:33 account  pool  0x531159160d85b8510a3a87be1ba79b
+14:13:33 0x6da0d062dcd698d11f1d416f89b780-0x379d82cbbdda1f04bfd8c1ed7123e165ad6531c4556d2327c34a9e570339d335-fund-pool  proving 0x58d011df71e4fb5a4fb44d08c390ed0541d195535b532d56df563c373d99cc0e
+14:13:46 0x6da0d062dcd698d11f1d416f89b780-0x379d82cbbdda1f04bfd8c1ed7123e165ad6531c4556d2327c34a9e570339d335-fund-pool  0x58d011df71e4fb5a4fb44d08c390ed0541d195535b532d56df563c373d99cc0e  block 798
+14:13:47 0x531159160d85b8510a3a87be1ba79b-0x379d82cbbdda1f04bfd8c1ed7123e165ad6531c4556d2327c34a9e570339d335-deploy-pool  proving 0x97910c6a0104ee32ee311fae6e2f0e24265c4d7d1bf44963574926346537911e
+14:13:59 0x531159160d85b8510a3a87be1ba79b-0x379d82cbbdda1f04bfd8c1ed7123e165ad6531c4556d2327c34a9e570339d335-deploy-pool  0x97910c6a0104ee32ee311fae6e2f0e24265c4d7d1bf44963574926346537911e  block 802
+14:13:59 the lending pool is 0x531159160d85b8510a3a87be1ba79b
+14:15:33  Network lift-credit-v2-ccb_credit-desk-pool Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-pool Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-authority Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-authority Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-borrower Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-borrower Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-creditor Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-creditor Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-investor Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-investor Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-recovery Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-recovery Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-originator Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-originator Created 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-holder Creating 
+14:15:33  Network lift-credit-v2-ccb_credit-desk-holder Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-pool-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-pool-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-pool-state Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-pool-state Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-authority-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-authority-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-creditor-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-creditor-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-holder-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-holder-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-investor-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-investor-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-recovery-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-recovery-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-borrower-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-borrower-token Created 
+14:15:33  Volume lift-credit-v2-ccb_credit-originator-token Creating 
+14:15:33  Volume lift-credit-v2-ccb_credit-originator-token Created 
+14:15:33  Container lift-credit-v2-ccb-credit-recovery-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-authority-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-creditor-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-borrower-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-investor-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-pool-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-originator-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-holder-1 Creating 
+14:15:33  Container lift-credit-v2-ccb-credit-pool-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-recovery-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-creditor-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-investor-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-borrower-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-authority-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-originator-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-holder-1 Created 
+14:15:33  Container lift-credit-v2-ccb-credit-recovery-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-originator-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-borrower-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-pool-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-investor-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-creditor-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-holder-1 Starting 
+14:15:33  Container lift-credit-v2-ccb-credit-authority-1 Starting 
+14:15:34  Container lift-credit-v2-ccb-credit-originator-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-recovery-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-holder-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-borrower-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-creditor-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-authority-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-pool-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-investor-1 Started 
+14:15:34  Container lift-credit-v2-ccb-credit-originator-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-creditor-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-holder-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-investor-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-recovery-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-authority-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-pool-1 Waiting 
+14:15:34  Container lift-credit-v2-ccb-credit-borrower-1 Waiting 
+14:15:39  Container lift-credit-v2-ccb-credit-holder-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-borrower-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-recovery-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-originator-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-authority-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-pool-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-creditor-1 Healthy 
+14:15:39  Container lift-credit-v2-ccb-credit-investor-1 Healthy 
+14:15:40  Container lift-credit-v2-ccb-credit-recovery-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-holder-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-authority-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-creditor-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-borrower-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-originator-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-investor-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-pool-web-1 Creating 
+14:15:40  Container lift-credit-v2-ccb-credit-holder-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-authority-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-pool-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-investor-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-borrower-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-creditor-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-originator-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-recovery-web-1 Created 
+14:15:40  Container lift-credit-v2-ccb-credit-creditor-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-recovery-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-authority-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-holder-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-investor-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-pool-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-originator-web-1 Starting 
+14:15:40  Container lift-credit-v2-ccb-credit-borrower-web-1 Starting 
+14:15:41  Container lift-credit-v2-ccb-credit-borrower-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-authority-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-originator-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-pool-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-recovery-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-creditor-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-investor-web-1 Started 
+14:15:41  Container lift-credit-v2-ccb-credit-holder-web-1 Started 
+14:15:41 NAME                                     IMAGE                            COMMAND                   SERVICE             CREATED         STATUS                   PORTS
+14:15:41 lift-credit-v2-ccb-credit-authority-1    lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-authority    8 seconds ago   Up 7 seconds (healthy)   
+14:15:41 lift-credit-v2-ccb-credit-borrower-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-borrower     8 seconds ago   Up 7 seconds (healthy)   
+14:15:41 lift-credit-v2-ccb-credit-creditor-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-creditor     8 seconds ago   Up 7 seconds (healthy)   
+14:15:42 lift-credit-v2-ccb-credit-holder-1       lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-holder       8 seconds ago   Up 7 seconds (healthy)   
+14:15:42 lift-credit-v2-ccb-credit-investor-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-investor     8 seconds ago   Up 7 seconds (healthy)   
+14:15:42 lift-credit-v2-ccb-credit-originator-1   lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-originator   8 seconds ago   Up 7 seconds (healthy)   
+14:15:42 lift-credit-v2-ccb-credit-pool-1         lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\nd…"   credit-pool         8 seconds ago   Up 7 seconds (healthy)   
+14:15:42 lift-credit-v2-ccb-credit-recovery-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-recovery     8 seconds ago   Up 7 seconds (healthy)   

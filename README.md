@@ -76,7 +76,7 @@ Use the eight desks, not the shared demo. Each desk opens in the Business view, 
 
 How the desks behave:
 
-- A button starts a real transaction on the local network. The desk's backend proves it, and the network puts it into a block. A block is produced every 12 seconds.
+- A button starts a real transaction on the local network. The desk's backend proves it, and the network puts it into a block. A local run produces a block every 12 seconds by default (`MIDEN_NODE_BLOCK_INTERVAL`). The deployed demo produces one every 3 seconds.
 - A desk reports each step as running and then as done. It updates by itself. There is no need to reload.
 - A step at one desk shows at the next desk a few seconds after its block.
 - Wallets accept incoming payments and CCBs by themselves, so those steps have no button.
@@ -244,6 +244,21 @@ The role tests cannot run a single stage. The stages build on each other and on 
 ### Evidence for the LIFT review (D8 to D10)
 
 **Recorded results.** The [test run of 2026-12-16](docs/evidence/2026-12-16-f45ef69/RUN.md) has the full output of all three kinds of tests, with every test, scenario and stage by name, so the results can be read without running anything.
+
+**Results with a block every 3 seconds.** The deployed demo produces a block every 3 seconds. The [test run of 2026-12-21](docs/evidence/2026-12-21-f45ef69-3s/RUN.md) ran all three kinds of tests at that block time, with `MIDEN_NODE_BLOCK_INTERVAL=3s`. The run of 2026-12-16 used the default of a local run, 12 seconds.
+
+| | At 3 s a block (2026-12-21) | At 12 s a block (2026-12-16) |
+| --- | --- | --- |
+| Seven network scenarios | 1831 s | 2843 s |
+| Role tests, 16 stages | 1547 s, in the run that passed | 2633 s |
+| Issuance, from the fund's escrow to the issuance | 21 to 24 s | 24 to 36 s |
+| Issuance, from the borrower's authorization until both hold their assets | 51 s | 60 s |
+| Whole flow with a resale, from the authorization to the burn of the CCB | 156 s | 204 s |
+| Repayment, from the borrower's repayment to the holder's collection | 18 s | 24 s |
+| Seizure after a freeze (a wait of 20 blocks) | 72 s | 252 s |
+| Proving one transaction, median and longest of 52 | 3.4 s and 13.5 s | 3.5 s and 20.1 s |
+
+At 3 seconds a block a step waits for its proof, not for the block, so most times fall by a quarter or less. The role tests needed a second run at this block time. The record explains why.
 
 This is part 3: where to find the tests LIFT asked for. The left column quotes LIFT's Development Scope v0.6. Each row names one test and what it asserts. The command that runs it is in the list under each table, by row number. All of them run the credit flow described under [Credit issuance on the network](#credit-issuance-on-the-network). The [older atomic CCB demo](#older-atomic-ccb-demo) is an earlier version for issuance only.
 

@@ -1,0 +1,2155 @@
+13:18:12  Image lift-credit-v2-ccb-credit-e2e Building 
+13:18:12 #1 [internal] load local bake definitions
+13:18:13 #1 reading from stdin 596B done
+13:18:13 #1 DONE 0.0s
+13:18:13 
+13:18:13 #2 [internal] load build definition from Dockerfile.roles
+13:18:13 #2 transferring dockerfile: 7.20kB done
+13:18:13 #2 DONE 0.0s
+13:18:13 
+13:18:13 #3 [internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+13:18:13 #3 ...
+13:18:13 
+13:18:13 #4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+13:18:13 #4 DONE 0.6s
+13:18:13 
+13:18:13 #3 [internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+13:18:13 #3 DONE 0.8s
+13:18:14 
+13:18:14 #5 [internal] load .dockerignore
+13:18:14 #5 transferring context: 453B done
+13:18:14 #5 DONE 0.0s
+13:18:14 
+13:18:14 #6 [internal] preparing inline document
+13:18:14 #6 DONE 0.0s
+13:18:14 
+13:18:14 #7 [runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+13:18:14 #7 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c done
+13:18:14 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 0B / 28.15MB 0.2s
+13:18:14 #7 ...
+13:18:14 
+13:18:14 #8 [internal] load build context
+13:18:14 #8 transferring context: 21.09MB 0.3s done
+13:18:14 #8 DONE 0.3s
+13:18:14 
+13:18:14 #7 [runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+13:18:15 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 2.10MB / 28.15MB 1.7s
+13:18:17 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 4.19MB / 28.15MB 3.2s
+13:18:18 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 6.29MB / 28.15MB 4.7s
+13:18:20 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 8.39MB / 28.15MB 6.3s
+13:18:21 #7 ...
+13:18:21 
+13:18:21 #9 [build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+13:18:21 #9 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c done
+13:18:21 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 12.58MB / 187.06MB 7.1s
+13:18:21 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 7.34MB / 203.37MB 7.1s
+13:18:21 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 7.34MB / 64.53MB 7.1s
+13:18:21 #9 ...
+13:18:21 
+13:18:21 #7 [runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+13:18:22 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 10.49MB / 28.15MB 8.1s
+13:18:23 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 12.58MB / 28.15MB 9.8s
+13:18:25 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 14.68MB / 28.15MB 11.4s
+13:18:26 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 16.78MB / 28.15MB 12.8s
+13:18:28 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 18.87MB / 28.15MB 14.1s
+13:18:28 #7 ...
+13:18:28 
+13:18:28 #9 [build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+13:18:28 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 23.07MB / 187.06MB 14.0s
+13:18:28 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 22.02MB / 203.37MB 14.0s
+13:18:28 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 17.83MB / 64.53MB 14.0s
+13:18:28 #9 ...
+13:18:28 
+13:18:28 #7 [runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+13:18:29 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 20.97MB / 28.15MB 15.3s
+13:18:30 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 23.07MB / 28.15MB 16.8s
+13:18:32 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 25.17MB / 28.15MB 18.3s
+13:18:33 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 27.26MB / 28.15MB 19.5s
+13:18:34 #7 sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 28.15MB / 28.15MB 20.0s done
+13:18:34 #7 extracting sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900
+13:18:34 #7 extracting sha256:e8aec582d9747d2837a39db4c7b4a443b1e28562159b1ad600f6237f25b83900 0.7s done
+13:18:34 #7 DONE 20.7s
+13:18:34 
+13:18:34 #9 [build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+13:18:34 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 32.51MB / 187.06MB 20.6s
+13:18:34 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 35.65MB / 203.37MB 20.6s
+13:18:34 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 29.36MB / 64.53MB 20.6s
+13:18:34 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 0B / 23.44MB 0.6s
+13:18:35 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 2.10MB / 23.44MB 1.8s
+13:18:37 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 4.19MB / 23.44MB 3.3s
+13:18:37 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 33.55MB / 64.53MB 23.3s
+13:18:38 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 6.29MB / 23.44MB 4.5s
+13:18:39 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 8.39MB / 23.44MB 5.7s
+13:18:39 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 37.75MB / 187.06MB 25.7s
+13:18:39 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 42.99MB / 203.37MB 25.7s
+13:18:40 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 37.75MB / 64.53MB 26.0s
+13:18:40 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 10.49MB / 23.44MB 6.8s
+13:18:41 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 12.58MB / 23.44MB 7.7s
+13:18:42 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 14.68MB / 23.44MB 8.4s
+13:18:42 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 41.94MB / 64.53MB 28.8s
+13:18:43 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 16.78MB / 23.44MB 9.2s
+13:18:43 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 18.87MB / 23.44MB 10.1s
+13:18:44 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 42.99MB / 187.06MB 30.8s
+13:18:44 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 49.28MB / 203.37MB 30.8s
+13:18:44 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 20.97MB / 23.44MB 11.0s
+13:18:45 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 46.14MB / 64.53MB 31.7s
+13:18:45 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 23.07MB / 23.44MB 11.9s
+13:18:46 #9 sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 23.44MB / 23.44MB 12.0s done
+13:18:46 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 0B / 48.41MB 0.2s
+13:18:47 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 3.15MB / 48.41MB 1.8s
+13:18:48 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 50.33MB / 64.53MB 34.4s
+13:18:49 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 50.33MB / 187.06MB 35.9s
+13:18:49 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 57.67MB / 203.37MB 35.9s
+13:18:50 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 6.29MB / 48.41MB 3.9s
+13:18:51 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 54.53MB / 64.53MB 37.8s
+13:18:52 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 9.44MB / 48.41MB 6.0s
+13:18:54 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 12.30MB / 48.41MB 8.0s
+13:18:54 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 58.72MB / 187.06MB 41.0s
+13:18:55 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 64.62MB / 203.37MB 41.0s
+13:18:56 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 15.73MB / 48.41MB 10.2s
+13:18:56 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 58.72MB / 64.53MB 42.3s
+13:18:58 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 18.87MB / 48.41MB 12.3s
+13:18:59 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 62.91MB / 64.53MB 45.6s
+13:19:00 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 65.01MB / 187.06MB 46.1s
+13:19:00 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 71.30MB / 203.37MB 46.1s
+13:19:00 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 22.02MB / 48.41MB 14.3s
+13:19:00 #9 sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 64.53MB / 64.53MB 46.7s done
+13:19:02 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 25.17MB / 48.41MB 15.9s
+13:19:03 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 28.31MB / 48.41MB 17.3s
+13:19:04 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 31.46MB / 48.41MB 18.3s
+13:19:05 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 71.30MB / 187.06MB 51.2s
+13:19:05 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 81.79MB / 203.37MB 51.0s
+13:19:05 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 34.60MB / 48.41MB 19.4s
+13:19:06 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 37.75MB / 48.41MB 20.6s
+13:19:08 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 40.89MB / 48.41MB 21.9s
+13:19:09 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 80.74MB / 187.06MB 55.4s
+13:19:09 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 44.04MB / 48.41MB 23.6s
+13:19:10 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 91.23MB / 203.37MB 56.1s
+13:19:11 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 47.19MB / 48.41MB 25.2s
+13:19:11 #9 sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 48.41MB / 48.41MB 25.8s done
+13:19:11 #9 extracting sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c
+13:19:12 #9 extracting sha256:f59e747f549eda321051637e213896378a19033924e1bfa7ae23a6572729c23c 1.0s done
+13:19:12 #9 extracting sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a
+13:19:13 #9 extracting sha256:92caadca69c9f4ea298e05129560a9ab38de70d82c9bf5ee3038f358be50d32a 0.2s done
+13:19:13 #9 extracting sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7
+13:19:13 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 90.18MB / 187.06MB 59.4s
+13:19:14 #9 extracting sha256:df8af2c9772ed715b222362477c9f5e5d8622bc2dddb9bd26cc8a32da4345de7 1.1s done
+13:19:14 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 101.71MB / 203.37MB 60.2s
+13:19:16 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 99.61MB / 187.06MB 62.1s
+13:19:17 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 112.20MB / 203.37MB 63.6s
+13:19:19 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 109.05MB / 187.06MB 65.1s
+13:19:21 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 118.49MB / 187.06MB 67.5s
+13:19:21 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 122.68MB / 203.37MB 67.8s
+13:19:23 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 127.93MB / 187.06MB 69.8s
+13:19:26 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 137.36MB / 187.06MB 72.2s
+13:19:26 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 133.17MB / 203.37MB 72.2s
+13:19:28 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 146.80MB / 187.06MB 74.7s
+13:19:31 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 156.24MB / 187.06MB 77.3s
+13:19:31 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 141.56MB / 203.37MB 77.3s
+13:19:33 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 165.68MB / 187.06MB 79.5s
+13:19:36 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 175.11MB / 187.06MB 82.1s
+13:19:36 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 150.99MB / 203.37MB 82.4s
+13:19:38 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 184.55MB / 187.06MB 84.3s
+13:19:38 #9 sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 187.06MB / 187.06MB 84.7s done
+13:19:39 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 161.48MB / 203.37MB 86.0s
+13:19:41 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 171.97MB / 203.37MB 87.6s
+13:19:43 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 182.45MB / 203.37MB 89.4s
+13:19:45 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 192.94MB / 203.37MB 91.1s
+13:19:46 #9 sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 203.37MB / 203.37MB 92.7s done
+13:19:46 #9 extracting sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac
+13:19:49 #9 extracting sha256:a31a98848e2c91197f0512a8b453bba957a8398f45a1b8d832754f360bb188ac 2.7s done
+13:19:49 #9 DONE 95.5s
+13:19:49 
+13:19:49 #9 [build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+13:19:49 #9 extracting sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8
+13:19:51 #9 extracting sha256:43df9c20f585577e111b4af5c8cb5f2d6ac85e97b78ac3d9f1a4d9d54e9d29f8 2.2s done
+13:19:51 #9 DONE 97.6s
+13:19:51 
+13:19:51 #10 [build  2/10] WORKDIR /src
+13:19:52 #10 DONE 1.1s
+13:19:52 
+13:19:52 #11 [build  3/10] COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+13:19:52 #11 DONE 0.0s
+13:19:52 
+13:19:52 #12 [build  4/10] COPY deps/protocol ./deps/protocol
+13:19:53 #12 DONE 0.4s
+13:19:53 
+13:19:53 #13 [build  5/10] COPY deps/client-credit.patch ./deps/client-credit.patch
+13:19:53 #13 DONE 0.0s
+13:19:53 
+13:19:53 #14 [build  6/10] COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh
+13:19:53 #14 DONE 0.0s
+13:19:53 
+13:19:53 #15 [build  7/10] RUN ./scripts/prepare-credit-sdk.sh
+13:19:54 #15 1.690 From https://github.com/0xMiden/miden-client
+13:19:54 #15 1.690  * branch            706173c6c4d025c3deafdd59738db417b5c8c9f8 -> FETCH_HEAD
+13:19:54 #15 DONE 1.8s
+13:19:55 
+13:19:55 #16 [build  8/10] COPY crates ./crates
+13:19:55 #16 DONE 0.0s
+13:19:55 
+13:19:55 #17 [build  9/10] COPY verification/atomic-ccb ./verification/atomic-ccb
+13:19:55 #17 DONE 0.0s
+13:19:55 
+13:19:55 #18 [build 10/10] COPY --chmod=0755 <<EOF /usr/local/bin/build-bins
+13:19:55 #18 DONE 0.0s
+13:19:55 
+13:19:55 #19 [runtime 2/2] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+13:19:55 #19 DONE 0.0s
+13:19:55 
+13:19:55 #20 [credit-e2e 1/2] RUN install -d -m 0700 -o 10001 -g 11000 /var/lib/lift/credit
+13:19:55 #20 DONE 0.2s
+13:19:55 
+13:19:55 #21 [build-credit 1/1] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
+13:19:55 #21 0.267   Installing drex-ccb-runner v0.1.0 (/src/crates/ccb-runner)
+13:19:55 #21 0.267 warning: default toolchain implicitly overridden with `1.99.1-aarch64-unknown-linux-gnu` by rustup toolchain file
+13:19:55 #21 0.267   |
+13:19:55 #21 0.267   = help: use `cargo +stable install` if you meant to use the stable toolchain
+13:19:55 #21 0.267   = note: rustup selects the toolchain based on the parent environment and not the environment of the package being installed
+13:19:55 #21 0.278     Updating crates.io index
+13:19:55 #21 0.278     Updating git repository `https://github.com/0xMiden/node`
+13:20:07 #21 12.55 warning: package `ecdsa v0.17.0` in Cargo.lock is yanked in registry `crates-io`
+13:20:07 #21 12.55   |
+13:20:07 #21 12.55   = help: consider running without --locked
+13:20:07 #21 12.57 warning: package `serde v1.0.229` in Cargo.lock is yanked in registry `crates-io`
+13:20:07 #21 12.57   |
+13:20:07 #21 12.57   = help: consider running without --locked
+13:20:07 #21 12.57 warning: package `serde_core v1.0.229` in Cargo.lock is yanked in registry `crates-io`
+13:20:07 #21 12.57   |
+13:20:07 #21 12.57   = help: consider running without --locked
+13:20:07 #21 12.57 warning: package `pin-project-lite v0.2.17` in Cargo.lock is yanked in registry `crates-io`
+13:20:07 #21 12.57   |
+13:20:07 #21 12.57   = help: consider running without --locked
+13:20:07 #21 12.57 warning: package `serde_derive v1.0.229` in Cargo.lock is yanked in registry `crates-io`
+13:20:07 #21 12.57   |
+13:20:07 #21 12.57   = help: consider running without --locked
+13:20:07 #21 12.66 warning: patch `miden-block-prover v1.0.0-rc.1 (/src/deps/protocol/crates/miden-block-prover)` was not used in the crate graph
+13:20:07 #21 12.66 warning: patch `miden-testing v1.0.0-rc.1 (/src/deps/protocol/crates/miden-testing)` was not used in the crate graph
+13:20:07 #21 12.66 help: Check that the patched package version and available features are compatible
+13:20:07 #21 12.66       with the dependency requirements. If the patch has a different version from
+13:20:07 #21 12.66       what is locked in the Cargo.lock file, run `cargo update` to use the new
+13:20:07 #21 12.66       version. This may also occur with an optional dependency that is not enabled.
+13:20:07 #21 12.66  Downloading crates ...
+13:20:07 #21 12.74   Downloaded matchit v0.8.4
+13:20:07 #21 12.76   Downloaded addr2line v0.27.1
+13:20:07 #21 12.80   Downloaded inout v0.2.6
+13:20:07 #21 12.80   Downloaded is_ci v1.2.0
+13:20:07 #21 12.80   Downloaded lazy_static v1.5.1
+13:20:07 #21 12.81   Downloaded konst_macro_rules v0.2.19
+13:20:07 #21 12.81   Downloaded is_terminal_polyfill v1.70.2
+13:20:07 #21 12.82   Downloaded macro-string v0.2.0
+13:20:07 #21 12.83   Downloaded miden-crypto-derive v1.0.0-rc.1
+13:20:07 #21 12.91   Downloaded miden-utils-indexing v1.0.0-rc.1
+13:20:07 #21 12.92   Downloaded openssl-probe v0.2.2
+13:20:07 #21 12.92   Downloaded serdect v0.4.3
+13:20:07 #21 12.92   Downloaded signature v3.0.0
+13:20:07 #21 12.93   Downloaded num-iter v0.1.46
+13:20:07 #21 12.94   Downloaded static_assertions v1.1.0
+13:20:07 #21 12.94   Downloaded time-macros v0.2.32
+13:20:07 #21 12.95   Downloaded p3-blake3 v0.8.0
+13:20:07 #21 12.95   Downloaded logos-derive v0.16.1
+13:20:07 #21 12.96   Downloaded miden-utils-core-derive v1.0.0-rc.1
+13:20:07 #21 12.98   Downloaded itoa v1.0.19
+13:20:07 #21 13.02   Downloaded yoke-derive v0.8.4
+13:20:08 #21 13.03   Downloaded sync_wrapper v1.0.2
+13:20:08 #21 13.03   Downloaded miden-formatting v0.1.1
+13:20:08 #21 13.04   Downloaded multimap v0.10.1
+13:20:08 #21 13.04   Downloaded miden-utils-sync v1.0.0-rc.1
+13:20:08 #21 13.04   Downloaded tonic-prost-build v0.14.9
+13:20:08 #21 13.05   Downloaded supports-hyperlinks v3.2.0
+13:20:08 #21 13.06   Downloaded num v0.4.3
+13:20:08 #21 13.07   Downloaded unarray v0.1.4
+13:20:08 #21 13.07   Downloaded terminal_size v0.4.4
+13:20:08 #21 13.08   Downloaded untrusted v0.9.0
+13:20:08 #21 13.08   Downloaded digest v0.9.0
+13:20:08 #21 13.09   Downloaded logos-derive v0.15.1
+13:20:08 #21 13.10   Downloaded lock_api v0.4.14
+13:20:08 #21 13.10   Downloaded strsim v0.11.1
+13:20:08 #21 13.10   Downloaded keccak v0.2.2
+13:20:08 #21 13.10   Downloaded miette-derive v7.6.0
+13:20:08 #21 13.10   Downloaded supports-unicode v3.0.0
+13:20:08 #21 13.11   Downloaded owo-colors v4.4.0
+13:20:08 #21 13.13   Downloaded miden-utils-diagnostics v1.0.0-rc.1
+13:20:08 #21 13.13   Downloaded num-rational v0.4.2
+13:20:08 #21 13.13   Downloaded p3-maybe-rayon v0.8.0
+13:20:08 #21 13.13   Downloaded tap v1.0.1
+13:20:08 #21 13.13   Downloaded mime v0.3.18
+13:20:08 #21 13.14   Downloaded num_cpus v1.17.0
+13:20:08 #21 13.14   Downloaded tower-service v0.3.3
+13:20:08 #21 13.14   Downloaded unicode-xid v0.2.6
+13:20:08 #21 13.15   Downloaded supports-color v3.0.2
+13:20:08 #21 13.15   Downloaded typeid v1.0.3
+13:20:08 #21 13.16   Downloaded miden-verifier v1.0.0-rc.1
+13:20:08 #21 13.16   Downloaded wnaf v0.14.1
+13:20:08 #21 13.17   Downloaded jobserver v0.1.35
+13:20:08 #21 13.17   Downloaded utf8_iter v1.1.0
+13:20:08 #21 13.18   Downloaded logos v0.16.1
+13:20:08 #21 13.19   Downloaded miden-miette-derive v8.0.0
+13:20:08 #21 13.19   Downloaded miden-field v1.0.0-rc.1
+13:20:08 #21 13.20   Downloaded p3-keccak v0.8.0
+13:20:08 #21 13.21   Downloaded num-conv v0.2.2
+13:20:08 #21 13.21   Downloaded want v0.3.2
+13:20:08 #21 13.22   Downloaded universal-hash v0.6.1
+13:20:08 #21 13.22   Downloaded p3-mds v0.8.0
+13:20:08 #21 13.25   Downloaded tonic-prost v0.14.9
+13:20:08 #21 13.25   Downloaded try-lock v0.2.5
+13:20:08 #21 13.26   Downloaded serde_path_to_error v0.1.20
+13:20:08 #21 13.26   Downloaded subtle v2.6.1
+13:20:08 #21 13.26   Downloaded deranged v0.5.9
+13:20:08 #21 13.27   Downloaded fastrlp v0.4.0
+13:20:08 #21 13.29   Downloaded tonic-health v0.14.9
+13:20:08 #21 13.30   Downloaded miden-assembly-syntax-cst v1.0.0-rc.1
+13:20:08 #21 13.31   Downloaded miden-debug-types v1.0.0-rc.1
+13:20:08 #21 13.31   Downloaded p3-commit v0.8.0
+13:20:08 #21 13.31   Downloaded num-complex v0.4.6
+13:20:08 #21 13.32   Downloaded miden-rowan v0.16.4
+13:20:08 #21 13.33   Downloaded p3-poseidon1 v0.8.0
+13:20:08 #21 13.33   Downloaded miden-serde-utils v1.0.0-rc.1
+13:20:08 #21 13.35   Downloaded stable_deref_trait v1.2.1
+13:20:08 #21 13.35   Downloaded tokio-macros v2.7.2
+13:20:08 #21 13.35   Downloaded tower-layer v0.3.3
+13:20:08 #21 13.39   Downloaded utf8parse v0.2.2
+13:20:08 #21 13.40   Downloaded once_cell v1.21.4
+13:20:08 #21 13.41   Downloaded miden-air v1.0.0-rc.1
+13:20:08 #21 13.41   Downloaded num-integer v0.1.47
+13:20:08 #21 13.41   Downloaded miden-package-registry v1.0.0-rc.1
+13:20:08 #21 13.42   Downloaded mio v1.2.5
+13:20:08 #21 13.43   Downloaded miden-core-lib-codegen v1.0.0-rc.1
+13:20:08 #21 13.44   Downloaded tonic-build v0.14.9
+13:20:08 #21 13.44   Downloaded version_check v0.9.5
+13:20:08 #21 13.44   Downloaded deadpool v0.12.3
+13:20:08 #21 13.45   Downloaded dissimilar v1.0.11
+13:20:08 #21 13.45   Downloaded ed25519 v3.0.0
+13:20:08 #21 13.45   Downloaded env_logger v0.11.11
+13:20:08 #21 13.45   Downloaded fallible-iterator v0.3.0
+13:20:08 #21 13.47   Downloaded primitive-types v0.14.0
+13:20:08 #21 13.48   Downloaded rand_xorshift v0.5.0
+13:20:08 #21 13.48   Downloaded sponge-cursor v0.1.0
+13:20:08 #21 13.49   Downloaded litemap v0.8.3
+13:20:08 #21 13.49   Downloaded rustc_version v0.2.3
+13:20:08 #21 13.50   Downloaded miden-project v1.0.0-rc.1
+13:20:08 #21 13.50   Downloaded logos-codegen v0.15.1
+13:20:08 #21 13.51   Downloaded num-traits v0.2.19
+13:20:08 #21 13.52   Downloaded miden-prover v1.0.0-rc.1
+13:20:08 #21 13.53   Downloaded time-core v0.1.9
+13:20:08 #21 13.53   Downloaded log v0.4.35
+13:20:08 #21 13.56   Downloaded strip-ansi-escapes v0.2.1
+13:20:08 #21 13.57   Downloaded miden-constraint-compiler v1.0.0-rc.1
+13:20:08 #21 13.57   Downloaded logos-codegen v0.16.1
+13:20:08 #21 13.58   Downloaded miden-precompiles v1.0.0-rc.1
+13:20:08 #21 13.58   Downloaded p3-air v0.8.0
+13:20:08 #21 13.65   Downloaded hashlink v0.10.0
+13:20:08 #21 13.65   Downloaded impl-trait-for-tuples v0.2.3
+13:20:08 #21 13.66   Downloaded pastey v0.2.3
+13:20:08 #21 13.66   Downloaded p3-poseidon2 v0.8.0
+13:20:08 #21 13.67   Downloaded rand_core v0.10.1
+13:20:08 #21 13.67   Downloaded rand_xoshiro v0.8.1
+13:20:08 #21 13.68   Downloaded atomic-waker v1.1.2
+13:20:08 #21 13.68   Downloaded beef v0.5.2
+13:20:08 #21 13.68   Downloaded byte-slice-cast v1.2.3
+13:20:08 #21 13.68   Downloaded colorchoice v1.0.5
+13:20:08 #21 13.68   Downloaded miniz_oxide v0.9.1
+13:20:08 #21 13.69   Downloaded p3-dft v0.8.0
+13:20:08 #21 13.69   Downloaded p256 v0.14.0
+13:20:08 #21 13.70   Downloaded midenc-hir-type v1.0.0-rc.1
+13:20:08 #21 13.71   Downloaded konst v0.2.20
+13:20:08 #21 13.71   Downloaded futures-macro v0.3.34
+13:20:08 #21 13.71   Downloaded futures-io v0.3.34
+13:20:08 #21 13.75   Downloaded build-rs v0.3.6
+13:20:08 #21 13.76   Downloaded parity-scale-codec-derive v3.7.5
+13:20:08 #21 13.77   Downloaded cpubits v0.1.1
+13:20:08 #21 13.79   Downloaded zerovec-derive v0.11.7
+13:20:08 #21 13.79   Downloaded elliptic-curve v0.14.3
+13:20:08 #21 13.79   Downloaded zmij v1.0.23
+13:20:08 #21 13.79   Downloaded anstyle v1.0.14
+13:20:08 #21 13.80   Downloaded getrandom v0.4.3
+13:20:08 #21 13.80   Downloaded futures v0.3.34
+13:20:08 #21 13.81   Downloaded proc-macro-error3 v3.0.1
+13:20:08 #21 13.81   Downloaded protox v0.9.1
+13:20:08 #21 13.81   Downloaded protox-parse v0.9.0
+13:20:08 #21 13.81   Downloaded rand_chacha v0.9.0
+13:20:08 #21 13.82   Downloaded rusqlite_migration v2.3.0
+13:20:08 #21 13.83   Downloaded ark-ff-macros v0.6.0
+13:20:08 #21 13.83   Downloaded scopeguard v1.2.0
+13:20:08 #21 13.84   Downloaded dyn-clone v1.0.20
+13:20:08 #21 13.84   Downloaded equivalent v1.0.3
+13:20:08 #21 13.84   Downloaded fixed-hash v0.8.0
+13:20:08 #21 13.84   Downloaded heck v0.5.0
+13:20:08 #21 13.84   Downloaded ark-ff-asm v0.6.0
+13:20:08 #21 13.85   Downloaded ark-serialize-derive v0.6.0
+13:20:08 #21 13.87   Downloaded miden-ace v1.0.0-rc.1
+13:20:08 #21 13.88   Downloaded crypto-common v0.1.7
+13:20:08 #21 13.88   Downloaded target-tuple v1.0.2
+13:20:08 #21 13.89   Downloaded crypto-common v0.2.2
+13:20:08 #21 13.89   Downloaded slab v0.4.12
+13:20:08 #21 13.89   Downloaded futures-core v0.3.34
+13:20:08 #21 13.89   Downloaded sha2 v0.11.1
+13:20:08 #21 13.91   Downloaded thiserror v2.0.21
+13:20:08 #21 13.92   Downloaded termcolor v1.4.1
+13:20:08 #21 13.92   Downloaded alloy-sol-macro-expander v1.7.3
+13:20:08 #21 13.93   Downloaded digest v0.10.7
+13:20:08 #21 13.93   Downloaded hmac v0.13.0
+13:20:08 #21 13.96   Downloaded uint v0.10.2
+13:20:08 #21 13.96   Downloaded byteorder v1.5.0
+13:20:08 #21 13.96   Downloaded fastrand v2.5.0
+13:20:08 #21 13.97   Downloaded utf_types v1.0.0
+13:20:08 #21 13.98   Downloaded ref-cast-impl v1.0.27
+13:20:09 #21 13.99   Downloaded num-bigint v0.4.8
+13:20:09 #21 13.99   Downloaded p3-challenger v0.8.0
+13:20:09 #21 14.00   Downloaded futures-executor v0.3.34
+13:20:09 #21 14.00   Downloaded uint v0.9.5
+13:20:09 #21 14.00   Downloaded memchr v2.8.3
+13:20:09 #21 14.01   Downloaded walkdir v2.5.0
+13:20:09 #21 14.02   Downloaded writeable v0.6.4
+13:20:09 #21 14.02   Downloaded clap_derive v4.6.9
+13:20:09 #21 14.02   Downloaded const-hex v1.19.3
+13:20:09 #21 14.03   Downloaded p3-matrix v0.8.0
+13:20:09 #21 14.03   Downloaded p3-field v0.8.0
+13:20:09 #21 14.04   Downloaded icu_locale_core v2.4.0
+13:20:09 #21 14.04   Downloaded version-ranges v0.1.3
+13:20:09 #21 14.05   Downloaded tinystr v0.8.5
+13:20:09 #21 14.07   Downloaded rustc_version v0.3.3
+13:20:09 #21 14.07   Downloaded serde_urlencoded v0.7.1
+13:20:09 #21 14.07   Downloaded tiny-keccak v2.0.2
+13:20:09 #21 14.07   Downloaded toml_datetime v1.1.3+spec-1.1.0
+13:20:09 #21 14.08   Downloaded zeroize_derive v1.5.0
+13:20:09 #21 14.08   Downloaded ark-ff-asm v0.4.2
+13:20:09 #21 14.09   Downloaded prettyplease v0.3.0
+13:20:09 #21 14.12   Downloaded rand_core v0.6.4
+13:20:09 #21 14.12   Downloaded toml_writer v1.2.0+spec-1.1.0
+13:20:09 #21 14.12   Downloaded wyz v0.5.1
+13:20:09 #21 14.12   Downloaded ark-serialize v0.3.0
+13:20:09 #21 14.13   Downloaded miette v7.6.0
+13:20:09 #21 14.14   Downloaded itertools v0.10.5
+13:20:09 #21 14.16   Downloaded k256 v0.14.0
+13:20:09 #21 14.16   Downloaded spki v0.8.1
+13:20:09 #21 14.17   Downloaded stacker v0.1.25
+13:20:09 #21 14.17   Downloaded synstructure v0.14.0
+13:20:09 #21 14.17   Downloaded miden-miette v8.0.0
+13:20:09 #21 14.17   Downloaded iana-time-zone v0.1.65
+13:20:09 #21 14.18   Downloaded miden-vm-stark v1.0.0-rc.1
+13:20:09 #21 14.18   Downloaded num-bigint v0.5.1
+13:20:09 #21 14.19   Downloaded semver-parser v0.7.0
+13:20:09 #21 14.20   Downloaded alloy-sol-macro v1.7.3
+13:20:09 #21 14.20   Downloaded anstyle-parse v1.0.0
+13:20:09 #21 14.21   Downloaded cpufeatures v0.3.1
+13:20:09 #21 14.22   Downloaded deadpool-runtime v0.1.4
+13:20:09 #21 14.24   Downloaded base64 v0.22.1
+13:20:09 #21 14.25   Downloaded educe v0.6.0
+13:20:09 #21 14.25   Downloaded parking_lot_core v0.9.12
+13:20:09 #21 14.26   Downloaded valuable v0.1.1
+13:20:09 #21 14.26   Downloaded deadpool-sync v0.1.4
+13:20:09 #21 14.27   Downloaded fnv v1.0.7
+13:20:09 #21 14.27   Downloaded tokio-rustls v0.26.6
+13:20:09 #21 14.27   Downloaded generic-array v0.14.7
+13:20:09 #21 14.27   Downloaded ark-std v0.4.0
+13:20:09 #21 14.27   Downloaded httpdate v1.0.3
+13:20:09 #21 14.29   Downloaded shlex v2.0.1
+13:20:09 #21 14.31   Downloaded form_urlencoded v1.2.3
+13:20:09 #21 14.31   Downloaded futures-sink v0.3.34
+13:20:09 #21 14.32   Downloaded base64ct v1.8.3
+13:20:09 #21 14.33   Downloaded fixedbitset v0.5.9
+13:20:09 #21 14.33   Downloaded serde v1.0.229
+13:20:09 #21 14.33   Downloaded semver v1.0.28
+13:20:09 #21 14.34   Downloaded hyper-timeout v0.5.2
+13:20:09 #21 14.35   Downloaded rfc6979 v0.6.0
+13:20:09 #21 14.35   Downloaded icu_provider v2.4.0
+13:20:09 #21 14.36   Downloaded pkg-config v0.3.34
+13:20:09 #21 14.36   Downloaded ar_archive_writer v0.5.3
+13:20:09 #21 14.37   Downloaded pin-project v1.2.0
+13:20:09 #21 14.38   Downloaded priority-queue v2.7.0
+13:20:09 #21 14.38   Downloaded prost-types v0.14.6
+13:20:09 #21 14.38   Downloaded rustversion v1.0.23
+13:20:09 #21 14.40   Downloaded jiff-core v0.1.4
+13:20:09 #21 14.40   Downloaded miden-mast-package v1.0.0-rc.1
+13:20:09 #21 14.41   Downloaded ark-serialize v0.6.0
+13:20:09 #21 14.41   Downloaded auto_impl v1.4.0
+13:20:09 #21 14.43   Downloaded block-buffer v0.12.1
+13:20:09 #21 14.43   Downloaded indenter v0.3.4
+13:20:09 #21 14.44   Downloaded p3-symmetric v0.8.0
+13:20:09 #21 14.44   Downloaded ark-ff-asm v0.5.0
+13:20:09 #21 14.47   Downloaded rustls-pki-types v1.16.0
+13:20:09 #21 14.49   Downloaded proc-macro-crate v3.5.0
+13:20:09 #21 14.50   Downloaded funty v2.0.0
+13:20:09 #21 14.51   Downloaded ctutils v0.4.8
+13:20:09 #21 14.51   Downloaded ident_case v1.0.1
+13:20:09 #21 14.51   Downloaded p3-util v0.8.0
+13:20:09 #21 14.52   Downloaded prettyplease v0.2.37
+13:20:09 #21 14.53   Downloaded rand_chacha v0.3.1
+13:20:09 #21 14.53   Downloaded smallvec v1.16.5
+13:20:09 #21 14.53   Downloaded derivative v2.2.0
+13:20:09 #21 14.54   Downloaded spin v0.9.9
+13:20:09 #21 14.54   Downloaded rustc-demangle v0.1.28
+13:20:09 #21 14.54   Downloaded semver-parser v0.10.3
+13:20:09 #21 14.54   Downloaded enum-ordinalize v4.4.2
+13:20:09 #21 14.54   Downloaded enum-ordinalize-derive v4.4.2
+13:20:09 #21 14.54   Downloaded hex v0.4.3
+13:20:09 #21 14.54   Downloaded getrandom v0.2.17
+13:20:09 #21 14.55   Downloaded toml_parser v1.1.5+spec-1.1.0
+13:20:09 #21 14.55   Downloaded tracing-attributes v0.1.31
+13:20:09 #21 14.55   Downloaded serde-untagged v0.1.9
+13:20:09 #21 14.55   Downloaded tokio-stream v0.1.19
+13:20:09 #21 14.56   Downloaded unicase v2.10.0
+13:20:09 #21 14.56   Downloaded itertools v0.13.0
+13:20:09 #21 14.57   Downloaded itertools v0.15.0
+13:20:09 #21 14.58   Downloaded yoke v0.8.4
+13:20:09 #21 14.59   Downloaded async-trait v0.1.92
+13:20:09 #21 14.59   Downloaded p3-goldilocks v0.8.0
+13:20:09 #21 14.60   Downloaded bs58 v0.5.1
+13:20:09 #21 14.60   Downloaded thiserror-impl v2.0.21
+13:20:09 #21 14.61   Downloaded clap v4.6.9
+13:20:09 #21 14.62   Downloaded cmov v0.5.4
+13:20:09 #21 14.62   Downloaded convert_case v0.10.0
+13:20:09 #21 14.62   Downloaded powerfmt v0.2.1
+13:20:09 #21 14.62   Downloaded icu_locale_fallback_data v2.4.0
+13:20:09 #21 14.63   Downloaded primitive-types v0.12.2
+13:20:09 #21 14.63   Downloaded radium v0.7.0
+13:20:09 #21 14.63   Downloaded smawk v0.3.3
+13:20:09 #21 14.64   Downloaded ark-ff v0.4.2
+13:20:09 #21 14.67   Downloaded ark-ff-macros v0.3.0
+13:20:09 #21 14.68   Downloaded tempfile v3.27.0
+13:20:09 #21 14.68   Downloaded ark-ff-asm v0.3.0
+13:20:09 #21 14.70   Downloaded libm v0.2.16
+13:20:09 #21 14.73   Downloaded spin v0.12.3
+13:20:09 #21 14.75   Downloaded zerotrie v0.2.5
+13:20:09 #21 14.76   Downloaded bytes v1.12.1
+13:20:09 #21 14.76   Downloaded chacha20poly1305 v0.11.0
+13:20:09 #21 14.76   Downloaded const_format v0.2.37
+13:20:09 #21 14.77   Downloaded const-oid v0.10.3
+13:20:09 #21 14.77   Downloaded crossbeam-utils v0.8.23
+13:20:09 #21 14.78   Downloaded semver v0.11.0
+13:20:09 #21 14.78   Downloaded aead v0.6.1
+13:20:09 #21 14.79   Downloaded percent-encoding v2.3.2
+13:20:09 #21 14.81   Downloaded anstream v1.0.0
+13:20:09 #21 14.81   Downloaded hybrid-array v0.4.15
+13:20:09 #21 14.82   Downloaded autocfg v1.5.1
+13:20:09 #21 14.82   Downloaded ark-serialize v0.5.0
+13:20:09 #21 14.85   Downloaded serde-wincode v0.1.2
+13:20:09 #21 14.86   Downloaded ark-ff v0.3.0
+13:20:09 #21 14.86   Downloaded same-file v1.0.6
+13:20:09 #21 14.86   Downloaded backtrace-ext v0.2.1
+13:20:09 #21 14.87   Downloaded cipher v0.5.2
+13:20:09 #21 14.88   Downloaded foldhash v0.2.0
+13:20:09 #21 14.88   Downloaded group v0.14.0
+13:20:09 #21 14.88   Downloaded base16ct v1.0.0
+13:20:09 #21 14.88   Downloaded dunce v1.0.5
+13:20:09 #21 14.90   Downloaded derive_more v2.1.1
+13:20:09 #21 14.91   Downloaded ref-cast v1.0.27
+13:20:09 #21 14.91   Downloaded rand v0.10.3
+13:20:09 #21 14.92   Downloaded ppv-lite86 v0.2.21
+13:20:09 #21 14.92   Downloaded pkcs8 v0.11.0
+13:20:09 #21 14.95   Downloaded alloy-sol-macro-input v1.7.3
+13:20:09 #21 14.95   Downloaded ark-ff-macros v0.4.2
+13:20:09 #21 14.96   Downloaded pest_stack_guard v1.0.1
+13:20:09 #21 14.97   Downloaded ark-std v0.5.0
+13:20:09 #21 14.98   Downloaded http-body v1.1.0
+13:20:09 #21 14.98   Downloaded rlp v0.5.2
+13:20:09 #21 14.98   Downloaded zeroize v1.9.1
+13:20:09 #21 14.99   Downloaded ryu v1.0.23
+13:20:09 #21 14.99   Downloaded codegen v0.3.0
+13:20:09 #21 15.00   Downloaded adler2 v2.0.1
+13:20:09 #21 15.00   Downloaded fallible-streaming-iterator v0.1.9
+13:20:09 #21 15.00   Downloaded fastrlp v0.3.1
+13:20:09 #21 15.01   Downloaded crunchy v0.2.4
+13:20:09 #21 15.03   Downloaded quote v1.0.47
+13:20:10 #21 15.04   Downloaded ruint-macro v1.2.1
+13:20:10 #21 15.06   Downloaded ark-serialize v0.4.2
+13:20:10 #21 15.07   Downloaded darling_macro v0.24.1
+13:20:10 #21 15.08   Downloaded errno v0.3.14
+13:20:10 #21 15.09   Downloaded impl-codec v0.6.0
+13:20:10 #21 15.09   Downloaded critical-section v1.2.0
+13:20:10 #21 15.10   Downloaded darling v0.24.1
+13:20:10 #21 15.11   Downloaded hashbrown v0.15.5
+13:20:10 #21 15.11   Downloaded rustc-hash v2.1.3
+13:20:10 #21 15.11   Downloaded zerofrom v0.1.8
+13:20:10 #21 15.11   Downloaded cfg-if v1.0.5
+13:20:10 #21 15.12   Downloaded ark-ff-macros v0.5.0
+13:20:10 #21 15.12   Downloaded textwrap v0.16.4
+13:20:10 #21 15.13   Downloaded ucd-trie v0.1.7
+13:20:10 #21 15.13   Downloaded http-body-util v0.1.5
+13:20:10 #21 15.13   Downloaded core_detect v1.0.0
+13:20:10 #21 15.13   Downloaded derive_more-impl v2.1.1
+13:20:10 #21 15.14   Downloaded h2 v0.4.20
+13:20:10 #21 15.18   Downloaded miden-assembly-syntax v1.0.0-rc.1
+13:20:10 #21 15.19   Downloaded axum-core v0.5.6
+13:20:10 #21 15.19   Downloaded glob v0.3.4
+13:20:10 #21 15.19   Downloaded erased-serde v0.4.11
+13:20:10 #21 15.19   Downloaded alloy-sol-types v1.7.3
+13:20:10 #21 15.21   Downloaded rand_chacha v0.10.0
+13:20:10 #21 15.21   Downloaded hashbrown v0.17.1
+13:20:10 #21 15.21   Downloaded tinyvec v1.13.3
+13:20:10 #21 15.22   Downloaded potential_utf v0.1.6
+13:20:10 #21 15.22   Downloaded bon-macros v3.10.3
+13:20:10 #21 15.23   Downloaded socket2 v0.6.5
+13:20:10 #21 15.24   Downloaded anstyle-query v1.1.5
+13:20:10 #21 15.27   Downloaded base64 v0.23.1
+13:20:10 #21 15.28   Downloaded parking_lot v0.12.5
+13:20:10 #21 15.28   Downloaded pin-project-internal v1.2.0
+13:20:10 #21 15.29   Downloaded unicode-ident v1.0.27
+13:20:10 #21 15.30   Downloaded tracing-core v0.1.36
+13:20:10 #21 15.30   Downloaded miden-core v1.0.0-rc.1
+13:20:10 #21 15.31   Downloaded vte v0.14.1
+13:20:10 #21 15.31   Downloaded ark-std v0.3.0
+13:20:10 #21 15.32   Downloaded crossbeam-epoch v0.9.21
+13:20:10 #21 15.32   Downloaded pin-project-lite v0.2.17
+13:20:10 #21 15.32   Downloaded proc-macro2 v1.0.107
+13:20:10 #21 15.33   Downloaded rustls-native-certs v0.8.5
+13:20:10 #21 15.33   Downloaded proc-macro-error-attr3 v3.0.1
+13:20:10 #21 15.34   Downloaded futures-task v0.3.34
+13:20:10 #21 15.37   Downloaded prost-derive v0.14.6
+13:20:10 #21 15.37   Downloaded psm v0.1.32
+13:20:10 #21 15.38   Downloaded serde_spanned v1.1.3
+13:20:10 #21 15.39   Downloaded paste v1.0.15
+13:20:10 #21 15.39   Downloaded rustc-hex v2.1.0
+13:20:10 #21 15.39   Downloaded const_format_proc_macros v0.2.37
+13:20:10 #21 15.39   Downloaded constant_time_eq v0.4.2
+13:20:10 #21 15.40   Downloaded env_filter v2.0.0
+13:20:10 #21 15.41   Downloaded miden-stark v1.0.0-rc.1
+13:20:10 #21 15.42   Downloaded rustc_version v0.4.1
+13:20:10 #21 15.44   Downloaded zerofrom-derive v0.1.8
+13:20:10 #21 15.46   Downloaded either v1.19.0
+13:20:10 #21 15.47   Downloaded serde_core v1.0.229
+13:20:10 #21 15.48   Downloaded rusqlite v0.37.0
+13:20:10 #21 15.48   Downloaded bech32 v0.11.1
+13:20:10 #21 15.50   Downloaded miden-assembly v1.0.0-rc.1
+13:20:10 #21 15.51   Downloaded displaydoc v0.2.7
+13:20:10 #21 15.51   Downloaded ecdsa v0.17.0
+13:20:10 #21 15.52   Downloaded ark-std v0.6.0
+13:20:10 #21 15.53   Downloaded clap_lex v1.1.2
+13:20:10 #21 15.54   Downloaded rustls-webpki v0.103.17
+13:20:10 #21 15.56   Downloaded httparse v1.10.1
+13:20:10 #21 15.57   Downloaded futures-channel v0.3.34
+13:20:10 #21 15.57   Downloaded bon v3.10.3
+13:20:10 #21 15.58   Downloaded find-msvc-tools v0.1.15
+13:20:10 #21 15.58   Downloaded ed25519-dalek v3.0.0
+13:20:10 #21 15.58   Downloaded prost v0.14.6
+13:20:10 #21 15.58   Downloaded prost-reflect v0.16.5
+13:20:10 #21 15.59   Downloaded foldhash v0.1.5
+13:20:10 #21 15.60   Downloaded portable-atomic v1.15.0
+13:20:10 #21 15.66   Downloaded zerocopy-derive v0.8.63
+13:20:10 #21 15.68   Downloaded hkdf v0.13.0
+13:20:10 #21 15.68   Downloaded arrayvec v0.7.8
+13:20:10 #21 15.71   Downloaded rand_core v0.9.5
+13:20:10 #21 15.71   Downloaded crossbeam-deque v0.8.8
+13:20:10 #21 15.73   Downloaded primefield v0.14.0
+13:20:10 #21 15.77   Downloaded cc v1.11.1
+13:20:10 #21 15.79   Downloaded aho-corasick v1.1.5
+13:20:10 #21 15.81   Downloaded rand v0.9.5
+13:20:10 #21 15.82   Downloaded toml v1.2.1+spec-1.1.0
+13:20:10 #21 15.82   Downloaded trybuild v1.0.122
+13:20:10 #21 15.83   Downloaded futures-util v0.3.34
+13:20:10 #21 15.84   Downloaded http v1.5.0
+13:20:10 #21 15.87   Downloaded syn-solidity v1.7.3
+13:20:10 #21 15.88   Downloaded hashbrown v0.12.3
+13:20:10 #21 15.92   Downloaded poly1305 v0.9.1
+13:20:10 #21 15.98   Downloaded serde_json v1.0.154
+13:20:10 #21 16.00   Downloaded digest v0.11.3
+13:20:10 #21 16.00   Downloaded curve25519-dalek v5.0.0
+13:20:10 #21 16.02   Downloaded ff v0.14.0
+13:20:10 #21 16.02   Downloaded object v0.39.1
+13:20:11 #21 16.05   Downloaded zerocopy v0.8.63
+13:20:11 #21 16.07   Downloaded ruint v1.21.1
+13:20:11 #21 16.08   Downloaded primeorder v0.14.0
+13:20:11 #21 16.08   Downloaded semver v0.9.0
+13:20:11 #21 16.08   Downloaded fs-err v3.3.2
+13:20:11 #21 16.09   Downloaded flume v0.12.0
+13:20:11 #21 16.09   Downloaded axum v0.8.9
+13:20:11 #21 16.10   Downloaded sec1 v0.8.1
+13:20:11 #21 16.14   Downloaded serde_derive v1.0.229
+13:20:11 #21 16.14   Downloaded pulldown-cmark-to-cmark v22.0.3
+13:20:11 #21 16.15   Downloaded chrono v0.4.45
+13:20:11 #21 16.16   Downloaded miden-processor v1.0.0-rc.1
+13:20:11 #21 16.18   Downloaded miden-air-definitions v1.0.0-rc.1
+13:20:11 #21 16.25   Downloaded object v0.40.0
+13:20:11 #21 16.27   Downloaded alloy-rlp v0.3.17
+13:20:11 #21 16.30   Downloaded gimli v0.34.0
+13:20:11 #21 16.32   Downloaded toml_edit v0.25.19+spec-1.1.0
+13:20:11 #21 16.34   Downloaded x25519-dalek v3.0.0
+13:20:11 #21 16.43   Downloaded crypto-bigint v0.7.11
+13:20:11 #21 16.49   Downloaded bitflags v2.13.2
+13:20:11 #21 16.52   Downloaded rustix v1.1.6
+13:20:11 #21 16.56   Downloaded anyhow v1.0.104
+13:20:11 #21 16.57   Downloaded miden-core-lib v1.0.0-rc.1
+13:20:11 #21 16.63   Downloaded rand v0.8.8
+13:20:11 #21 16.64   Downloaded icu_locale_fallback v2.4.0
+13:20:11 #21 16.64   Downloaded ark-ff v0.6.0
+13:20:11 #21 16.65   Downloaded schemars v0.9.0
+13:20:11 #21 16.67   Downloaded parity-scale-codec v3.7.5
+13:20:11 #21 16.68   Downloaded jiff v0.2.42
+13:20:11 #21 16.72   Downloaded chacha20 v0.10.2
+13:20:11 #21 16.77   Downloaded miden-crypto v1.0.0-rc.1
+13:20:11 #21 16.86   Downloaded rayon-core v1.13.0
+13:20:11 #21 16.87   Downloaded getrandom v0.3.4
+13:20:11 #21 16.88   Downloaded regex-automata v0.4.18
+13:20:11 #21 16.92   Downloaded schemars v1.2.3
+13:20:11 #21 16.95   Downloaded miden-precompiles-stark v1.0.0-rc.1
+13:20:11 #21 17.01   Downloaded libc v0.2.191
+13:20:12 #21 17.13   Downloaded indexmap v1.9.3
+13:20:12 #21 17.14   Downloaded typenum v1.20.1
+13:20:12 #21 17.15   Downloaded tonic v0.14.9
+13:20:12 #21 17.16   Downloaded tower v0.5.3
+13:20:12 #21 17.17   Downloaded unicode-segmentation v1.13.3
+13:20:12 #21 17.18   Downloaded pubgrub v0.3.0
+13:20:12 #21 17.18   Downloaded darling_core v0.24.1
+13:20:12 #21 17.19   Downloaded prost-build v0.14.6
+13:20:12 #21 17.20   Downloaded ark-ff v0.5.0
+13:20:12 #21 17.20   Downloaded indexmap v2.14.2
+13:20:12 #21 17.21   Downloaded icu_collections v2.4.0
+13:20:12 #21 17.23   Downloaded backtrace v0.3.77
+13:20:12 #21 17.32   Downloaded wincode v0.6.3
+13:20:12 #21 17.50   Downloaded tokio-util v0.7.20
+13:20:12 #21 17.58   Downloaded der v0.8.3
+13:20:12 #21 17.60   Downloaded ring v0.17.14
+13:20:12 #21 17.68   Downloaded logos v0.15.1
+13:20:12 #21 17.70   Downloaded p3-security v0.8.0
+13:20:12 #21 17.88   Downloaded zerovec v0.11.9
+13:20:12 #21 17.97   Downloaded sha3 v0.12.0
+13:20:12 #21 18.03   Downloaded alloy-primitives v1.7.3
+13:20:13 #21 18.07   Downloaded winnow v1.0.5
+13:20:13 #21 18.10   Downloaded hyper-util v0.1.21
+13:20:13 #21 18.15   Downloaded serde_with v3.24.0
+13:20:13 #21 18.18   Downloaded pulldown-cmark v0.13.6
+13:20:13 #21 18.24   Downloaded pest v2.9.6
+13:20:13 #21 18.43   Downloaded hyper v1.12.0
+13:20:13 #21 18.50   Downloaded regex v1.13.1
+13:20:13 #21 18.51   Downloaded clap_builder v4.6.7
+13:20:13 #21 18.54   Downloaded linux-raw-sys v0.12.1
+13:20:13 #21 18.67   Downloaded rayon v1.12.0
+13:20:13 #21 18.68   Downloaded vcpkg v0.2.15
+13:20:13 #21 18.72   Downloaded syn v1.0.109
+13:20:13 #21 18.74   Downloaded blake3 v1.8.7
+13:20:13 #21 18.75   Downloaded icu_segmenter_data v2.4.0
+13:20:13 #21 18.82   Downloaded unicode-width v0.2.3
+13:20:13 #21 18.84   Downloaded proptest v1.12.0
+13:20:13 #21 18.88   Downloaded time v0.3.55
+13:20:13 #21 18.90   Downloaded unicode-width v0.1.14
+13:20:13 #21 18.98   Downloaded bitvec v1.1.1
+13:20:14 #21 19.05   Downloaded icu_segmenter v2.4.0
+13:20:14 #21 19.20   Downloaded syn v3.0.10
+13:20:14 #21 19.21   Downloaded syn v2.0.119
+13:20:14 #21 19.22   Downloaded libsqlite3-sys v0.35.0
+13:20:14 #21 19.37   Downloaded regex-syntax v0.8.11
+13:20:14 #21 19.39   Downloaded rustls v0.23.46
+13:20:14 #21 19.40   Downloaded sha3 v0.11.0
+13:20:14 #21 19.41   Downloaded tracing v0.1.44
+13:20:14 #21 19.46   Downloaded petgraph v0.8.3
+13:20:14 #21 19.50   Downloaded tokio v1.54.1
+13:20:14 #21 19.71    Compiling unicode-ident v1.0.27
+13:20:14 #21 19.81    Compiling proc-macro2 v1.0.107
+13:20:15 #21 20.09    Compiling quote v1.0.47
+13:20:15 #21 20.68    Compiling syn v3.0.10
+13:20:17 #21 22.56    Compiling libc v0.2.191
+13:20:17 #21 22.66    Compiling syn v2.0.119
+13:20:19 #21 24.38    Compiling serde v1.0.229
+13:20:19 #21 24.57    Compiling autocfg v1.5.1
+13:20:19 #21 24.68    Compiling serde_derive v1.0.229
+13:20:20 #21 25.50    Compiling libm v0.2.16
+13:20:20 #21 25.85    Compiling serde_core v1.0.229
+13:20:21 #21 26.48    Compiling crossbeam-utils v0.8.23
+13:20:21 #21 26.53    Compiling getrandom v0.4.3
+13:20:21 #21 26.58    Compiling crossbeam-epoch v0.9.21
+13:20:21 #21 26.63    Compiling rand_core v0.10.1
+13:20:21 #21 26.66    Compiling crossbeam-deque v0.8.8
+13:20:21 #21 26.71    Compiling tracing-attributes v0.1.31
+13:20:22 #21 27.07    Compiling portable-atomic v1.15.0
+13:20:22 #21 27.17    Compiling thiserror v2.0.21
+13:20:22 #21 27.24    Compiling rayon-core v1.13.0
+13:20:22 #21 27.28    Compiling thiserror-impl v2.0.21
+13:20:22 #21 27.63    Compiling paste v1.0.15
+13:20:22 #21 27.79    Compiling subtle v2.6.1
+13:20:22 #21 27.82    Compiling zeroize v1.9.1
+13:20:22 #21 27.86    Compiling cfg-if v1.0.5
+13:20:22 #21 27.87    Compiling typenum v1.20.1
+13:20:23 #21 28.08    Compiling hybrid-array v0.4.15
+13:20:23 #21 28.22    Compiling crypto-common v0.2.2
+13:20:23 #21 28.43    Compiling synstructure v0.14.0
+13:20:23 #21 28.56    Compiling zerofrom-derive v0.1.8
+13:20:23 #21 28.89    Compiling yoke-derive v0.8.4
+13:20:24 #21 29.18    Compiling block-buffer v0.12.1
+13:20:24 #21 29.21    Compiling jobserver v0.1.35
+13:20:24 #21 29.28    Compiling find-msvc-tools v0.1.15
+13:20:24 #21 29.33    Compiling shlex v2.0.1
+13:20:24 #21 29.36    Compiling cc v1.11.1
+13:20:24 #21 29.84    Compiling zerovec-derive v0.11.7
+13:20:25 #21 30.14    Compiling either v1.19.0
+13:20:25 #21 30.18    Compiling semver v1.0.28
+13:20:25 #21 30.25    Compiling rustc_version v0.4.1
+13:20:25 #21 30.32    Compiling num-traits v0.2.19
+13:20:25 #21 30.37    Compiling displaydoc v0.2.7
+13:20:26 #21 31.13    Compiling itertools v0.15.0
+13:20:26 #21 31.50    Compiling icu_locale_fallback_data v2.4.0
+13:20:26 #21 31.54    Compiling crunchy v0.2.4
+13:20:26 #21 31.59    Compiling wincode v0.6.3
+13:20:26 #21 31.69    Compiling icu_segmenter_data v2.4.0
+13:20:26 #21 31.74    Compiling cmov v0.5.4
+13:20:26 #21 31.78    Compiling ctutils v0.4.8
+13:20:26 #21 31.86    Compiling pastey v0.2.3
+13:20:26 #21 32.00    Compiling tiny-keccak v2.0.2
+13:20:27 #21 32.16    Compiling inout v0.2.6
+13:20:27 #21 32.19    Compiling const-oid v0.10.3
+13:20:27 #21 32.30    Compiling num-integer v0.1.47
+13:20:27 #21 32.37    Compiling curve25519-dalek v5.0.0
+13:20:27 #21 32.42    Compiling zerocopy v0.8.63
+13:20:27 #21 32.54    Compiling cipher v0.5.2
+13:20:27 #21 32.60    Compiling memchr v2.8.3
+13:20:27 #21 32.89    Compiling chacha20 v0.10.2
+13:20:27 #21 32.95    Compiling blake3 v1.8.7
+13:20:27 #21 33.05    Compiling zerocopy-derive v0.8.63
+13:20:28 #21 33.56    Compiling regex-syntax v0.8.11
+13:20:29 #21 34.89    Compiling rayon v1.12.0
+13:20:30 #21 35.45    Compiling parking_lot_core v0.9.12
+13:20:30 #21 35.51    Compiling bitflags v2.13.2
+13:20:30 #21 35.56    Compiling p3-maybe-rayon v0.8.0
+13:20:30 #21 35.59    Compiling rand v0.10.3
+13:20:30 #21 35.74    Compiling digest v0.11.3
+13:20:30 #21 35.77    Compiling pin-project-lite v0.2.17
+13:20:30 #21 35.82    Compiling tracing-core v0.1.36
+13:20:30 #21 35.92    Compiling tracing v0.1.44
+13:20:30 #21 35.97    Compiling p3-util v0.8.0
+13:20:30 #21 36.04    Compiling num-bigint v0.5.1
+13:20:31 #21 36.38    Compiling zerofrom v0.1.8
+13:20:31 #21 36.41    Compiling rustix v1.1.6
+13:20:31 #21 36.48    Compiling scopeguard v1.2.0
+13:20:31 #21 36.50    Compiling stable_deref_trait v1.2.1
+13:20:31 #21 36.51    Compiling yoke v0.8.4
+13:20:31 #21 36.55    Compiling lock_api v0.4.14
+13:20:31 #21 36.64    Compiling p3-field v0.8.0
+13:20:31 #21 36.97    Compiling linux-raw-sys v0.12.1
+13:20:33 #21 38.92    Compiling zerovec v0.11.9
+13:20:34 #21 39.17    Compiling smallvec v1.16.5
+13:20:34 #21 39.23    Compiling miden-crypto-derive v1.0.0-rc.1
+13:20:34 #21 39.36    Compiling miden-miette-derive v8.0.0
+13:20:34 #21 39.69    Compiling writeable v0.6.4
+13:20:34 #21 39.76    Compiling tinystr v0.8.5
+13:20:34 #21 39.80    Compiling p3-matrix v0.8.0
+13:20:34 #21 39.97    Compiling litemap v0.8.3
+13:20:35 #21 40.02    Compiling unicode-segmentation v1.13.3
+13:20:35 #21 40.12    Compiling convert_case v0.10.0
+13:20:35 #21 40.18    Compiling icu_locale_core v2.4.0
+13:20:35 #21 40.54    Compiling potential_utf v0.1.6
+13:20:35 #21 40.57    Compiling p3-symmetric v0.8.0
+13:20:35 #21 40.63    Compiling spin v0.12.3
+13:20:35 #21 40.67    Compiling zerotrie v0.2.5
+13:20:35 #21 40.81    Compiling utf_types v1.0.0
+13:20:36 #21 41.08    Compiling unicode-xid v0.2.6
+13:20:36 #21 41.10    Compiling derive_more-impl v2.1.1
+13:20:37 #21 42.45    Compiling utf8_iter v1.1.0
+13:20:37 #21 42.49    Compiling icu_provider v2.4.0
+13:20:37 #21 42.66    Compiling p3-dft v0.8.0
+13:20:38 #21 43.09    Compiling cpufeatures v0.3.1
+13:20:38 #21 43.46    Compiling icu_locale_fallback v2.4.0
+13:20:38 #21 43.54    Compiling icu_collections v2.4.0
+13:20:38 #21 43.67    Compiling unicode-width v0.1.14
+13:20:38 #21 43.78    Compiling critical-section v1.2.0
+13:20:38 #21 43.80    Compiling syn v1.0.109
+13:20:38 #21 43.93    Compiling cpubits v0.1.1
+13:20:39 #21 43.94    Compiling crypto-bigint v0.7.11
+13:20:39 #21 44.58    Compiling once_cell v1.21.4
+13:20:39 #21 44.66    Compiling icu_segmenter v2.4.0
+13:20:40 #21 45.25    Compiling der v0.8.3
+13:20:40 #21 45.75    Compiling ff v0.14.0
+13:20:40 #21 45.78    Compiling smawk v0.3.3
+13:20:40 #21 45.81    Compiling unicode-width v0.2.3
+13:20:40 #21 45.84    Compiling textwrap v0.16.4
+13:20:42 #21 47.69    Compiling p3-mds v0.8.0
+13:20:42 #21 47.74    Compiling hmac v0.13.0
+13:20:42 #21 47.78    Compiling owo-colors v4.4.0
+13:20:42 #21 47.99    Compiling miden-utils-core-derive v1.0.0-rc.1
+13:20:43 #21 48.16    Compiling group v0.14.0
+13:20:43 #21 48.20    Compiling spki v0.8.1
+13:20:43 #21 48.24    Compiling base16ct v1.0.0
+13:20:43 #21 48.27    Compiling sec1 v0.8.1
+13:20:43 #21 48.70    Compiling pkcs8 v0.11.0
+13:20:43 #21 48.75    Compiling hkdf v0.13.0
+13:20:43 #21 48.78    Compiling p3-poseidon1 v0.8.0
+13:20:43 #21 48.82    Compiling p3-poseidon2 v0.8.0
+13:20:43 #21 48.86    Compiling keccak v0.2.2
+13:20:44 #21 49.21    Compiling signature v3.0.0
+13:20:44 #21 49.23    Compiling log v0.4.35
+13:20:44 #21 49.27    Compiling p3-goldilocks v0.8.0
+13:20:44 #21 49.81    Compiling elliptic-curve v0.14.3
+13:20:44 #21 49.92    Compiling primefield v0.14.0
+13:20:44 #21 50.00    Compiling wnaf v0.14.1
+13:20:44 #21 50.03    Compiling miden-serde-utils v1.0.0-rc.1
+13:20:45 #21 50.11    Compiling rfc6979 v0.6.0
+13:20:45 #21 50.13    Compiling sha2 v0.11.1
+13:20:47 #21 52.93    Compiling ecdsa v0.17.0
+13:20:48 #21 53.08    Compiling primeorder v0.14.0
+13:20:48 #21 53.18    Compiling p3-keccak v0.8.0
+13:20:48 #21 53.24    Compiling spin v0.9.9
+13:20:48 #21 53.48    Compiling num-bigint v0.4.8
+13:20:48 #21 53.84    Compiling universal-hash v0.6.1
+13:20:48 #21 53.86    Compiling rand_xorshift v0.5.0
+13:20:48 #21 53.88    Compiling core_detect v1.0.0
+13:20:48 #21 53.90    Compiling constant_time_eq v0.4.2
+13:20:48 #21 53.94    Compiling arrayvec v0.7.8
+13:20:48 #21 53.98    Compiling miden-field v1.0.0-rc.1
+13:20:49 #21 54.03    Compiling unarray v0.1.4
+13:20:49 #21 54.05    Compiling proptest v1.12.0
+13:20:50 #21 55.26    Compiling poly1305 v0.9.1
+13:20:50 #21 55.30    Compiling num-rational v0.4.2
+13:20:50 #21 55.50    Compiling p3-challenger v0.8.0
+13:20:50 #21 55.68    Compiling ppv-lite86 v0.2.21
+13:20:50 #21 55.74    Compiling ed25519 v3.0.0
+13:20:50 #21 55.78    Compiling num-iter v0.1.46
+13:20:50 #21 55.80    Compiling aead v0.6.1
+13:20:50 #21 55.82    Compiling num-complex v0.4.6
+13:20:50 #21 55.92    Compiling miden-crypto v1.0.0-rc.1
+13:20:50 #21 56.01    Compiling sponge-cursor v0.1.0
+13:20:50 #21 56.04    Compiling sha3 v0.12.0
+13:20:51 #21 56.09    Compiling num v0.4.3
+13:20:51 #21 56.10    Compiling chacha20poly1305 v0.11.0
+13:20:51 #21 56.12    Compiling ed25519-dalek v3.0.0
+13:20:51 #21 56.17    Compiling rand_chacha v0.10.0
+13:20:51 #21 56.41    Compiling parking_lot v0.12.5
+13:20:51 #21 56.49    Compiling p3-blake3 v0.8.0
+13:20:51 #21 56.55    Compiling flume v0.12.0
+13:20:51 #21 56.59    Compiling k256 v0.14.0
+13:20:51 #21 56.82    Compiling x25519-dalek v3.0.0
+13:20:51 #21 56.84    Compiling miden-formatting v0.1.1
+13:20:51 #21 56.93    Compiling serde_spanned v1.1.3
+13:20:55 #21 60.16    Compiling miden-utils-sync v1.0.0-rc.1
+13:20:55 #21 60.19    Compiling miden-miette v8.0.0
+13:20:55 #21 60.48    Compiling miden-utils-indexing v1.0.0-rc.1
+13:20:55 #21 60.70    Compiling miden-debug-types v1.0.0-rc.1
+13:20:55 #21 60.90    Compiling foldhash v0.2.0
+13:20:56 #21 60.93    Compiling hashbrown v0.17.1
+13:20:56 #21 61.08    Compiling derive_more v2.1.1
+13:20:56 #21 61.68    Compiling miden-core v1.0.0-rc.1
+13:20:57 #21 62.99    Compiling ruint v1.21.1
+13:20:58 #21 63.41    Compiling ruint-macro v1.2.1
+13:20:58 #21 63.56    Compiling aho-corasick v1.1.5
+13:20:58 #21 63.93    Compiling equivalent v1.0.3
+13:20:59 #21 63.95    Compiling indexmap v2.14.2
+13:20:59 #21 64.10    Compiling regex-automata v0.4.18
+13:21:01 #21 66.10    Compiling miden-precompiles v1.0.0-rc.1
+13:21:01 #21 66.32    Compiling miden-assembly-syntax v1.0.0-rc.1
+13:21:01 #21 66.37    Compiling regex v1.13.1
+13:21:01 #21 66.46    Compiling p3-commit v0.8.0
+13:21:01 #21 66.54    Compiling p3-air v0.8.0
+13:21:02 #21 67.06    Compiling p3-security v0.8.0
+13:21:02 #21 67.35    Compiling miden-stark v1.0.0-rc.1
+13:21:03 #21 68.66    Compiling winnow v1.0.5
+13:21:03 #21 69.00    Compiling typeid v1.0.3
+13:21:04 #21 69.15    Compiling toml_parser v1.1.5+spec-1.1.0
+13:21:04 #21 69.38    Compiling miden-constraint-compiler v1.0.0-rc.1
+13:21:04 #21 69.54    Compiling toml_datetime v1.1.3+spec-1.1.0
+13:21:05 #21 70.12    Compiling miden-ace v1.0.0-rc.1
+13:21:05 #21 70.69    Compiling erased-serde v0.4.11
+13:21:05 #21 70.89    Compiling miden-air-definitions v1.0.0-rc.1
+13:21:09 #21 74.52    Compiling rustc-hash v2.1.3
+13:21:09 #21 74.86    Compiling miden-rowan v0.16.4
+13:21:12 #21 77.17    Compiling miden-utils-diagnostics v1.0.0-rc.1
+13:21:12 #21 77.25    Compiling fastrand v2.5.0
+13:21:12 #21 77.40    Compiling tempfile v3.27.0
+13:21:12 #21 77.49    Compiling miden-assembly-syntax-cst v1.0.0-rc.1
+13:21:13 #21 78.07    Compiling midenc-hir-type v1.0.0-rc.1
+13:21:14 #21 79.85    Compiling miden-mast-package v1.0.0-rc.1
+13:21:15 #21 80.66    Compiling priority-queue v2.7.0
+13:21:15 #21 80.72    Compiling version-ranges v0.1.3
+13:21:15 #21 80.76    Compiling pubgrub v0.3.0
+13:21:15 #21 81.03    Compiling toml_writer v1.2.0+spec-1.1.0
+13:21:16 #21 81.07    Compiling toml v1.2.1+spec-1.1.0
+13:21:16 #21 81.45    Compiling serde-untagged v0.1.9
+13:21:16 #21 81.51    Compiling miden-package-registry v1.0.0-rc.1
+13:21:16 #21 81.76    Compiling fs-err v3.3.2
+13:21:16 #21 81.81    Compiling utf8parse v0.2.2
+13:21:16 #21 81.83    Compiling anstyle-parse v1.0.0
+13:21:16 #21 81.88    Compiling miden-project v1.0.0-rc.1
+13:21:17 #21 82.81    Compiling anstyle-query v1.1.5
+13:21:17 #21 83.04    Compiling anstyle v1.0.14
+13:21:18 #21 83.08    Compiling colorchoice v1.0.5
+13:21:18 #21 83.10    Compiling is_terminal_polyfill v1.70.2
+13:21:18 #21 83.11    Compiling jiff-core v0.1.4
+13:21:18 #21 83.38    Compiling prettyplease v0.3.0
+13:21:18 #21 83.43    Compiling jiff v0.2.42
+13:21:19 #21 84.28    Compiling anstream v1.0.0
+13:21:19 #21 84.34    Compiling miden-assembly v1.0.0-rc.1
+13:21:21 #21 86.46    Compiling env_filter v2.0.0
+13:21:21 #21 86.52    Compiling env_logger v0.11.11
+13:21:21 #21 87.02    Compiling miden-core-lib-codegen v1.0.0-rc.1
+13:21:22 #21 87.17    Compiling miden-core-lib v1.0.0-rc.1
+13:21:27 #21 92.92    Compiling same-file v1.0.6
+13:21:27 #21 92.94    Compiling strsim v0.11.1
+13:21:27 #21 93.01    Compiling ident_case v1.0.1
+13:21:27 #21 93.02    Compiling darling_core v0.24.1
+13:21:28 #21 93.76    Compiling walkdir v2.5.0
+13:21:57 #21 122.1    Compiling miden-processor v1.0.0-rc.1
+13:21:58 #21 123.7    Compiling p256 v0.14.0
+13:21:59 #21 124.3    Compiling anyhow v1.0.104
+13:22:01 #21 126.6    Compiling miden-protocol-build-utils v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protocol-build-utils)
+13:22:01 #21 126.7    Compiling darling_macro v0.24.1
+13:22:05 #21 130.3    Compiling darling v0.24.1
+13:22:07 #21 132.3    Compiling bon-macros v3.10.3
+13:22:09 #21 135.0    Compiling miden-air v1.0.0-rc.1
+13:22:18 #21 143.9    Compiling serde-wincode v0.1.2
+13:22:22 #21 147.4    Compiling heck v0.5.0
+13:22:32 #21 157.1    Compiling prost-derive v0.14.6
+13:22:32 #21 158.1    Compiling miden-precompiles-stark v1.0.0-rc.1
+13:22:33 #21 158.8    Compiling miden-vm-stark v1.0.0-rc.1
+13:22:34 #21 159.7    Compiling miden-protocol v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protocol)
+13:22:37 #21 162.6    Compiling bytes v1.12.1
+13:23:07 #21 192.8    Compiling miden-verifier v1.0.0-rc.1
+13:23:07 #21 192.9    Compiling bon v3.10.3
+13:23:08 #21 192.9    Compiling rand_xoshiro v0.8.1
+13:23:08 #21 193.0    Compiling bech32 v0.11.1
+13:23:10 #21 196.0    Compiling fnv v1.0.7
+13:23:16 #21 201.2    Compiling prost v0.14.6
+13:23:16 #21 201.3    Compiling adler2 v2.0.1
+13:23:16 #21 201.3    Compiling gimli v0.34.0
+13:23:16 #21 202.0    Compiling addr2line v0.27.1
+13:23:17 #21 202.1    Compiling miniz_oxide v0.9.1
+13:23:17 #21 202.1    Compiling prost-types v0.14.6
+13:23:17 #21 202.5    Compiling object v0.40.0
+13:23:18 #21 203.8    Compiling logos-codegen v0.15.1
+13:23:18 #21 203.9    Compiling pulldown-cmark v0.13.6
+13:23:18 #21 203.9    Compiling rustc-demangle v0.1.28
+13:23:18 #21 204.0    Compiling backtrace v0.3.77
+13:23:19 #21 204.3    Compiling is_ci v1.2.0
+13:23:19 #21 204.3    Compiling beef v0.5.2
+13:23:19 #21 204.4    Compiling lazy_static v1.5.1
+13:23:19 #21 204.4    Compiling foldhash v0.1.5
+13:23:19 #21 204.4    Compiling unicase v2.10.0
+13:23:19 #21 204.8    Compiling hashbrown v0.15.5
+13:23:20 #21 205.3    Compiling supports-color v3.0.2
+13:23:20 #21 205.6    Compiling backtrace-ext v0.2.1
+13:23:20 #21 205.6    Compiling logos-codegen v0.16.1
+13:23:20 #21 206.0    Compiling toml_edit v0.25.19+spec-1.1.0
+13:23:21 #21 206.2    Compiling terminal_size v0.4.4
+13:23:21 #21 206.2    Compiling miette-derive v7.6.0
+13:23:21 #21 206.6    Compiling supports-hyperlinks v3.2.0
+13:23:21 #21 206.6    Compiling supports-unicode v3.0.0
+13:23:21 #21 206.6    Compiling fixedbitset v0.5.9
+13:23:21 #21 206.7    Compiling petgraph v0.8.3
+13:23:21 #21 207.0    Compiling miette v7.6.0
+13:23:22 #21 207.3    Compiling proc-macro-crate v3.5.0
+13:23:22 #21 207.4    Compiling logos-derive v0.16.1
+13:23:22 #21 207.7    Compiling logos-derive v0.15.1
+13:23:22 #21 207.8    Compiling pulldown-cmark-to-cmark v22.0.3
+13:23:26 #21 212.0    Compiling multimap v0.10.1
+13:23:27 #21 212.0    Compiling prost-build v0.14.6
+13:23:31 #21 216.5    Compiling logos v0.15.1
+13:23:31 #21 216.6    Compiling logos v0.16.1
+13:23:31 #21 216.6    Compiling miden-protobuf-derive v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protobuf-derive)
+13:23:33 #21 218.2    Compiling prost-reflect v0.16.5
+13:23:34 #21 219.2    Compiling protox-parse v0.9.0
+13:23:39 #21 224.3    Compiling futures-core v0.3.34
+13:23:39 #21 224.3    Compiling itoa v1.0.19
+13:23:53 #21 238.4    Compiling protox v0.9.1
+13:23:53 #21 238.6    Compiling miden-protobuf v1.0.0-rc.1 (/src/deps/protocol/crates/miden-protobuf)
+13:23:53 #21 238.6    Compiling miden-objects v1.0.0-rc.1 (/src/deps/protocol/crates/miden-objects)
+13:23:58 #21 243.5    Compiling futures-sink v0.3.34
+13:23:58 #21 243.9    Compiling mio v1.2.5
+13:23:59 #21 244.1    Compiling socket2 v0.6.5
+13:23:59 #21 244.3    Compiling tokio-macros v2.7.2
+13:23:59 #21 244.5    Compiling tokio v1.54.1
+13:24:04 #21 249.9    Compiling slab v0.4.12
+13:25:29 #21 335.0    Compiling futures-channel v0.3.34
+13:26:16 #21 381.3    Compiling futures-macro v0.3.34
+13:26:16 #21 381.5    Compiling futures-io v0.3.34
+13:26:16 #21 381.6    Compiling futures-task v0.3.34
+13:26:16 #21 381.6    Compiling futures-util v0.3.34
+13:26:48 #21 413.7    Compiling static_assertions v1.1.0
+13:27:02 #21 427.1    Compiling http v1.5.0
+13:27:02 #21 427.7    Compiling byteorder v1.5.0
+13:27:02 #21 427.7    Compiling hex v0.4.3
+13:27:02 #21 427.8    Compiling prettyplease v0.2.37
+13:27:02 #21 427.9    Compiling uint v0.10.2
+13:27:02 #21 427.9    Compiling fixed-hash v0.8.0
+13:27:02 #21 428.0    Compiling tokio-util v0.7.20
+13:27:03 #21 428.3    Compiling miden-standards v1.0.0-rc.1 (/src/deps/protocol/crates/miden-standards)
+13:27:57 #21 482.7    Compiling primitive-types v0.14.0
+13:27:59 #21 484.3    Compiling http-body v1.1.0
+13:27:59 #21 484.3    Compiling codegen v0.3.0
+13:27:59 #21 484.4    Compiling ring v0.17.14
+13:27:59 #21 484.6    Compiling build-rs v0.3.6
+13:27:59 #21 484.7    Compiling httparse v1.10.1
+13:27:59 #21 484.8    Compiling miden-node-proto-build v0.18.3 (https://github.com/0xMiden/node?rev=cb483a65e9ad45cdfe5a1297fb2c8b779ede3053#cb483a65)
+13:28:03 #21 488.8    Compiling tonic-build v0.14.9
+13:28:12 #21 498.1    Compiling try-lock v0.2.5
+13:28:13 #21 498.1    Compiling tower-service v0.3.3
+13:28:13 #21 498.1    Compiling zmij v1.0.23
+13:28:13 #21 498.1    Compiling atomic-waker v1.1.2
+13:28:13 #21 498.2    Compiling h2 v0.4.20
+13:28:15 #21 500.2    Compiling want v0.3.2
+13:28:15 #21 500.3    Compiling tonic-prost-build v0.14.9
+13:28:15 #21 500.5    Compiling getrandom v0.2.17
+13:28:15 #21 500.6    Compiling rustls-pki-types v1.16.0
+13:28:15 #21 500.8    Compiling untrusted v0.9.0
+13:28:15 #21 500.8    Compiling serde_json v1.0.154
+13:28:15 #21 500.9    Compiling httpdate v1.0.3
+13:28:15 #21 501.0    Compiling hyper v1.12.0
+13:28:19 #21 504.2    Compiling const-hex v1.19.3
+13:28:19 #21 504.3    Compiling syn-solidity v1.7.3
+13:28:20 #21 505.1    Compiling macro-string v0.2.0
+13:28:20 #21 505.1    Compiling async-trait v0.1.92
+13:28:20 #21 505.4    Compiling proc-macro-error-attr3 v3.0.1
+13:28:20 #21 505.5    Compiling rustls v0.23.46
+13:28:20 #21 505.5    Compiling percent-encoding v2.3.2
+13:28:20 #21 505.6    Compiling sync_wrapper v1.0.2
+13:28:20 #21 505.6    Compiling dunce v1.0.5
+13:28:20 #21 505.6    Compiling tower-layer v0.3.3
+13:28:20 #21 505.7    Compiling alloy-sol-macro-input v1.7.3
+13:28:20 #21 505.8    Compiling form_urlencoded v1.2.3
+13:28:20 #21 505.8    Compiling proc-macro-error3 v3.0.1
+13:28:21 #21 506.7    Compiling rustls-webpki v0.103.17
+13:28:22 #21 507.5    Compiling hyper-util v0.1.21
+13:28:23 #21 508.1    Compiling http-body-util v0.1.5
+13:28:23 #21 508.2    Compiling sha3 v0.11.0
+13:28:23 #21 508.3    Compiling ryu v1.0.23
+13:28:23 #21 508.4    Compiling mime v0.3.18
+13:28:23 #21 508.5    Compiling axum-core v0.5.6
+13:28:24 #21 509.1    Compiling serde_urlencoded v0.7.1
+13:28:24 #21 509.2    Compiling alloy-sol-macro-expander v1.7.3
+13:28:31 #21 516.2    Compiling tower v0.5.3
+13:28:31 #21 516.6    Compiling futures-executor v0.3.34
+13:28:31 #21 516.8    Compiling serde_path_to_error v0.1.20
+13:28:32 #21 517.1    Compiling pin-project-internal v1.2.0
+13:28:32 #21 517.6    Compiling pkg-config v0.3.34
+13:28:32 #21 517.7    Compiling vcpkg v0.2.15
+13:28:32 #21 517.8    Compiling iana-time-zone v0.1.65
+13:28:32 #21 518.0    Compiling matchit v0.8.4
+13:28:33 #21 518.2    Compiling openssl-probe v0.2.2
+13:28:33 #21 518.2    Compiling rustls-native-certs v0.8.5
+13:28:33 #21 518.5    Compiling axum v0.8.9
+13:28:35 #21 520.2    Compiling chrono v0.4.45
+13:28:36 #21 521.2    Compiling libsqlite3-sys v0.35.0
+13:28:36 #21 521.3    Compiling pin-project v1.2.0
+13:28:36 #21 521.4    Compiling alloy-primitives v1.7.3
+13:28:46 #21 531.1    Compiling futures v0.3.34
+13:28:46 #21 531.2    Compiling tokio-rustls v0.26.6
+13:28:46 #21 531.2    Compiling alloy-sol-macro v1.7.3
+13:28:46 #21 531.6    Compiling hyper-timeout v0.5.2
+13:28:46 #21 531.6    Compiling miden-agglayer v1.0.0-rc.1 (/src/deps/protocol/crates/miden-agglayer)
+13:28:50 #21 535.2    Compiling tokio-stream v0.1.19
+13:28:50 #21 535.4    Compiling base64 v0.22.1
+13:28:50 #21 535.6    Compiling tonic v0.14.9
+13:28:57 #21 542.4    Compiling alloy-sol-types v1.7.3
+13:28:58 #21 543.3    Compiling miden-client-core v0.18.2 (/src/deps/client/crates/core)
+13:29:24 #21 569.1    Compiling miden-client-proto v0.18.2 (/src/deps/client/crates/proto)
+13:29:25 #21 571.0    Compiling miden-prover v1.0.0-rc.1
+13:29:27 #21 572.6    Compiling hashlink v0.10.0
+13:29:27 #21 572.7    Compiling tonic-prost v0.14.9
+13:29:27 #21 572.7    Compiling miden-client-grpc v0.18.2 (/src/deps/client/crates/grpc)
+13:29:29 #21 574.5    Compiling miden-usdcx v1.0.0-rc.1 (/src/deps/protocol/crates/miden-usdcx)
+13:29:33 #21 578.1    Compiling deadpool-runtime v0.1.4
+13:29:33 #21 578.3    Compiling fallible-streaming-iterator v0.1.9
+13:29:33 #21 578.3    Compiling fallible-iterator v0.3.0
+13:29:33 #21 578.4    Compiling rusqlite_migration v2.3.0
+13:29:33 #21 578.7    Compiling rusqlite v0.37.0
+13:29:35 #21 580.5    Compiling miden-tx v1.0.0-rc.1 (/src/deps/protocol/crates/miden-tx)
+13:29:42 #21 587.6    Compiling miden-client v0.18.2 (/src/deps/client/crates/rust-client)
+13:29:44 #21 589.3    Compiling num_cpus v1.17.0
+13:29:44 #21 589.6    Compiling clap_lex v1.1.2
+13:29:45 #21 590.1    Compiling clap_builder v4.6.7
+13:29:48 #21 594.1    Compiling deadpool v0.12.3
+13:30:03 #21 608.6    Compiling deadpool-sync v0.1.4
+13:30:03 #21 608.7    Compiling tonic-health v0.14.9
+13:30:03 #21 608.9    Compiling miden-tx-batch v1.0.0-rc.1 (/src/deps/protocol/crates/miden-tx-batch)
+13:30:10 #21 615.6    Compiling clap_derive v4.6.9
+13:30:11 #21 616.1    Compiling clap v4.6.9
+13:30:37 #21 642.5    Compiling miden-client-sqlite-store v0.18.2 (/src/deps/client/crates/sqlite-store)
+13:30:52 #21 657.6    Compiling drex-atomic-ccb v0.1.0 (/src/crates/atomic-ccb)
+13:30:56 #21 661.5    Compiling drex-participant v0.1.0 (/src/crates/participant)
+13:31:12 #21 677.1    Compiling drex-scd v0.1.0 (/src/crates/scd)
+13:31:18 #21 683.7    Compiling drex-borrower v0.1.0 (/src/crates/borrower)
+13:31:18 #21 683.8    Compiling drex-fidc v0.1.0 (/src/crates/fidc)
+13:31:19 #21 684.7    Compiling drex-credit v0.1.0 (/src/crates/credit)
+13:31:23 #21 688.4    Compiling drex-ccb-runner v0.1.0 (/src/crates/ccb-runner)
+13:33:30 #21 815.3     Finished `release` profile [optimized] target(s) in 13m 35s
+13:33:30 #21 815.6   Installing /out/bin/drex-credit-api
+13:33:30 #21 815.6   Installing /out/bin/drex-credit-e2e
+13:33:30 #21 815.6   Installing /out/bin/drex-credit-role
+13:33:30 #21 815.7    Installed package `drex-ccb-runner v0.1.0 (/src/crates/ccb-runner)` (executables `drex-credit-api`, `drex-credit-e2e`, `drex-credit-role`)
+13:33:30 #21 815.7 warning: be sure to add `/out/bin` to your PATH to be able to run the installed binaries
+13:33:31 #21 DONE 816.1s
+13:33:31 
+13:33:31 #22 [credit-e2e 2/2] COPY --from=build-credit /out/bin/drex-credit-e2e /usr/local/bin/drex-credit-e2e
+13:33:31 #22 DONE 0.1s
+13:33:31 
+13:33:31 #23 exporting to image
+13:33:31 #23 exporting layers
+13:33:33 #23 exporting layers 1.8s done
+13:33:33 #23 exporting manifest sha256:19d66da7b2cb348946a82858d23b12e0b8e938525377709aab16c6b9cd0a34e2 done
+13:33:33 #23 exporting config sha256:379567141910fb8ae1e8f491a4d16c773a3831e259044f14ed90cf418623cce5 done
+13:33:33 #23 exporting attestation manifest sha256:a3e6c90b3a9e4b857817c2541d0e767537e4851f2784166baec6d7f3b8487d59 done
+13:33:33 #23 exporting manifest list sha256:ab682f0a5e2354b9a55bae435153033f671fd9d7626003eed258a61df860e05b done
+13:33:33 #23 naming to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest done
+13:33:33 #23 unpacking to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest
+13:33:33 #23 unpacking to docker.io/library/lift-credit-v2-ccb-credit-e2e:latest 0.2s done
+13:33:33 #23 DONE 2.1s
+13:33:33 
+13:33:33 #24 resolving provenance for metadata file
+13:33:33 #24 DONE 0.0s
+13:33:33  Image lift-credit-v2-ccb-credit-e2e Built 
+13:33:33  Image otel/opentelemetry-collector-contrib:0.157.0 Pulling 
+13:33:35  99ad7f029748 Pulling fs layer 0B
+13:33:35  39fdc331fabd Pulling fs layer 0B
+13:33:35  53ae21fd800f Pulling fs layer 0B
+13:33:36  53ae21fd800f Download complete 0B
+13:33:36  99ad7f029748 Download complete 0B
+13:33:36  99ad7f029748 Pull complete 0B
+13:33:36  39fdc331fabd Downloading 1.049MB
+13:33:36  39fdc331fabd Downloading 2.097MB
+13:33:36  39fdc331fabd Downloading 2.097MB
+13:33:36  39fdc331fabd Downloading 3.146MB
+13:33:36  39fdc331fabd Downloading 4.194MB
+13:33:36  39fdc331fabd Downloading 5.243MB
+13:33:37  39fdc331fabd Downloading 5.243MB
+13:33:37  39fdc331fabd Downloading 6.291MB
+13:33:37  39fdc331fabd Downloading 7.34MB
+13:33:37  39fdc331fabd Downloading 8.389MB
+13:33:37  39fdc331fabd Downloading 8.389MB
+13:33:37  39fdc331fabd Downloading 9.437MB
+13:33:37  39fdc331fabd Downloading 10.49MB
+13:33:37  39fdc331fabd Downloading 10.49MB
+13:33:37  39fdc331fabd Downloading 11.53MB
+13:33:37  39fdc331fabd Downloading 11.53MB
+13:33:38  39fdc331fabd Downloading 12.58MB
+13:33:38  39fdc331fabd Downloading 13.63MB
+13:33:38  39fdc331fabd Downloading 14.68MB
+13:33:38  39fdc331fabd Downloading 15.73MB
+13:33:38  39fdc331fabd Downloading 15.73MB
+13:33:38  39fdc331fabd Downloading 16.78MB
+13:33:38  39fdc331fabd Downloading 17.83MB
+13:33:38  39fdc331fabd Downloading 17.83MB
+13:33:38  39fdc331fabd Downloading 18.87MB
+13:33:38  39fdc331fabd Downloading 18.87MB
+13:33:39  39fdc331fabd Downloading 19.92MB
+13:33:39  39fdc331fabd Downloading 20.97MB
+13:33:39  39fdc331fabd Downloading 20.97MB
+13:33:39  39fdc331fabd Downloading 22.02MB
+13:33:39  39fdc331fabd Downloading 23.07MB
+13:33:39  39fdc331fabd Downloading 24.12MB
+13:33:39  39fdc331fabd Downloading 24.12MB
+13:33:39  39fdc331fabd Downloading 25.17MB
+13:33:39  39fdc331fabd Downloading 26.21MB
+13:33:39  39fdc331fabd Downloading 27.26MB
+13:33:40  39fdc331fabd Downloading 28.31MB
+13:33:40  39fdc331fabd Downloading 28.31MB
+13:33:40  39fdc331fabd Downloading 29.36MB
+13:33:40  39fdc331fabd Downloading 30.41MB
+13:33:40  39fdc331fabd Downloading 31.46MB
+13:33:40  39fdc331fabd Downloading 31.46MB
+13:33:40  39fdc331fabd Downloading 32.51MB
+13:33:40  39fdc331fabd Downloading 33.55MB
+13:33:40  39fdc331fabd Downloading 34.6MB
+13:33:40  39fdc331fabd Downloading 34.6MB
+13:33:41  39fdc331fabd Downloading 35.65MB
+13:33:41  39fdc331fabd Downloading 36.7MB
+13:33:41  39fdc331fabd Downloading 36.7MB
+13:33:41  39fdc331fabd Downloading 37.75MB
+13:33:41  39fdc331fabd Downloading 38.8MB
+13:33:41  39fdc331fabd Downloading 39.85MB
+13:33:41  39fdc331fabd Downloading 39.85MB
+13:33:41  39fdc331fabd Downloading 40.89MB
+13:33:41  39fdc331fabd Downloading 41.94MB
+13:33:41  39fdc331fabd Downloading 41.94MB
+13:33:42  39fdc331fabd Downloading 42.99MB
+13:33:42  39fdc331fabd Downloading 42.99MB
+13:33:42  39fdc331fabd Downloading 44.04MB
+13:33:42  39fdc331fabd Downloading 44.04MB
+13:33:42  39fdc331fabd Downloading 45.09MB
+13:33:42  39fdc331fabd Downloading 45.09MB
+13:33:42  39fdc331fabd Downloading 46.14MB
+13:33:42  39fdc331fabd Downloading 47.19MB
+13:33:42  39fdc331fabd Downloading 47.19MB
+13:33:42  39fdc331fabd Downloading 48.23MB
+13:33:43  39fdc331fabd Downloading 48.23MB
+13:33:43  39fdc331fabd Downloading 49.28MB
+13:33:43  39fdc331fabd Downloading 49.28MB
+13:33:43  39fdc331fabd Downloading 50.33MB
+13:33:43  39fdc331fabd Downloading 50.33MB
+13:33:43  39fdc331fabd Downloading 51.38MB
+13:33:43  39fdc331fabd Downloading 52.43MB
+13:33:43  39fdc331fabd Downloading 52.43MB
+13:33:43  39fdc331fabd Downloading 53.48MB
+13:33:43  39fdc331fabd Downloading 53.48MB
+13:33:44  39fdc331fabd Downloading 54.53MB
+13:33:44  39fdc331fabd Downloading 55.57MB
+13:33:44  39fdc331fabd Downloading 56.62MB
+13:33:44  39fdc331fabd Downloading 56.62MB
+13:33:44  39fdc331fabd Downloading 57.67MB
+13:33:44  39fdc331fabd Downloading 58.37MB
+13:33:44  39fdc331fabd Downloading 58.72MB
+13:33:44  39fdc331fabd Downloading 59.77MB
+13:33:44  39fdc331fabd Downloading 59.77MB
+13:33:44  39fdc331fabd Downloading 60.82MB
+13:33:45  39fdc331fabd Downloading 60.82MB
+13:33:45  39fdc331fabd Downloading 61.87MB
+13:33:45  39fdc331fabd Downloading 61.87MB
+13:33:45  39fdc331fabd Downloading 62.91MB
+13:33:45  39fdc331fabd Downloading 63.96MB
+13:33:45  39fdc331fabd Downloading 63.96MB
+13:33:45  39fdc331fabd Downloading 65.01MB
+13:33:45  39fdc331fabd Downloading 65.01MB
+13:33:45  39fdc331fabd Downloading 66.06MB
+13:33:45  39fdc331fabd Downloading 66.06MB
+13:33:46  39fdc331fabd Downloading 66.06MB
+13:33:46  39fdc331fabd Downloading 66.06MB
+13:33:46  39fdc331fabd Downloading 67.11MB
+13:33:46  39fdc331fabd Downloading 68.16MB
+13:33:46  39fdc331fabd Downloading 68.16MB
+13:33:46  39fdc331fabd Downloading 69.21MB
+13:33:46  39fdc331fabd Downloading 70.25MB
+13:33:46  39fdc331fabd Downloading 70.25MB
+13:33:46  39fdc331fabd Downloading 71.3MB
+13:33:46  39fdc331fabd Downloading 72.35MB
+13:33:47  39fdc331fabd Downloading 72.35MB
+13:33:47  39fdc331fabd Downloading 73.4MB
+13:33:47  39fdc331fabd Downloading 73.4MB
+13:33:47  39fdc331fabd Downloading 74.45MB
+13:33:47  39fdc331fabd Downloading 74.45MB
+13:33:47  39fdc331fabd Downloading 75.5MB
+13:33:47  39fdc331fabd Downloading 75.5MB
+13:33:47  39fdc331fabd Downloading 76.55MB
+13:33:47  39fdc331fabd Downloading 77.59MB
+13:33:47  39fdc331fabd Downloading 77.59MB
+13:33:48  39fdc331fabd Downloading 78.64MB
+13:33:48  39fdc331fabd Downloading 79.69MB
+13:33:48  39fdc331fabd Downloading 80.74MB
+13:33:48  39fdc331fabd Downloading 80.74MB
+13:33:48  39fdc331fabd Downloading 81.79MB
+13:33:48  39fdc331fabd Downloading 82.84MB
+13:33:48  39fdc331fabd Downloading 82.84MB
+13:33:48  39fdc331fabd Downloading 83.89MB
+13:33:48  39fdc331fabd Downloading 84.93MB
+13:33:48  39fdc331fabd Downloading 84.93MB
+13:33:49  39fdc331fabd Downloading 85.98MB
+13:33:49  39fdc331fabd Downloading 85.98MB
+13:33:49  39fdc331fabd Downloading 87.03MB
+13:33:49  39fdc331fabd Downloading 87.11MB
+13:33:49  39fdc331fabd Downloading 88.08MB
+13:33:49  39fdc331fabd Downloading 89.13MB
+13:33:49  39fdc331fabd Downloading 89.13MB
+13:33:49  39fdc331fabd Downloading 90.18MB
+13:33:49  39fdc331fabd Downloading 90.18MB
+13:33:49  39fdc331fabd Downloading 91.23MB
+13:33:50  39fdc331fabd Downloading 92.27MB
+13:33:50  39fdc331fabd Downloading 92.27MB
+13:33:50  39fdc331fabd Downloading 93.32MB
+13:33:50  39fdc331fabd Downloading 94.37MB
+13:33:50  39fdc331fabd Downloading 94.37MB
+13:33:50  39fdc331fabd Downloading 95.42MB
+13:33:50  39fdc331fabd Downloading 95.42MB
+13:33:50  39fdc331fabd Downloading 96.47MB
+13:33:50  39fdc331fabd Downloading 96.47MB
+13:33:50  39fdc331fabd Downloading 97.52MB
+13:33:51  39fdc331fabd Downloading 98.57MB
+13:33:51  39fdc331fabd Downloading 98.57MB
+13:33:51  39fdc331fabd Downloading 99.61MB
+13:33:51  39fdc331fabd Downloading 99.61MB
+13:33:51  39fdc331fabd Downloading 100.7MB
+13:33:51  39fdc331fabd Downloading 101.7MB
+13:33:51  39fdc331fabd Download complete 0B
+13:33:51  39fdc331fabd Extracting 1B
+13:33:51  39fdc331fabd Extracting 1B
+13:33:51  39fdc331fabd Extracting 1B
+13:33:51  39fdc331fabd Extracting 1B
+13:33:52  39fdc331fabd Extracting 1B
+13:33:52  39fdc331fabd Extracting 1B
+13:33:52  39fdc331fabd Extracting 1B
+13:33:52  39fdc331fabd Extracting 1B
+13:33:52  39fdc331fabd Extracting 1B
+13:33:52  53ae21fd800f Pull complete 0B
+13:33:52  39fdc331fabd Pull complete 0B
+13:33:52  Image otel/opentelemetry-collector-contrib:0.157.0 Pulled 
+13:33:52  Network lift-credit-v2-ccb_default Creating 
+13:33:52  Network lift-credit-v2-ccb_default Created 
+13:33:52  Volume lift-credit-v2-ccb_node-data Creating 
+13:33:52  Volume lift-credit-v2-ccb_node-data Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-otel-collector-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-otel-collector-1 Created 
+13:33:52  Container lift-credit-v2-ccb-tx-prover-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-genesis-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-tx-prover-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-genesis-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-validator-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-validator-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-node-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-validator-3-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-validator-1-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-validator-2-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-validator-2-1 Created 
+13:33:52  Container lift-credit-v2-ccb-validator-3-1 Created 
+13:33:52  Container lift-credit-v2-ccb-validator-1-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-node-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-deploy-fee-collector-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Created 
+13:33:52  Container lift-credit-v2-ccb-deploy-fee-collector-1 Created 
+13:33:52  Container lift-credit-v2-ccb-sequencer-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-sequencer-1 Created 
+13:33:52  Container lift-credit-v2-ccb-ntx-builder-1 Creating 
+13:33:52  Container lift-credit-v2-ccb-ntx-builder-1 Created 
+13:33:52  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Starting 
+13:33:52  Container lift-credit-v2-ccb-otel-collector-1 Starting 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Started 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+13:33:53  Container lift-credit-v2-ccb-otel-collector-1 Started 
+13:33:53  Container lift-credit-v2-ccb-tx-prover-1 Starting 
+13:33:53  Container lift-credit-v2-ccb-tx-prover-1 Started 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-genesis-1 Starting 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-genesis-1 Started 
+13:33:53  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Starting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Started 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+13:33:54  Container lift-credit-v2-ccb-validator-1-1 Starting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+13:33:54  Container lift-credit-v2-ccb-validator-2-1 Starting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+13:33:54  Container lift-credit-v2-ccb-validator-3-1 Starting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-node-1 Starting 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-node-1 Started 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+13:33:54  Container lift-credit-v2-ccb-validator-2-1 Started 
+13:33:54  Container lift-credit-v2-ccb-validator-3-1 Started 
+13:33:54  Container lift-credit-v2-ccb-validator-1-1 Started 
+13:33:54  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+13:33:55  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+13:33:55  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Starting 
+13:33:55  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+13:33:55  Container lift-credit-v2-ccb-deploy-fee-collector-1 Starting 
+13:33:55  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Started 
+13:33:55  Container lift-credit-v2-ccb-deploy-fee-collector-1 Started 
+13:33:55  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+13:33:58  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+13:33:58  Container lift-credit-v2-ccb-sequencer-1 Starting 
+13:33:58  Container lift-credit-v2-ccb-sequencer-1 Started 
+13:33:58  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+13:33:58  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+13:33:58  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+13:34:03  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+13:34:03  Container lift-credit-v2-ccb-ntx-builder-1 Starting 
+13:34:03  Container lift-credit-v2-ccb-ntx-builder-1 Started 
+13:34:03  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-tx-prover-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-otel-collector-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-validator-2-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-ntx-builder-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-validator-3-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-validator-1-1 Waiting 
+13:34:03  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+13:34:04  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+13:34:04  Container lift-credit-v2-ccb-tx-prover-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+13:34:04  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-ntx-builder-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+13:34:04  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+13:34:04  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+13:34:04  Container lift-credit-v2-ccb-validator-3-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-validator-1-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-validator-2-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-otel-collector-1 Healthy 
+13:34:04  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+13:34:04  Volume lift-credit-v2-ccb_credit-state Creating 
+13:34:04  Volume lift-credit-v2-ccb_credit-state Created 
+13:34:04  Container lift-credit-v2-ccb-credit-e2e-run-dd66c3820acc Creating 
+13:34:04  Container lift-credit-v2-ccb-credit-e2e-run-dd66c3820acc Created 
+13:34:04 == bond ==
+13:34:05 account  scd  0x5e93b62eef81313166eaa34c70059e
+13:34:05 account  issuer  0x433839d440b3c1014bd4bfe5aa6d14
+13:34:05 account  creditor  0x213aaf45a057eb414f77d36460dd46
+13:34:05 account  investor  0x660da680e9d8e6c10eff6a20a4f90a
+13:34:05 account  borrower  0x269f7c63fc6308c14e356a4534c9f0
+13:34:18 01-fund-wallets  tx 0x000818c35376221fd7feece8b0186c2450d65e50504402040421df21022fcb17  block 8
+13:34:29 02-issuer-claims-fees  tx 0xe1cfd530ddbeb86b4343283f6b619c2537cf70ec6958c433eab66bffcaf49624  block 12
+13:34:29 account  stablecoin-faucet  0x2af34da765b403b17f138faa3c96a6
+13:34:29 0x433839d440b3c1014bd4bfe5aa6d14-0x10ba70722bf9496516a42b25b80d2516a8945a41d77fcf7121c415f795dcdf41-fund-stablecoin-faucet  proving 0xed15c614f512991c6aa866208738cf3b061d9b2ec83de1010f2919380fe56e21
+13:34:37 0x433839d440b3c1014bd4bfe5aa6d14-0x10ba70722bf9496516a42b25b80d2516a8945a41d77fcf7121c415f795dcdf41-fund-stablecoin-faucet  0xed15c614f512991c6aa866208738cf3b061d9b2ec83de1010f2919380fe56e21  block 15
+13:34:37 0x2af34da765b403b17f138faa3c96a6-0x10ba70722bf9496516a42b25b80d2516a8945a41d77fcf7121c415f795dcdf41-deploy-stablecoin-faucet  proving 0x2f805ad1d840dc0bd1526496cc14264161562bd93793133c593f99dacc28f332
+13:34:46 0x2af34da765b403b17f138faa3c96a6-0x10ba70722bf9496516a42b25b80d2516a8945a41d77fcf7121c415f795dcdf41-deploy-stablecoin-faucet  0x2f805ad1d840dc0bd1526496cc14264161562bd93793133c593f99dacc28f332  block 18
+13:34:55 05-scd-deploys-faucet  tx 0xa1b515e026310371afdb5f24e2bb1816465e15f2653e0e62083669a7d89b0344  block 21
+13:35:05 06-issuer-sends-mint-principal  tx 0xa97aa40d88a3095ae85e8e87b21ba35fc736d7a5e7ff3d58ddd85686740a1140  block 24
+13:35:12 07-faucet-executes-mint-principal  network tx 0x2c7f2c0d81f3f97bfde3b7a0531f314d933946bef101985570f6a7d6c6f9235e  block 26
+13:35:20 08-fund-receives-principal  tx 0x92ea0d011cc001561ffb60d77c95795cd56db2841263f207956d6a0dfe011965  block 29
+13:35:29 09-issuer-sends-mint-interest  tx 0xced68035776f93603af29fb425c1816b4ac00e4ec0c3f96e0799baba3c5f0d49  block 32
+13:35:36 10-faucet-executes-mint-interest  network tx 0x902b5c2d6e34ca7d961131c9b85d797b5a38e46e7f486d3b7bad96d391263732  block 34
+13:35:44 11-borrower-receives-interest  tx 0x658c620ec95ef065e4456908b61db27669dbea962724d13f40d0bf73c7be337c  block 37
+13:35:54 12-fund-buyer  tx 0x305d5e3d066daa7d38816038ab23b75484f4dac0711ee119e9adabd380f4d303  block 40
+13:35:54 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-authorize-loan  proving 0x0bdabb3fefcb17585fd25e4957d1110f94fad3dde12cc70fa5c3922dbfbf7217
+13:36:02 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-authorize-loan  0x0bdabb3fefcb17585fd25e4957d1110f94fad3dde12cc70fa5c3922dbfbf7217  block 43
+13:36:03 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-fund-loan  proving 0xa116e767d32ed057f3e2f3f855027906cb4c8b4f37608169578140d6b5da0307
+13:36:24 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-fund-loan  0xa116e767d32ed057f3e2f3f855027906cb4c8b4f37608169578140d6b5da0307  block 50
+13:36:25 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:36:25 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:36:25 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:36:25 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:36:25 check  issuer's ledger: nobody else holds stablecoins: 50
+13:36:25 check  issuer's ledger: in notes nobody consumed: 1000
+13:36:25 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:36:26 15-single-input-issuance  rejected: MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note (error code 16192466641660722007)
+13:36:26 16-single-input-issuance  rejected: ESCROW note must be consumed together with its sibling note and no other note (error code 16471039118479698016)
+13:36:26 0x269f7c63fc6308c14e356a4534c9f0-0x3da51f787eed5c8ada1915fafc54520e07cdb5ead758d7588ac63b259f8a4112-authorize-other-loan  proving 0x15353cd184a94c4914bd838dd5a9837ab7543b48fadf0f71902577cb70e12a01
+13:36:36 0x269f7c63fc6308c14e356a4534c9f0-0x3da51f787eed5c8ada1915fafc54520e07cdb5ead758d7588ac63b259f8a4112-authorize-other-loan  0x15353cd184a94c4914bd838dd5a9837ab7543b48fadf0f71902577cb70e12a01  block 54
+13:36:36 18-mismatched-escrow  rejected: the first input note does not have the storage commitment the ESCROW note commits to (error code 15065421319501776420)
+13:36:36 0x269f7c63fc6308c14e356a4534c9f0-0x3da51f787eed5c8ada1915fafc54520e07cdb5ead758d7588ac63b259f8a4112-cancel-other-request  proving 0x38c24a87f882ca598d8eda43e7079167faef1f00aefaa55b7d3141e602e3c055
+13:36:44 0x269f7c63fc6308c14e356a4534c9f0-0x3da51f787eed5c8ada1915fafc54520e07cdb5ead758d7588ac63b259f8a4112-cancel-other-request  0x38c24a87f882ca598d8eda43e7079167faef1f00aefaa55b7d3141e602e3c055  block 57
+13:36:44 0x5e93b62eef81313166eaa34c70059e-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-issue-credit  proving 0xe83ee712879f3132ac684fc1f11aaf4dbf72e51be04f0507b9fd1ffe788f9a18
+13:37:09 0x5e93b62eef81313166eaa34c70059e-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-issue-credit  0xe83ee712879f3132ac684fc1f11aaf4dbf72e51be04f0507b9fd1ffe788f9a18  block 65
+13:37:09 check  signed faucet balance after issuing: AssetAmount(0)
+13:37:09 check  on-chain NFT issuance: "issued"
+13:37:09 0x5e93b62eef81313166eaa34c70059e-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-issue-credit  0xe83ee712879f3132ac684fc1f11aaf4dbf72e51be04f0507b9fd1ffe788f9a18  block 65
+13:37:09 check  replayed Issue: 0xe83ee712879f3132ac684fc1f11aaf4dbf72e51be04f0507b9fd1ffe788f9a18
+13:37:09 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:37:09 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:37:09 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:37:09 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:37:09 check  issuer's ledger: nobody else holds stablecoins: 50
+13:37:09 check  issuer's ledger: in notes nobody consumed: 1000
+13:37:09 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:37:10 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-take-loan  proving 0xa102768df713762e3bab03993b77e017b7325e82c418eb07a1ebe33e563d9323
+13:37:21 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-take-loan  0xa102768df713762e3bab03993b77e017b7325e82c418eb07a1ebe33e563d9323  block 69
+13:37:21 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-claim-bond  proving 0x4c3f2b125207cd3e6ef95470f68f107e5d3be7c663f2275610dae5aa6171ba14
+13:37:29 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-claim-bond  0x4c3f2b125207cd3e6ef95470f68f107e5d3be7c663f2275610dae5aa6171ba14  block 72
+13:37:29 check  initial bond holder: Held(V1(AccountIdV1 { suffix: 5726277879300179456, prefix: 2394418865478560577 }))
+13:37:29 check  borrower receives exact principal: AssetAmount(1050)
+13:37:29 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-repay  proving 0x0cba40bd88b8bf016846189ab25ca95fc82124533009203ce96cd7c3c0d3b20f
+13:37:44 0x269f7c63fc6308c14e356a4534c9f0-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-repay  0x0cba40bd88b8bf016846189ab25ca95fc82124533009203ce96cd7c3c0d3b20f  block 77
+13:37:45 24-repayment-without-bond  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+13:37:45 check  repayment-without-bond leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([1458467421219875122, 43115255314496336, 8205771308671445349, 5260692346935054094])), ("fund", Word([1250695139242209004, 1118343735357290711, 5753213639198734229, 2912544498859360666])), ("borrower", Word([7883884231046487112, 1805620709062480926, 1055341739730829915, 5663565989646475693])), ("buyer", Word([5486998226958625692, 4474248087470396812, 3924786065555239700, 3946444104458003546])), ("issuer", Word([5087593736184302995, 27169830157605616, 4203426913928787838, 750442149704235247])), ("stablecoin faucet", Word([6557899140565416533, 205918182238582604, 4673605480911795154, 1976053204059060099]))], submitting_wallet: Word([5486998226958625692, 4474248087470396812, 3924786065555239700, 3946444104458003546]), spent_at: {0xf1004e1f0669b33445b670d223b1c2186e385037407da9600150af5a70340217: None} }
+13:37:45 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:37:45 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:37:45 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:37:45 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:37:45 check  issuer's ledger: nobody else holds stablecoins: 0
+13:37:45 check  issuer's ledger: in notes nobody consumed: 1050
+13:37:45 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:37:45 check  SCD delivers to the settled holder: Held(V1(AccountIdV1 { suffix: 5726277879300179456, prefix: 2394418865478560577 }))
+13:37:45 check  holder learns the repayment sender: V1(AccountIdV1 { suffix: 5635527354194980864, prefix: 2783079863616211137 })
+13:37:45 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-accept-repayment  proving 0xf2bf42d9caa71229f810a18df7f0044bd459f1a4a53c82487c091d6fbc1f9e44
+13:37:56 0x213aaf45a057eb414f77d36460dd46-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-accept-repayment  0xf2bf42d9caa71229f810a18df7f0044bd459f1a4a53c82487c091d6fbc1f9e44  block 81
+13:37:56 check  holder collects principal and interest: AssetAmount(1050)
+13:37:56 0x5e93b62eef81313166eaa34c70059e-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-burn-bond  proving 0x3c045b9225960d65cf3ea03e3345df244c4db5694de74b3d161feb41961a3966
+13:38:05 0x5e93b62eef81313166eaa34c70059e-0xab1fcfb03e82905dbc2d0c60f9ca3dc105d6b095b90bf0aa267522709912b626-burn-bond  0x3c045b9225960d65cf3ea03e3345df244c4db5694de74b3d161feb41961a3966  block 84
+13:38:05 check  faucet burned the NFT: "burned"
+13:38:05 check  borrower paid the agreed amount: AssetAmount(0)
+13:38:06 check  SCD tracked the bond to burn: Burned
+13:38:06 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:38:06 check  issuer's ledger: fund's balance is the wallet's own: 1050
+13:38:06 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:38:06 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:38:06 check  issuer's ledger: nobody else holds stablecoins: 1050
+13:38:06 check  issuer's ledger: in notes nobody consumed: 0
+13:38:06 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:38:06 == bond passed ==
+13:38:06 == escrow-reclaim ==
+13:38:06 account  scd  0x5d9a38b22647b6710d91974c80488a
+13:38:06 account  issuer  0x3def65f6bd5134415c0a54237c19ee
+13:38:07 account  creditor  0x5968beb8b4d614c17f7e8af0ab2ec6
+13:38:07 account  investor  0x017e442e2799ebc159f29deb2a5e55
+13:38:07 account  borrower  0x787baea1c84770c140203430bf5429
+13:38:17 01-fund-wallets  tx 0xd5fb63e289955f1d18d5103d8c0973035f8eaa0f81757822d4798ef5aa441953  block 88
+13:38:25 02-issuer-claims-fees  tx 0xc42165a4c9a08e0c42dc08dea9ddfd10f655fa4c705b2d048736d35a7aa7225c  block 91
+13:38:25 account  stablecoin-faucet  0x00e234e2ed0c41b10b68a5e24f43c7
+13:38:25 0x3def65f6bd5134415c0a54237c19ee-0xbf99d21cbb72fa59176fd456cc9ecb4ec791e891cc82045d90ebd475208b9f37-fund-stablecoin-faucet  proving 0x738730f9e515bc587a80cb705ed38105560a7bd0adaebf108013c58decbc242a
+13:38:35 0x3def65f6bd5134415c0a54237c19ee-0xbf99d21cbb72fa59176fd456cc9ecb4ec791e891cc82045d90ebd475208b9f37-fund-stablecoin-faucet  0x738730f9e515bc587a80cb705ed38105560a7bd0adaebf108013c58decbc242a  block 94
+13:38:35 0x00e234e2ed0c41b10b68a5e24f43c7-0xbf99d21cbb72fa59176fd456cc9ecb4ec791e891cc82045d90ebd475208b9f37-deploy-stablecoin-faucet  proving 0x15d1c3ea2931505a5a8e65556ff3e1094365c2f30aa94d24740e9a47f264c22b
+13:38:44 0x00e234e2ed0c41b10b68a5e24f43c7-0xbf99d21cbb72fa59176fd456cc9ecb4ec791e891cc82045d90ebd475208b9f37-deploy-stablecoin-faucet  0x15d1c3ea2931505a5a8e65556ff3e1094365c2f30aa94d24740e9a47f264c22b  block 97
+13:38:53 05-scd-deploys-faucet  tx 0xf92e1845b2af2431084ad6ce039c430d59e2f345086e0204a5234bb557c11277  block 100
+13:39:01 06-issuer-sends-mint-principal  tx 0xfac84d8971eb586a23a210979640972c4d10139050d6b6401f5adc5a6b875366  block 103
+13:39:08 07-faucet-executes-mint-principal  network tx 0x360265163508e9035998ff7ebb0691325e45fccc2852dd4486012fd648d7654b  block 105
+13:39:16 08-fund-receives-principal  tx 0xba9a6f6de8208f4c585ad44eb553956bcc0e7b7b82690a4697fc6c56eddce52a  block 108
+13:39:26 09-issuer-sends-mint-interest  tx 0xf48275fccbd3252fd41506e9ae00194b60a192636f4a33074b4d717240706764  block 111
+13:39:32 10-faucet-executes-mint-interest  network tx 0xc095f71512c7f64e5c3081b02095347cdea62b43b472c90159f282cf21f78435  block 113
+13:39:41 11-borrower-receives-interest  tx 0x737fa3e2c67e4b4c0b6a95910f9791596e58d031afdad920923607c5f3f85d78  block 116
+13:39:51 12-fund-buyer  tx 0x67f69ad9366ba86460113b65a90ff1713bcb24952f3b1819987ca6b798671204  block 119
+13:39:51 0x787baea1c84770c140203430bf5429-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-authorize-loan  proving 0xdf8479dee1424e68baf4b9e4882097700cd113e159d9091bc7248b9ffb12190e
+13:39:59 0x787baea1c84770c140203430bf5429-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-authorize-loan  0xdf8479dee1424e68baf4b9e4882097700cd113e159d9091bc7248b9ffb12190e  block 122
+13:39:59 0x5968beb8b4d614c17f7e8af0ab2ec6-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-fund-loan  proving 0x869de2380b8fc24e13f872bb9d25ee4e216806c8d4a9f738a5957cb188cd4f3b
+13:40:14 0x5968beb8b4d614c17f7e8af0ab2ec6-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-fund-loan  0x869de2380b8fc24e13f872bb9d25ee4e216806c8d4a9f738a5957cb188cd4f3b  block 127
+13:40:16 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:40:16 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:40:16 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:40:16 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:40:16 check  issuer's ledger: nobody else holds stablecoins: 50
+13:40:16 check  issuer's ledger: in notes nobody consumed: 1000
+13:40:16 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:40:16 0x787baea1c84770c140203430bf5429-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-cancel-request  proving 0x39632bd15bbe95148625be5296bd9f48b052f719127eb21492fb25c9ec476e3a
+13:40:26 0x787baea1c84770c140203430bf5429-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-cancel-request  0x39632bd15bbe95148625be5296bd9f48b052f719127eb21492fb25c9ec476e3a  block 131
+13:40:26 0x5968beb8b4d614c17f7e8af0ab2ec6-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-reclaim-escrow  proving 0x9eb1dd084c33692dc16255a508cb8e34ee188921cd3974559df2aa0de8322d0c
+13:40:35 0x5968beb8b4d614c17f7e8af0ab2ec6-0xcb72bfd2f7b1cd1306e06c0f85cd42ce08c02821e77d9f5304d07d1905cfb720-reclaim-escrow  0x9eb1dd084c33692dc16255a508cb8e34ee188921cd3974559df2aa0de8322d0c  block 134
+13:40:35 check  reclaimed principal: AssetAmount(1000)
+13:40:35 check  reclaim leaves the bond unissued: "not issued"
+13:40:36 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:40:36 check  issuer's ledger: fund's balance is the wallet's own: 1000
+13:40:36 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:40:36 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:40:36 check  issuer's ledger: nobody else holds stablecoins: 1050
+13:40:36 check  issuer's ledger: in notes nobody consumed: 0
+13:40:36 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:40:36 == escrow-reclaim passed ==
+13:40:36 == confiscation ==
+13:40:36 account  issuer  0x0638beb32a545fc11343f0bf0d12df
+13:40:36 account  holder  0x259210fd0bd121d1159d0cc4e07668
+13:40:37 account  private-holder  0x0a87cbb5d8dab981175306348d05e5
+13:40:37 account  recovery  0x4f2f452d08333b912edff9c223864f
+13:40:47 01-fund-wallets  tx 0x70032ab36d68bd44f98cc2728b297235ccfef18b4bdf743238547685890c4822  block 138
+13:40:55 02-issuer-claims-fees  tx 0x8b3ab35d3a327f1ed2e4206bc3bf3a5cc19b90834b7ec4189ea8107979453453  block 141
+13:40:55 account  stablecoin-faucet  0x019bb8dc4d19a63140f0a4878c47c2
+13:40:55 0x0638beb32a545fc11343f0bf0d12df-0xeb28bb2e1a051a67f0b3274ebd73e92ec86e6deeaea35343ff4bfba6c2a57e00-fund-stablecoin-faucet  proving 0x66663311250f18652056916585252771cac5af7b244ce835880dce4c51f63d00
+13:41:05 0x0638beb32a545fc11343f0bf0d12df-0xeb28bb2e1a051a67f0b3274ebd73e92ec86e6deeaea35343ff4bfba6c2a57e00-fund-stablecoin-faucet  0x66663311250f18652056916585252771cac5af7b244ce835880dce4c51f63d00  block 144
+13:41:05 0x019bb8dc4d19a63140f0a4878c47c2-0xeb28bb2e1a051a67f0b3274ebd73e92ec86e6deeaea35343ff4bfba6c2a57e00-deploy-stablecoin-faucet  proving 0x80a2e62f7e975502bb179bddd21c505b3162daa12a23ad7ebf9be0b8d408ac34
+13:41:14 0x019bb8dc4d19a63140f0a4878c47c2-0xeb28bb2e1a051a67f0b3274ebd73e92ec86e6deeaea35343ff4bfba6c2a57e00-deploy-stablecoin-faucet  0x80a2e62f7e975502bb179bddd21c505b3162daa12a23ad7ebf9be0b8d408ac34  block 147
+13:41:24 05-recovery-claims-fees  tx 0xb642299c3e77aa3391bcf1b9a9566219eef84751a7c678237641cabb2e79812d  block 150
+13:41:32 06-issuer-sends-mint-to-holder  tx 0x0e21b3828989517a473c8f880e04570aaf3d14c6536db00ffc59ba69ad2ecd00  block 153
+13:41:38 07-faucet-executes-mint-to-holder  network tx 0xe77c4ff0663c8777b665d50de737a226d9415d6132d82d0844f9ebae7f794257  block 155
+13:41:46 08-holder-claims-fees-and-stablecoins  tx 0x66dc90b1a95cd123bf44f03f77f7804044c3ccbe2667ab37518bb2b32923342c  block 158
+13:41:46 check  holder's balance: AssetAmount(500)
+13:41:47 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:41:47 check  issuer's ledger: other holder's balance is the wallet's own: 0
+13:41:47 check  issuer's ledger: recovery's balance is the wallet's own: 0
+13:41:47 check  issuer's ledger: nobody else holds stablecoins: 500
+13:41:47 check  issuer's ledger: in notes nobody consumed: 0
+13:41:47 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+13:41:55 09-issuer-sends-freeze-note  tx 0x57ed7530b0bf7007bebefcaed45bcf78f7778e0b5792ee4b483b02fef379f737  block 161
+13:42:01 10-faucet-executes-freeze-note  network tx 0x2e3b17705b14910516883c66ec5bc56782410567c5809a77bce47bd5fe647e31  block 163
+13:42:01 check  holder's (frozen, confiscated) amounts: (AssetAmount(100), AssetAmount(0))
+13:42:02 11-holder-sends-frozen-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:42:02 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:42:02 check  issuer's ledger: other holder's balance is the wallet's own: 0
+13:42:02 check  issuer's ledger: recovery's balance is the wallet's own: 0
+13:42:02 check  issuer's ledger: nobody else holds stablecoins: 500
+13:42:02 check  issuer's ledger: in notes nobody consumed: 0
+13:42:02 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+13:42:10 12-issuer-sends-unfreeze-note  tx 0x5311d051fc02f026c76aaa442790c430ff5b7ccc7dce69200025aee5bb0aba60  block 166
+13:42:16 13-faucet-executes-unfreeze-note  network tx 0xc232ecac74a748582bd49ee2a0dc7c17fee6dad67767d001aa58a82e331f1a1b  block 168
+13:42:16 check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(0))
+13:42:26 14-issuer-sends-block-note  tx 0xb5e035df6aac862e95b875c2b685450041ab8d5901638c12d0640a608e9f9c4e  block 171
+13:42:32 15-faucet-executes-block-note  network tx 0x437881a7ea632635cf5e8b56dd48374f55b82adf0372e80817bcf158705a6f2b  block 173
+13:42:32 16-blocked-holder-sends  rejected: account is blocked (error code 17080150814197948856)
+13:42:40 17-issuer-sends-confiscate-note  tx 0x214c194daf277b136f4f283545cab052be65f7394d06f54f02a4dad9267e6109  block 176
+13:42:46 18-faucet-executes-confiscate-note  network tx 0x2e5afbee710ab3217388bb673991fe03b41cf47e4e4155444c8c54547201295a  block 178
+13:42:46 check  token supply after confiscation: AssetAmount(200)
+13:42:46 check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(300))
+13:42:47 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:42:47 check  issuer's ledger: other holder's balance is the wallet's own: 0
+13:42:47 check  issuer's ledger: recovery's balance is the wallet's own: 0
+13:42:47 check  issuer's ledger: nobody else holds stablecoins: 500
+13:42:47 check  issuer's ledger: in notes nobody consumed: 0
+13:42:47 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 200
+13:42:56 19-issuer-sends-remint-note  tx 0x3f66e754c2cc3f31c047eed5c688a15a18e9d5a592c46214db73e989f911ba5a  block 181
+13:43:03 20-faucet-executes-remint-note  network tx 0x9de5aeee685abe451020805f1edc9c0afa4f4dcebb16c74b7f7147e4396f0551  block 183
+13:43:11 21-recovery-claims-reminted  tx 0xa3ed334301469d5571c48b3fa3725c4cb3146761a3f2a5179c7454c3b93acd7f  block 186
+13:43:11 check  recovery account's balance on-chain: AssetAmount(300)
+13:43:11 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:43:11 check  issuer's ledger: other holder's balance is the wallet's own: 0
+13:43:11 check  issuer's ledger: recovery's balance is the wallet's own: 300
+13:43:11 check  issuer's ledger: nobody else holds stablecoins: 800
+13:43:11 check  issuer's ledger: in notes nobody consumed: 0
+13:43:11 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+13:43:11 check  token supply after re-mint: AssetAmount(500)
+13:43:21 22-issuer-sends-unblock-note  tx 0x1da2ae2afab5d41fe52f70147a27c9491abbd171876e1058893ad2fc91688634  block 189
+13:43:25 23-faucet-executes-unblock-note  network tx 0x0f526b5a6142137f64f9ec289bffaa03e166db73bda780251054f74b5380a44e  block 191
+13:43:25 check  holder's balance is unchanged: AssetAmount(500)
+13:43:25 24-holder-sends-confiscated-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:43:38 25-holder-sends-spendable-amount  tx 0x36c4fe4604491c5018641e3a8e9fe727574b487dae46da705cbc0c4f7e822661  block 195
+13:43:38 check  issuer decrypted the note in the holder's block: BlockNumber(195)
+13:43:38 check  issuer decrypted the holder's note: NoteId(Word([3749742359446362258, 7937335790104435292, 6268702597510531689, 5868824027793619189]))
+13:43:38 check  issuer read the amount the holder sent: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 4679420914918998528, prefix: 115889471753922097 }), composition: Fungible }, value: AssetValue(Word([200, 0, 0, 0])) }], commitment: Word([8770277797835136502, 6578605233702717782, 7366431954153726094, 5791325464779142553]) }
+13:43:38 check  holder's balance is the confiscated amount: AssetAmount(300)
+13:43:39 check  issuer's ledger: holder's balance is the wallet's own: 300
+13:43:39 check  issuer's ledger: other holder's balance is the wallet's own: 0
+13:43:39 check  issuer's ledger: recovery's balance is the wallet's own: 300
+13:43:39 check  issuer's ledger: nobody else holds stablecoins: 600
+13:43:39 check  issuer's ledger: in notes nobody consumed: 200
+13:43:39 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 500
+13:43:39 26-holder-sends-what-is-left  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:43:46 27-issuer-sends-private-mint-to-holder  tx 0xc2ff7e9ac33fab518f466d061d9ce0757225c6e81430b1015a441b8b51132a6d  block 198
+13:43:52 28-faucet-executes-private-mint-to-holder  network tx 0xe7622c0dcc790b7afa52fa830ef59d1eea2f4f1832c2f8442d98d62d9db42216  block 200
+13:44:02 29-private-holder-claims-fees-and-stablecoins  tx 0x625f9378a91a831d82c6955441baa953602f2dd04256c014d431dfd974d32b62  block 203
+13:44:02 check  holder's balance: AssetAmount(500)
+13:44:03 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:44:03 check  issuer's ledger: other holder's balance is the wallet's own: 300
+13:44:03 check  issuer's ledger: recovery's balance is the wallet's own: 300
+13:44:03 check  issuer's ledger: nobody else holds stablecoins: 1100
+13:44:03 check  issuer's ledger: in notes nobody consumed: 200
+13:44:03 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+13:44:11 30-issuer-sends-private-freeze-note  tx 0xa2193e771af51c4e4f478d9f5d43a66b39a6180564a0f322376166df52d4f330  block 206
+13:44:17 31-faucet-executes-private-freeze-note  network tx 0xf1f836345c717f715096b53aa095f76b6fc9fc4aa6809b39834995c00f003211  block 208
+13:44:17 check  holder's (frozen, confiscated) amounts: (AssetAmount(100), AssetAmount(0))
+13:44:17 32-private-holder-sends-frozen-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:44:17 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:44:17 check  issuer's ledger: other holder's balance is the wallet's own: 300
+13:44:17 check  issuer's ledger: recovery's balance is the wallet's own: 300
+13:44:17 check  issuer's ledger: nobody else holds stablecoins: 1100
+13:44:17 check  issuer's ledger: in notes nobody consumed: 200
+13:44:17 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+13:44:25 33-issuer-sends-private-unfreeze-note  tx 0xc88721a1c423561c8dd1c9e90ae87d148127211ef2f26e364c4002eab1f01106  block 211
+13:44:31 34-faucet-executes-private-unfreeze-note  network tx 0x02a183c1b1417519a08db68d6650505c97cf88dce76f2d65922223a5e269360f  block 213
+13:44:31 check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(0))
+13:44:41 35-issuer-sends-private-block-note  tx 0x063fd855fa9a8839cf82fa320e64085da58aecdf1771fc3570dc713558c46142  block 216
+13:44:47 36-faucet-executes-private-block-note  network tx 0x52548c2a3b7b564ff0108bbfd13d8f44fb2855a85644231f0c9bba6c5374d851  block 218
+13:44:47 37-private-blocked-holder-sends  rejected: account is blocked (error code 17080150814197948856)
+13:44:56 38-issuer-sends-private-confiscate-note  tx 0x68d1729634ad6c75b1bd73b06ec75d61d4134cfa85fd66070eb7d51445e3e71a  block 221
+13:45:03 39-faucet-executes-private-confiscate-note  network tx 0x4cdbbe6441f38d316140c8b30d4e467abfba0fd957fb8e5ec1f7eb49e7118a3a  block 223
+13:45:03 check  token supply after confiscation: AssetAmount(700)
+13:45:03 check  holder's (frozen, confiscated) amounts: (AssetAmount(0), AssetAmount(300))
+13:45:03 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:45:03 check  issuer's ledger: other holder's balance is the wallet's own: 300
+13:45:03 check  issuer's ledger: recovery's balance is the wallet's own: 300
+13:45:03 check  issuer's ledger: nobody else holds stablecoins: 1100
+13:45:03 check  issuer's ledger: in notes nobody consumed: 200
+13:45:03 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 700
+13:45:10 40-issuer-sends-private-remint-note  tx 0x1f54411db47d2c0d62cf145edfe3f84d9a7f456257dfa946099cdf34450b8726  block 226
+13:45:16 41-faucet-executes-private-remint-note  network tx 0x3123a26daf26a146e126c5646cb2ce53187f6a4240aa0b09aaad44926b0f9b07  block 228
+13:45:26 42-private-recovery-claims-reminted  tx 0x7d8176f3d4be302640d61a76b92c361d5dac528cdf09fa0e53e8ad7f96d32e10  block 231
+13:45:26 check  recovery account's balance on-chain: AssetAmount(600)
+13:45:26 check  issuer's ledger: holder's balance is the wallet's own: 500
+13:45:26 check  issuer's ledger: other holder's balance is the wallet's own: 300
+13:45:26 check  issuer's ledger: recovery's balance is the wallet's own: 600
+13:45:26 check  issuer's ledger: nobody else holds stablecoins: 1400
+13:45:26 check  issuer's ledger: in notes nobody consumed: 200
+13:45:26 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+13:45:26 check  token supply after re-mint: AssetAmount(1000)
+13:45:36 43-issuer-sends-private-unblock-note  tx 0x557d2f3a1100dc217ded7731126172294353ce14c604144524a2eab9ff7ea651  block 234
+13:45:40 44-faucet-executes-private-unblock-note  network tx 0xb5a2f9affca119595012369e1dde53731b8ede3a05fa0402764e188acab9282c  block 236
+13:45:40 check  holder's balance is unchanged: AssetAmount(500)
+13:45:40 45-private-holder-sends-confiscated-amount  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:45:52 46-private-holder-sends-spendable-amount  tx 0xe65079b11f138e6959daa4a07e64fb42e4ccb8933aead405ed041a60a33cf651  block 240
+13:45:53 check  issuer decrypted the note in the holder's block: BlockNumber(240)
+13:45:53 check  issuer decrypted the holder's note: NoteId(Word([5898058220521110909, 95341852903109786, 631060173377502877, 6106186370908198387]))
+13:45:53 check  issuer read the amount the holder sent: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 4679420914918998528, prefix: 115889471753922097 }), composition: Fungible }, value: AssetValue(Word([200, 0, 0, 0])) }], commitment: Word([8770277797835136502, 6578605233702717782, 7366431954153726094, 5791325464779142553]) }
+13:45:53 check  holder's balance is the confiscated amount: AssetAmount(300)
+13:45:53 check  issuer's ledger: holder's balance is the wallet's own: 300
+13:45:53 check  issuer's ledger: other holder's balance is the wallet's own: 300
+13:45:53 check  issuer's ledger: recovery's balance is the wallet's own: 600
+13:45:53 check  issuer's ledger: nobody else holds stablecoins: 1200
+13:45:53 check  issuer's ledger: in notes nobody consumed: 400
+13:45:53 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1000
+13:45:53 47-private-holder-sends-what-is-left  rejected: transfer exceeds the balance of the account that is neither frozen nor confiscated (error code 8989280598826496692)
+13:45:53 check  issuer's ledger: one note in transit per holder: 2
+13:45:53 check  issuer's ledger: the notes in transit name no account the issuer knows: true
+13:45:53 check  issuer's ledger: minted in total: 1600
+13:45:53 == confiscation passed ==
+13:45:53 == tracking ==
+13:45:53 account  issuer  0x5765b5aee36ea6012e7d283f439c50
+13:45:53 account  fund  0x1140208acfccf38143b30316a1aecf
+13:45:54 account  other-fund  0x4b03f930250ddf812c32ee39ab0461
+13:46:01 01-fund-wallets  tx 0x81f9dab9b2e7a068d216a2c65809344bacca8808ec2f30109eb6b6275cd70362  block 243
+13:46:08 02-issuer-claims-fees  tx 0xc5186a92fbeab86de594f412c7ab3839fcc88bb88d36bc7c9f14dd4c494e3561  block 245
+13:46:09 account  stablecoin-faucet  0x4494fe913e05ffb155ad536e13813a
+13:46:09 0x5765b5aee36ea6012e7d283f439c50-0x2914cff70455131435e0a5edc28d6726e44ee060750a2f6644a2860e91a2505d-fund-stablecoin-faucet  proving 0xe4115ebb5114787536148e69dfd9f771bec53ca25bf56b65f70c8ff3ce06be0a
+13:46:16 0x5765b5aee36ea6012e7d283f439c50-0x2914cff70455131435e0a5edc28d6726e44ee060750a2f6644a2860e91a2505d-fund-stablecoin-faucet  0xe4115ebb5114787536148e69dfd9f771bec53ca25bf56b65f70c8ff3ce06be0a  block 248
+13:46:16 0x4494fe913e05ffb155ad536e13813a-0x2914cff70455131435e0a5edc28d6726e44ee060750a2f6644a2860e91a2505d-deploy-stablecoin-faucet  proving 0xde8e21295080f4467bcd8bc206e63521a072345e8b536a0d0b0228dcad7add72
+13:46:26 0x4494fe913e05ffb155ad536e13813a-0x2914cff70455131435e0a5edc28d6726e44ee060750a2f6644a2860e91a2505d-deploy-stablecoin-faucet  0xde8e21295080f4467bcd8bc206e63521a072345e8b536a0d0b0228dcad7add72  block 251
+13:46:36 05-issuer-sends-mint-to-fund  tx 0xc7a783de0424340fcaae8a461e1cba1d37ea0ff98a803f527844caa70fbf3d69  block 254
+13:46:40 06-faucet-executes-mint-to-fund  network tx 0x39177d8a9b26397e31bb9b74d48f8b13aacfeac6f6df2a6ccf90ac5b1ba7b165  block 256
+13:46:47 07-fund-claims-fees-and-mint  tx 0x8d43c7a8b47f322a2b85e8d0332283278fd09780bf94c110e3ffcf7c6dbf414e  block 258
+13:46:57 08-issuer-sends-mint-to-other-fund  tx 0x93252772d0427228f81b1c0365887f651948ca239d0cd530dc2db983a487746c  block 261
+13:47:01 09-faucet-executes-mint-to-other-fund  network tx 0x711a1c8ab429f24c6fd29ad7e43d455a18316db0b3beb77460dfd45201d0d01d  block 263
+13:47:08 10-other-fund-claims-fees-and-mint  tx 0x6703603051dcc360e7e1e65819626a1cfc91823bf7532858d5286ee3de3d3968  block 265
+13:47:09 check  issuer's ledger: fund's balance is the wallet's own: 1000
+13:47:09 check  issuer's ledger: other fund's balance is the wallet's own: 50
+13:47:09 check  issuer's ledger: nobody else holds stablecoins: 1050
+13:47:09 check  issuer's ledger: in notes nobody consumed: 0
+13:47:09 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:47:23 11-fund-sends-payment  tx 0x14275bd6302e361167d3817bfe51f41414357d2654b1dd255811e5df31bcd051  block 270
+13:47:23 check  issuer found the payment note's block: BlockNumber(270)
+13:47:23 check  issuer read the payment: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 6173682396433562112, prefix: 4941854590896570289 }), composition: Fungible }, value: AssetValue(Word([1000, 0, 0, 0])) }], commitment: Word([6309778095101381761, 3432291627881977442, 7219773378077177375, 842745323247029879]) }
+13:47:23 check  decrypted details recompute the payment note's ID: NoteId(Word([142758543233484768, 211017089318083206, 6345238410134312634, 8113074021316667758]))
+13:47:23 check  payment note is unspent: None
+13:47:24 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:47:24 check  issuer's ledger: other fund's balance is the wallet's own: 50
+13:47:24 check  issuer's ledger: nobody else holds stablecoins: 50
+13:47:24 check  issuer's ledger: in notes nobody consumed: 1000
+13:47:24 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:47:24 check  issuer's ledger: the payment is in transit to the other fund: 1000
+13:47:24 check  another key decrypts nothing
+13:47:32 12-other-fund-consumes-payment-note  tx 0xf29116dc3a8cfd41cb74e93d69cf6860db838c2ae80cfe5469ff8d3b6fe69a41  block 273
+13:47:32 check  other fund's transaction reveals the nullifier the issuer computed: 0xdb5484a04c170b57dea6211637e5a27230616a80b8eb874d372ccf1ce9143408
+13:47:32 check  issuer sees the payment note's nullifier spent in block: Some(BlockNumber(273))
+13:47:32 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:47:32 check  issuer's ledger: other fund's balance is the wallet's own: 1050
+13:47:32 check  issuer's ledger: nobody else holds stablecoins: 1050
+13:47:32 check  issuer's ledger: in notes nobody consumed: 0
+13:47:32 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:47:32 check  other fund holds the payment plus its own: AssetAmount(1050)
+13:47:44 13-other-fund-sends-payment-back  tx 0xac4ae6dc7e86ee464da3c40758edfb6ade6f561e9459b56c623ae8fb33afb579  block 277
+13:47:45 check  issuer read the payment back: NoteAssets { assets: [Asset { id: AssetId { asset_class: AssetClass { suffix: 0, prefix: 0 }, faucet_id: V1(AccountIdV1 { suffix: 6173682396433562112, prefix: 4941854590896570289 }), composition: Fungible }, value: AssetValue(Word([1050, 0, 0, 0])) }], commitment: Word([1630425615256790194, 8963979217145385558, 8435841853961071630, 5483310146299388901]) }
+13:47:52 14-fund-consumes-return-note  tx 0xaa1ca7425271977f4d4a87c81e43a258a6f9f2ae98de127dfcd974dd8c18d402  block 280
+13:47:52 check  fund's transaction reveals the nullifier the issuer computed: 0x266767ea40e17578db100427bcb5817c01c781dbbb96a056bfcb689b2bf27e4f
+13:47:52 check  issuer sees the payment back note's nullifier spent in block: Some(BlockNumber(280))
+13:47:52 check  fund holds what it paid plus what the other fund added: AssetAmount(1050)
+13:47:52 check  issuer's ledger: fund's balance is the wallet's own: 1050
+13:47:52 check  issuer's ledger: other fund's balance is the wallet's own: 0
+13:47:52 check  issuer's ledger: nobody else holds stablecoins: 1050
+13:47:52 check  issuer's ledger: in notes nobody consumed: 0
+13:47:52 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1050
+13:47:52 check  issuer's ledger: everything minted is with the fund: (1050, 1050)
+13:47:52 == tracking passed ==
+13:47:52 == bond-tracking ==
+13:47:53 account  scd  0x385ad2ba12a8b5316e4a4814bf9d8b
+13:47:53 account  issuer  0x14eb1d22d02efd410adada3d91b93c
+13:47:53 account  creditor  0x31a9352f3d0a6bc121333e002fbb72
+13:47:53 account  investor  0x26d801a28732f1c14b4ed549aa4f94
+13:47:53 account  borrower  0x13d3f420bf0a0dc118c330fe1e99aa
+13:48:01 01-fund-wallets  tx 0x36f015303a8ddd622a9c80c40be0ec4729e7fbcdeb06a461fb3acf6491418754  block 283
+13:48:08 02-issuer-claims-fees  tx 0x4801d1d05a5805753c5b9b813d268745b4139d78fdc0ae48a07c44e65d7f9a0b  block 285
+13:48:08 account  stablecoin-faucet  0x54b3514a9bb33c316ef66ce15dcded
+13:48:08 0x14eb1d22d02efd410adada3d91b93c-0xd8f4610c38d8aa547bf6d9804f51b260e839df2dc194101bc67250e39b4fdc03-fund-stablecoin-faucet  proving 0x3552334119d8ac131df0dc3990ca38517799a9abf98e30366c25251bb7e1df64
+13:48:17 0x14eb1d22d02efd410adada3d91b93c-0xd8f4610c38d8aa547bf6d9804f51b260e839df2dc194101bc67250e39b4fdc03-fund-stablecoin-faucet  0x3552334119d8ac131df0dc3990ca38517799a9abf98e30366c25251bb7e1df64  block 288
+13:48:18 0x54b3514a9bb33c316ef66ce15dcded-0xd8f4610c38d8aa547bf6d9804f51b260e839df2dc194101bc67250e39b4fdc03-deploy-stablecoin-faucet  proving 0x4bf57234ac36905af5f337c697052d337ab961b86d5a802ac1df896f2048c364
+13:48:26 0x54b3514a9bb33c316ef66ce15dcded-0xd8f4610c38d8aa547bf6d9804f51b260e839df2dc194101bc67250e39b4fdc03-deploy-stablecoin-faucet  0x4bf57234ac36905af5f337c697052d337ab961b86d5a802ac1df896f2048c364  block 291
+13:48:34 05-scd-deploys-faucet  tx 0xc59f71861dedcf35abe0a7ccb118da490a1d03c601314a3760d4f6ce1e35dc19  block 294
+13:48:41 06-issuer-sends-mint-principal  tx 0x30455cd6ff457520e9915064441be64369bfb2764d0f9443c32313982ec65c70  block 296
+13:48:47 07-faucet-executes-mint-principal  network tx 0x31144de975b14d7ce678bdf4846b167e1956351f0f499704b064a55bc086fc1f  block 298
+13:48:55 08-fund-receives-principal  tx 0xf241bd0a9db51105a5c8deb70a81756f32a1d964d0b550156f1805047790cb22  block 301
+13:49:02 09-issuer-sends-mint-interest  tx 0x937c92f877235c50d2a886f6f6f2f153f38531f01094b10f114419d417538c21  block 303
+13:49:08 10-faucet-executes-mint-interest  network tx 0x785c5563993c642bb2a2214579c7d0630fdb383944cb7b0d41cdab39d21e6819  block 305
+13:49:16 11-borrower-receives-interest  tx 0xc5e3ec06c0658c5996c8bce1278296606ac92c9360343b7fefceed0ccd30344e  block 308
+13:49:23 12-issuer-sends-mint-purchase-price  tx 0x9a062ddb49c46f673c1742efcbfd9b00f93386881c440e0e33a701e63e87c634  block 310
+13:49:29 13-faucet-executes-mint-purchase-price  network tx 0xde808f6c5104df0ecc18a99bfd167863e1a5b4072b0d820e78026cb951fa0e25  block 312
+13:49:37 14-fund-buyer  tx 0x097fdbbce07edc5dba4c117be676571c21ee37664c65a6270ec9a6c88099bb42  block 315
+13:49:37 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-authorize-loan  proving 0x33a4e9d00b014549318c2f2f4c10aa476b5a8f9e675fce0025b1b31f08e6dd44
+13:49:44 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-authorize-loan  0x33a4e9d00b014549318c2f2f4c10aa476b5a8f9e675fce0025b1b31f08e6dd44  block 317
+13:49:44 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-fund-loan  proving 0x7823be8ae7d7e471c528ebb74bdfd337add812317355c969637aec3d0680de15
+13:49:56 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-fund-loan  0x7823be8ae7d7e471c528ebb74bdfd337add812317355c969637aec3d0680de15  block 321
+13:49:57 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:49:57 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:49:57 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:49:57 check  issuer's ledger: buyer's balance is the wallet's own: 899
+13:49:57 check  issuer's ledger: nobody else holds stablecoins: 949
+13:49:57 check  issuer's ledger: in notes nobody consumed: 1000
+13:49:57 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+13:49:58 17-single-input-issuance  rejected: MINT_ON_PAYMENT note must be consumed together with an ESCROW note and no other note (error code 16192466641660722007)
+13:49:58 18-single-input-issuance  rejected: ESCROW note must be consumed together with its sibling note and no other note (error code 16471039118479698016)
+13:49:58 0x385ad2ba12a8b5316e4a4814bf9d8b-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-issue-credit  proving 0x5142c70f3a0c0a0879435e83ef1a165aafce265469edb26a244ffbd80bb8d62f
+13:50:17 0x385ad2ba12a8b5316e4a4814bf9d8b-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-issue-credit  0x5142c70f3a0c0a0879435e83ef1a165aafce265469edb26a244ffbd80bb8d62f  block 328
+13:50:17 check  signed faucet balance after issuing: AssetAmount(0)
+13:50:17 check  on-chain NFT issuance: "issued"
+13:50:17 0x385ad2ba12a8b5316e4a4814bf9d8b-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-issue-credit  0x5142c70f3a0c0a0879435e83ef1a165aafce265469edb26a244ffbd80bb8d62f  block 328
+13:50:17 check  replayed Issue: 0x5142c70f3a0c0a0879435e83ef1a165aafce265469edb26a244ffbd80bb8d62f
+13:50:17 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:50:17 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:50:17 check  issuer's ledger: borrower's balance is the wallet's own: 50
+13:50:17 check  issuer's ledger: buyer's balance is the wallet's own: 899
+13:50:17 check  issuer's ledger: nobody else holds stablecoins: 949
+13:50:17 check  issuer's ledger: in notes nobody consumed: 1000
+13:50:17 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+13:50:18 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-take-loan  proving 0xa7d4198372668b3a020e8e9581b9957fdc327cf9c66dd748d4fed11460cb675c
+13:50:25 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-take-loan  0xa7d4198372668b3a020e8e9581b9957fdc327cf9c66dd748d4fed11460cb675c  block 331
+13:50:25 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-claim-bond  proving 0x822cff9c7ceecd59a9c3661bb85da97f77aa283a5582d70baeb15cc8fb17420c
+13:50:32 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-claim-bond  0x822cff9c7ceecd59a9c3661bb85da97f77aa283a5582d70baeb15cc8fb17420c  block 333
+13:50:32 check  initial bond holder: Held(V1(AccountIdV1 { suffix: 2392323997585601024, prefix: 3578449855926397889 }))
+13:50:32 check  borrower receives exact principal: AssetAmount(1050)
+13:50:32 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-repay  proving 0x1a5550ce4155c15f36380bb8b39b9909df805ac47d36be677baf62891771d07f
+13:50:45 0x13d3f420bf0a0dc118c330fe1e99aa-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-repay  0x1a5550ce4155c15f36380bb8b39b9909df805ac47d36be677baf62891771d07f  block 337
+13:50:45 23-repayment-without-bond  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+13:50:45 check  repayment-without-bond leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([6257871873960455141, 4604409991024040890, 6302228700958812794, 2288477955300130325])), ("fund", Word([9195314870825494336, 6318197538052271403, 4825229551721783134, 6588377869946684517])), ("borrower", Word([1960595011203201476, 1660918675084654890, 5141000246526494270, 766602347945355121])), ("buyer", Word([1228400251523834327, 5401905734822773103, 477260526677139456, 629130833636731413])), ("issuer", Word([1046900404045671584, 4223941622898870722, 3202760607881133601, 1201648225453388449])), ("stablecoin faucet", Word([5115763652746859738, 2093708148195680473, 3414883961045561096, 8093591488301928699]))], submitting_wallet: Word([1228400251523834327, 5401905734822773103, 477260526677139456, 629130833636731413]), spent_at: {0x16e4f2004b9c392daf56d8a9636eeb316b59a4f9134851320fb8a3adff7adc23: None} }
+13:50:45 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:50:45 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:50:46 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:50:46 check  issuer's ledger: buyer's balance is the wallet's own: 899
+13:50:46 check  issuer's ledger: nobody else holds stablecoins: 899
+13:50:46 check  issuer's ledger: in notes nobody consumed: 1050
+13:50:46 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+13:50:46 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-offer-sale  proving 0x51433d82634ed76998c4649d37bd7552658fddcfa1e4712c358a2b0519262d7f
+13:50:59 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-offer-sale  0x51433d82634ed76998c4649d37bd7552658fddcfa1e4712c358a2b0519262d7f  block 342
+13:51:00 25-underfunded-purchase  rejected: failed to remove the fungible asset from the vault since the amount of the asset in the vault is less than the amount to remove (error code 644413868907058392)
+13:51:00 check  underfunded-purchase leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([6257871873960455141, 4604409991024040890, 6302228700958812794, 2288477955300130325])), ("fund", Word([2871262370174202874, 6628479990315916705, 1910915890527747729, 1001522860462816714])), ("borrower", Word([1960595011203201476, 1660918675084654890, 5141000246526494270, 766602347945355121])), ("buyer", Word([1228400251523834327, 5401905734822773103, 477260526677139456, 629130833636731413])), ("issuer", Word([1046900404045671584, 4223941622898870722, 3202760607881133601, 1201648225453388449])), ("stablecoin faucet", Word([5115763652746859738, 2093708148195680473, 3414883961045561096, 8093591488301928699]))], submitting_wallet: Word([1228400251523834327, 5401905734822773103, 477260526677139456, 629130833636731413]), spent_at: {0x16e4f2004b9c392daf56d8a9636eeb316b59a4f9134851320fb8a3adff7adc23: None, 0xdb4c81f24ea78c554dfdff9de31c0a2d06fbbfaa5c46dd12fb03ebc639ed9d63: None} }
+13:51:00 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:51:00 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:51:00 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:51:00 check  issuer's ledger: buyer's balance is the wallet's own: 899
+13:51:00 check  issuer's ledger: nobody else holds stablecoins: 899
+13:51:00 check  issuer's ledger: in notes nobody consumed: 1050
+13:51:00 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1949
+13:51:08 26-issuer-sends-mint-purchase-top-up  tx 0x0a14ca1008aa091c899b3c4a648f9d7829d6447ac52fa4110aae443f37913622  block 345
+13:51:14 27-faucet-executes-mint-purchase-top-up  network tx 0x76217fe95a717905ec8137a31527e80be49351e3f83a51372d2333c250e69b29  block 347
+13:51:23 28-buyer-receives-top-up  tx 0x40128eb5adbb98540906b07dac28f013cbb82435e32005266e67767d86f6f560  block 350
+13:51:23 0x26d801a28732f1c14b4ed549aa4f94-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-buy-bond  proving 0x1e5b074f9874e02d07f3ba177b70f255ca457f8cdacd061a19df50054fe6641e
+13:51:36 0x26d801a28732f1c14b4ed549aa4f94-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-buy-bond  0x1e5b074f9874e02d07f3ba177b70f255ca457f8cdacd061a19df50054fe6641e  block 354
+13:51:36 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-claim-sale-price  proving 0x0a6a3fb3fdb1f359c67d13ca97ec5003ecbbe9dcc159074b44d4b8940672816e
+13:51:43 0x31a9352f3d0a6bc121333e002fbb72-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-claim-sale-price  0x0a6a3fb3fdb1f359c67d13ca97ec5003ecbbe9dcc159074b44d4b8940672816e  block 357
+13:51:44 31-repayment-to-seller  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+13:51:44 check  repayment-to-seller leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([6257871873960455141, 4604409991024040890, 6302228700958812794, 2288477955300130325])), ("fund", Word([2056375428876671841, 888315700443937230, 3060153643613467136, 4857710073067174564])), ("borrower", Word([1960595011203201476, 1660918675084654890, 5141000246526494270, 766602347945355121])), ("buyer", Word([7219869209048275041, 2731548516308116249, 6680718054665770297, 423520239690783253])), ("issuer", Word([7296526208897949946, 3177579885122669134, 6091049712773910325, 9041850492010834824])), ("stablecoin faucet", Word([4370103300198869970, 5397087276187836117, 9001775171179315474, 4627961684355125665]))], submitting_wallet: Word([2056375428876671841, 888315700443937230, 3060153643613467136, 4857710073067174564]), spent_at: {0x16e4f2004b9c392daf56d8a9636eeb316b59a4f9134851320fb8a3adff7adc23: None, 0xdb4c81f24ea78c554dfdff9de31c0a2d06fbbfaa5c46dd12fb03ebc639ed9d63: Some(BlockNumber(354))} }
+13:51:44 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:51:44 check  issuer's ledger: fund's balance is the wallet's own: 900
+13:51:44 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:51:44 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:51:44 check  issuer's ledger: nobody else holds stablecoins: 900
+13:51:44 check  issuer's ledger: in notes nobody consumed: 1050
+13:51:44 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+13:51:52 32-second-purchase  proven transaction 0xc7c557fca9736027c0851adfb9433c15013e03f540ff9516d68db3c29c13483e refused by the node: nullifiers already exist
+13:51:52 check  second-purchase leaves settlement state unchanged: SettlementState { accounts: [("scd", Word([6257871873960455141, 4604409991024040890, 6302228700958812794, 2288477955300130325])), ("fund", Word([2056375428876671841, 888315700443937230, 3060153643613467136, 4857710073067174564])), ("borrower", Word([1960595011203201476, 1660918675084654890, 5141000246526494270, 766602347945355121])), ("buyer", Word([7219869209048275041, 2731548516308116249, 6680718054665770297, 423520239690783253])), ("issuer", Word([7296526208897949946, 3177579885122669134, 6091049712773910325, 9041850492010834824])), ("stablecoin faucet", Word([4370103300198869970, 5397087276187836117, 9001775171179315474, 4627961684355125665]))], submitting_wallet: Word([2056375428876671841, 888315700443937230, 3060153643613467136, 4857710073067174564]), spent_at: {0x16e4f2004b9c392daf56d8a9636eeb316b59a4f9134851320fb8a3adff7adc23: None, 0xdb4c81f24ea78c554dfdff9de31c0a2d06fbbfaa5c46dd12fb03ebc639ed9d63: Some(BlockNumber(354))} }
+13:51:52 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:51:52 check  issuer's ledger: fund's balance is the wallet's own: 900
+13:51:52 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:51:52 check  issuer's ledger: buyer's balance is the wallet's own: 0
+13:51:52 check  issuer's ledger: nobody else holds stablecoins: 900
+13:51:52 check  issuer's ledger: in notes nobody consumed: 1050
+13:51:52 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+13:51:53 check  SCD delivers to the settled holder: Held(V1(AccountIdV1 { suffix: 5426509113394697216, prefix: 2798988965975355841 }))
+13:51:53 check  holder learns the repayment sender: V1(AccountIdV1 { suffix: 1784323745362061824, prefix: 1428753928287817153 })
+13:51:53 0x26d801a28732f1c14b4ed549aa4f94-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-accept-repayment  proving 0x853985f17ad2b455f2c2df2854a61a07e5a72a44dee36e4b67b8b51d21be6d40
+13:52:01 0x26d801a28732f1c14b4ed549aa4f94-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-accept-repayment  0x853985f17ad2b455f2c2df2854a61a07e5a72a44dee36e4b67b8b51d21be6d40  block 363
+13:52:01 check  holder collects principal and interest: AssetAmount(1050)
+13:52:01 0x385ad2ba12a8b5316e4a4814bf9d8b-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-burn-bond  proving 0x356c7581c50d8610880ae5834f8b3a6e1a99f62542bae847ba16ef304708223e
+13:52:10 0x385ad2ba12a8b5316e4a4814bf9d8b-0x0a3a8f6408ac43ee49d8f865d389a7411417da74d7c3d9e458f78adfcc72bc4e-burn-bond  0x356c7581c50d8610880ae5834f8b3a6e1a99f62542bae847ba16ef304708223e  block 366
+13:52:10 check  faucet burned the NFT: "burned"
+13:52:10 check  borrower paid the agreed amount: AssetAmount(0)
+13:52:10 check  SCD tracked the bond to burn: Burned
+13:52:10 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:52:10 check  issuer's ledger: fund's balance is the wallet's own: 900
+13:52:10 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:52:10 check  issuer's ledger: buyer's balance is the wallet's own: 1050
+13:52:10 check  issuer's ledger: nobody else holds stablecoins: 1950
+13:52:10 check  issuer's ledger: in notes nobody consumed: 0
+13:52:10 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 1950
+13:52:10 == bond-tracking passed ==
+13:52:10 == collateral ==
+13:52:11 account  scd  0x5cd68ff8bde6ddf16eb4e3330f2d27
+13:52:11 account  issuer  0x33eab277a98b0241236accabf8574f
+13:52:11 account  creditor  0x1062b84f20f2554112e77908040de7
+13:52:11 account  pool  0x6c687fbd28eb3501412f6f36590c8a
+13:52:11 account  investor  0x5044a8ce850d06c1064933189fc980
+13:52:12 account  borrower  0x67a6bf631f21a64117277ca519018d
+13:52:19 01-fund-wallets  tx 0x9c4b60ccbf692f0c4e1d254be8051d368858bc0d08766142d7e6a22ab6f9f114  block 369
+13:52:29 02-issuer-claims-fees  tx 0x9237d5f1cc76bd0d9af345f6f41ef76d787c6223442b1c736a5bbd1f660c7e44  block 372
+13:52:29 account  stablecoin-faucet  0x7323266687398db173bbb6bb5151d8
+13:52:29 0x33eab277a98b0241236accabf8574f-0xad70fca1e7129a5937dfd77cf03f331628825e624f9dec0ed1cadd03841e5914-fund-stablecoin-faucet  proving 0xd7d23fff7db5880cf6dbf521c72d527df515ea885e026d5a60abc5f0308b252d
+13:52:39 0x33eab277a98b0241236accabf8574f-0xad70fca1e7129a5937dfd77cf03f331628825e624f9dec0ed1cadd03841e5914-fund-stablecoin-faucet  0xd7d23fff7db5880cf6dbf521c72d527df515ea885e026d5a60abc5f0308b252d  block 375
+13:52:39 0x7323266687398db173bbb6bb5151d8-0xad70fca1e7129a5937dfd77cf03f331628825e624f9dec0ed1cadd03841e5914-deploy-stablecoin-faucet  proving 0x8740cc94c0509d52464b478a23d58e5a88e88a2dc838024a0159140ac8474742
+13:52:47 0x7323266687398db173bbb6bb5151d8-0xad70fca1e7129a5937dfd77cf03f331628825e624f9dec0ed1cadd03841e5914-deploy-stablecoin-faucet  0x8740cc94c0509d52464b478a23d58e5a88e88a2dc838024a0159140ac8474742  block 378
+13:52:56 05-scd-deploys-faucet  tx 0xc13bfd3796a8fe5f6f4e43a54781cb215a68fdda0aa06730951d988c62b8044b  block 381
+13:53:05 06-issuer-sends-mint-principal  tx 0x35b88cb10eb7cb662a51991c3eeb831b896efc5f47d2891c073660ab7dae8d0b  block 384
+13:53:11 07-faucet-executes-mint-principal  network tx 0xe494a929d408cc51b32b7f54051c2e403a3018f9bfff1a79e8d38e1df463ce13  block 386
+13:53:19 08-fund-receives-principal  tx 0xdfc19066f066f34854b750fc7554c17358fab8cc8c6c185aaa74614402159876  block 389
+13:53:26 09-issuer-sends-mint-interest  tx 0xa5dd88f04015c80d9f59bc651da8425c706f62f09ab29b6b6e1522a308c6264b  block 391
+13:53:32 10-faucet-executes-mint-interest  network tx 0xfb2b6763276db308737ee60c5f50d766e6369b63ded2fc096b174ff31b0b9501  block 393
+13:53:40 11-borrower-receives-interest  tx 0x0ddef85344644f48fa7468c4c3c9b11be0ab072a5c40e82ed85be209d3f34577  block 396
+13:53:48 12-issuer-sends-mint-pool-capital  tx 0x866abbb75bbdd722f1ce7acb85f1b36722aeaccf60f5125e7b9040bb68fed331  block 398
+13:53:52 13-faucet-executes-mint-pool-capital  network tx 0x30d9fa7f1fb4cd0c4815c31abac54b6cc6c04fe205037800d55ba36753bf2c29  block 400
+13:53:59 14-fund-pool  tx 0x4eb7a01b84ab0c1b9bdfa362e7c0d86c2b9af96df688f46f707429162ec35734  block 402
+13:54:07 15-issuer-sends-mint-purchase-price  tx 0x2840e3d5ed4e3e6ad0f411cbd4686e3a6e993070fea419374405b529aa5ad844  block 405
+13:54:13 16-faucet-executes-mint-purchase-price  network tx 0xb6479d89882c3205a343b2b7a3c98c4ae9be48568f8bb238b115aaf50f46855a  block 407
+13:54:21 17-fund-buyer  tx 0x55e494d1790c385b653d8e3c3c7ab06e6327c2685eb8fa510f7f69c80c28d16a  block 409
+13:54:21 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-authorize-loan  proving 0x657908b833f9e958ac165ee05ae0f50d2422cad275acc61efab7a9e05226fa22
+13:54:28 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-authorize-loan  0x657908b833f9e958ac165ee05ae0f50d2422cad275acc61efab7a9e05226fa22  block 412
+13:54:28 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-fund-loan  proving 0x7f60b6929ca0485d2545debc4c2071317b8424ba32386d4a6cc6447619479113
+13:54:44 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-fund-loan  0x7f60b6929ca0485d2545debc4c2071317b8424ba32386d4a6cc6447619479113  block 417
+13:54:44 0x5cd68ff8bde6ddf16eb4e3330f2d27-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-issue-credit  proving 0x613be3a55344aa3e494f24589f8d3946380deb42a65c901eb9d7f6a56c334109
+13:55:01 0x5cd68ff8bde6ddf16eb4e3330f2d27-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-issue-credit  0x613be3a55344aa3e494f24589f8d3946380deb42a65c901eb9d7f6a56c334109  block 423
+13:55:02 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-take-loan  proving 0x9c6edf3c2508406c553ed6a3f862b613eeaae5fbef2bbe69a16c1889baef0a55
+13:55:11 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-take-loan  0x9c6edf3c2508406c553ed6a3f862b613eeaae5fbef2bbe69a16c1889baef0a55  block 426
+13:55:11 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-bond  proving 0x2c5c0a548f88b91fe85b236bd253e2636f0fd2a29c107a7cbf1dbb8094b0fd4b
+13:55:21 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-bond  0x2c5c0a548f88b91fe85b236bd253e2636f0fd2a29c107a7cbf1dbb8094b0fd4b  block 429
+13:55:22 check  initial bond holder: Held(V1(AccountIdV1 { suffix: 1362190487637583616, prefix: 1180708702319170881 }))
+13:55:23 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-repay  proving 0x65f3a7dde72465175ca6a5de826e44235b4139e122d0627b361f21adf9357069
+13:55:37 0x67a6bf631f21a64117277ca519018d-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-repay  0x65f3a7dde72465175ca6a5de826e44235b4139e122d0627b361f21adf9357069  block 435
+13:55:37 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-offer-collateral  proving 0x129ab3af0d2fbd60c052d8876b34df4418ccf406d6e1c44622397ea8a81c6861
+13:55:50 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-offer-collateral  0x129ab3af0d2fbd60c052d8876b34df4418ccf406d6e1c44622397ea8a81c6861  block 439
+13:55:50 25-underfunded-deposit  rejected: failed to remove the fungible asset from the vault since the amount of the asset in the vault is less than the amount to remove (error code 644413868907058392)
+13:55:51 check  the short pool keeps its stablecoins: AssetAmount(799)
+13:55:51 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:55:51 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:55:51 check  issuer's ledger: pool's balance is the wallet's own: 799
+13:55:51 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:55:51 check  issuer's ledger: buyer's balance is the wallet's own: 900
+13:55:51 check  issuer's ledger: nobody else holds stablecoins: 1699
+13:55:51 check  issuer's ledger: in notes nobody consumed: 1050
+13:55:51 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2749
+13:55:58 26-issuer-sends-mint-pool-top-up  tx 0x1058dc598642c80e5f49010e42463845bcac1fd708310f2728209d965035b050  block 442
+13:56:04 27-faucet-executes-mint-pool-top-up  network tx 0x6d3764cbbbebca080b1bdab21a9df648873763659cf60b1ceceb69371e68f130  block 444
+13:56:14 28-pool-receives-top-up  tx 0x5bae506cd982a62cef984891c3f5575e54959c8161e7d13c31ae20af9e5c043f  block 447
+13:56:14 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-deposit-and-loan  proving 0xd2e327260911b63aa76b98cf3e04c2667b0b01df6cf23255c8380442c78c6f66
+13:56:29 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-deposit-and-loan  0xd2e327260911b63aa76b98cf3e04c2667b0b01df6cf23255c8380442c78c6f66  block 452
+13:56:30 check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 4697095215583627776, prefix: 7811634004086174977 }))
+13:56:30 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:56:30 check  issuer's ledger: fund's balance is the wallet's own: 0
+13:56:30 check  issuer's ledger: pool's balance is the wallet's own: 0
+13:56:30 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:56:30 check  issuer's ledger: buyer's balance is the wallet's own: 900
+13:56:30 check  issuer's ledger: nobody else holds stablecoins: 900
+13:56:30 check  issuer's ledger: in notes nobody consumed: 1850
+13:56:30 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+13:56:30 check  authority's ledger: the loan amount is on its way to the fund: 800
+13:56:30 check  authority's ledger: the pool paid the loan amount: 0
+13:56:30 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-loan  proving 0x6d138f61b5d4d9363e808fb9cb43dc0ceb14d7e45a7cc05ad3a1cc2a35ce820e
+13:56:41 0x1062b84f20f2554112e77908040de7-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-loan  0x6d138f61b5d4d9363e808fb9cb43dc0ceb14d7e45a7cc05ad3a1cc2a35ce820e  block 456
+13:56:41 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:56:41 check  issuer's ledger: fund's balance is the wallet's own: 800
+13:56:41 check  issuer's ledger: pool's balance is the wallet's own: 0
+13:56:41 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:56:41 check  issuer's ledger: buyer's balance is the wallet's own: 900
+13:56:41 check  issuer's ledger: nobody else holds stablecoins: 1700
+13:56:41 check  issuer's ledger: in notes nobody consumed: 1050
+13:56:41 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+13:56:41 check  authority's ledger: the fund holds the loan amount: 800
+13:56:41 check  deadline 455 passed
+13:56:41 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-offer-liquidation  proving 0x786f10bc038a4526a2847c3ce311e4295c15b55a3fb0196d437eb63b3a121d6b
+13:56:55 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-offer-liquidation  0x786f10bc038a4526a2847c3ce311e4295c15b55a3fb0196d437eb63b3a121d6b  block 461
+13:56:56 0x5044a8ce850d06c1064933189fc980-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-buy-collateral  proving 0x2d6e30b65f09c6376bb0c9c82c1f5b5680a96c40df5f385a4b937885149f3c3a
+13:57:11 0x5044a8ce850d06c1064933189fc980-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-buy-collateral  0x2d6e30b65f09c6376bb0c9c82c1f5b5680a96c40df5f385a4b937885149f3c3a  block 466
+13:57:11 check  the originator's ledger names the buyer: Held(V1(AccountIdV1 { suffix: 452949418380460032, prefix: 5783933426399512257 }))
+13:57:12 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-liquidation-price  proving 0xcc57df2f530ded5723d09dac7edc3f26f0148bf5f490656fe6e461ef82aff60d
+13:57:19 0x6c687fbd28eb3501412f6f36590c8a-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-claim-liquidation-price  0xcc57df2f530ded5723d09dac7edc3f26f0148bf5f490656fe6e461ef82aff60d  block 469
+13:57:19 check  the pool holds the sale price: AssetAmount(900)
+13:57:19 34-repayment-to-pool  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+13:57:19 35-repayment-to-fund  rejected: failed to remove non-existent non-fungible asset from the vault (error code 3787428053458238247)
+13:57:19 0x5044a8ce850d06c1064933189fc980-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-accept-repayment  proving 0x9e969cf47e6b1d7a4f353e4eb5865879250304b9a4122f33e69bebd374fc8c60
+13:57:30 0x5044a8ce850d06c1064933189fc980-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-accept-repayment  0x9e969cf47e6b1d7a4f353e4eb5865879250304b9a4122f33e69bebd374fc8c60  block 472
+13:57:30 check  the buyer collects principal and interest: AssetAmount(1050)
+13:57:30 0x5cd68ff8bde6ddf16eb4e3330f2d27-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-burn-bond  proving 0xc31dbb9248677d09c8af998610530a4f688a89aa5be83207814573f198be9752
+13:57:38 0x5cd68ff8bde6ddf16eb4e3330f2d27-0x27f6b4d9a44859c6978435de3ca57aa0cae9f66d41f64d790fa0534145eeb826-burn-bond  0xc31dbb9248677d09c8af998610530a4f688a89aa5be83207814573f198be9752  block 475
+13:57:38 check  faucet burned the NFT: "burned"
+13:57:38 check  SCD tracked the bond to burn: Burned
+13:57:39 check  the fund keeps the loan amount: AssetAmount(800)
+13:57:39 check  issuer's ledger: scd's balance is the wallet's own: 0
+13:57:39 check  issuer's ledger: fund's balance is the wallet's own: 800
+13:57:39 check  issuer's ledger: pool's balance is the wallet's own: 900
+13:57:39 check  issuer's ledger: borrower's balance is the wallet's own: 0
+13:57:39 check  issuer's ledger: buyer's balance is the wallet's own: 1050
+13:57:39 check  issuer's ledger: nobody else holds stablecoins: 2750
+13:57:39 check  issuer's ledger: in notes nobody consumed: 0
+13:57:39 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2750
+13:57:39 == collateral passed ==
+13:57:39 == pool ==
+13:57:39 account  scd  0x5870dc57efcd147143c7e10e9f9147
+13:57:39 account  issuer  0x0c24d44675116b812626195a5a7bdb
+13:57:39 account  creditor  0x4eec795619069d013e4678561efb05
+13:57:39 account  liquidity-provider  0x5024f51b91ad454171cde9c4c88f41
+13:57:40 account  investor  0x7dbb3605baae66414d08c160b9f36f
+13:57:40 account  borrower  0x5a0eb719f7d2c68158a80a580c966d
+13:57:48 01-fund-wallets  tx 0x24aa1108e8e2887e5adbf1f890d7db307f923489f87475159007da40cbfd8d03  block 478
+13:57:55 02-issuer-claims-fees  tx 0x9769090f5a621c77d31f2a437c60f21e65a8f5194c1f08123987cfd2b10e680a  block 481
+13:57:55 account  stablecoin-faucet  0x60987206084f6cb10804605c87d026
+13:57:55 0x0c24d44675116b812626195a5a7bdb-0xa3b5472cb41e8955e12c25832b6f5071c160b285248bda41d6190cc6a264c87d-fund-stablecoin-faucet  proving 0xedc0ef5f9d00bd514afa38a32190f13b894e765bf222774e502400c51126ac11
+13:58:05 0x0c24d44675116b812626195a5a7bdb-0xa3b5472cb41e8955e12c25832b6f5071c160b285248bda41d6190cc6a264c87d-fund-stablecoin-faucet  0xedc0ef5f9d00bd514afa38a32190f13b894e765bf222774e502400c51126ac11  block 484
+13:58:05 0x60987206084f6cb10804605c87d026-0xa3b5472cb41e8955e12c25832b6f5071c160b285248bda41d6190cc6a264c87d-deploy-stablecoin-faucet  proving 0xc12a7bf4c3c8ce1ee545e0845a47041b723b6edd026d851acfb89bddcf6e6859
+13:58:14 0x60987206084f6cb10804605c87d026-0xa3b5472cb41e8955e12c25832b6f5071c160b285248bda41d6190cc6a264c87d-deploy-stablecoin-faucet  0xc12a7bf4c3c8ce1ee545e0845a47041b723b6edd026d851acfb89bddcf6e6859  block 487
+13:58:22 05-scd-deploys-faucet  tx 0x87fe49c98d72c647221ded9306ce5a3c22914eb51a4eba130b93a5e34496e97e  block 490
+13:58:30 06-issuer-sends-mint-pool-capital  tx 0x61aa88deb2798745756fc8cb7356823dc4e63d4420aeb42dac94b8773c24f64c  block 492
+13:58:36 07-faucet-executes-mint-pool-capital  network tx 0xa3add5c7246a5e2918770ebcfb93026f04721f78479472640fb04714d36d516c  block 494
+13:58:44 08-receive-pool-capital  tx 0x79b394b406e9ab532dd7598dfdd7be74ec0de2d0760e2b2bc07f0830f46c932e  block 497
+13:58:54 09-issuer-sends-mint-principal  tx 0x14b1fb55d407d2278f337b6acce2db5a1c9f5fe9e32439322a4194599d975771  block 500
+13:58:58 10-faucet-executes-mint-principal  network tx 0x65b19f70e571534c15394863dccfc33b99cb913fc5e07d481edba4bd40999c55  block 502
+13:59:05 11-receive-principal  tx 0x79b402477d8f9a1677de382dd7da8147dc09428e349e830e60c942bbf8950012  block 504
+13:59:13 12-issuer-sends-mint-interest  tx 0x6185cb1667ff5d4c1077e50377f1e204f2a3c94d87c48b53e43651fc9fda0a1f  block 507
+13:59:19 13-faucet-executes-mint-interest  network tx 0xedef103ab62e7a228d9feecdf99765058a72966632adbf72ae991aa51180c418  block 509
+13:59:29 14-receive-interest  tx 0xb3dbe9cf631f8f1cc8315a91df496a7ba10ec6861fda587305bfded31c7f864b  block 512
+13:59:38 15-issuer-sends-mint-purchase-price  tx 0x61c997774aeb8f54726fd7b9f144e943081ad3a38523ad75b81cae4842143f3a  block 515
+13:59:44 16-faucet-executes-mint-purchase-price  network tx 0xf8792f1cb041485286a6b0317375d375e15965b7a74b575d1443fabf91906d25  block 517
+13:59:52 17-receive-purchase-price  tx 0x60b0f0806df786466052b64d91379323371ea253c81f620930fb38885604843f  block 520
+13:59:52 account  pool  0x0e6bc5f485106c910b570113b9f04e
+13:59:52 0x5024f51b91ad454171cde9c4c88f41-0xbf879e247b8bb1797a07150b7867cc59df52b8468193801b53160ee92b7ea70f-fund-pool  proving 0x19e2a35ea218ad41832bff008faf6a49e497f4554e86dd6d2c9a1d39d4adf56b
+14:00:02 0x5024f51b91ad454171cde9c4c88f41-0xbf879e247b8bb1797a07150b7867cc59df52b8468193801b53160ee92b7ea70f-fund-pool  0x19e2a35ea218ad41832bff008faf6a49e497f4554e86dd6d2c9a1d39d4adf56b  block 523
+14:00:02 0x0e6bc5f485106c910b570113b9f04e-0xbf879e247b8bb1797a07150b7867cc59df52b8468193801b53160ee92b7ea70f-deploy-pool  proving 0xa36ac6aabbc4832641ffa6433049897c2ffa69ef1cbb324136e5ed078316ff5a
+14:00:12 0x0e6bc5f485106c910b570113b9f04e-0xbf879e247b8bb1797a07150b7867cc59df52b8468193801b53160ee92b7ea70f-deploy-pool  0xa36ac6aabbc4832641ffa6433049897c2ffa69ef1cbb324136e5ed078316ff5a  block 526
+14:00:12 check  the pool's terms are in its public storage: PoolTerms { stablecoin_faucet_id: V1(AccountIdV1 { suffix: 577692602742089216, prefix: 6960438594335894705 }), collateral_faucet_id: V1(AccountIdV1 { suffix: 4884119773829482240, prefix: 6372835742972712049 }), term: 20, fee: 200, max_loan: 900 }
+14:00:12 0x5024f51b91ad454171cde9c4c88f41-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-provider-funds-pool  proving 0xdc98f244fb9b8c20ec4c818c6acfca33d1e7b340b8cf7c550911bbd729399c6a
+14:00:20 0x5024f51b91ad454171cde9c4c88f41-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-provider-funds-pool  0xdc98f244fb9b8c20ec4c818c6acfca33d1e7b340b8cf7c550911bbd729399c6a  block 529
+14:00:26 21-pool-receives-capital  network tx 0x2d5d7c6e53a0eb1a835486429f0ac343d3bdd1ff12b14c34a0b20752f6283968  block 531
+14:00:26 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-authorize-loan  proving 0xba0f0fb986fbc3568398f1f7d12a065180aa134b2de157657331468cca952b55
+14:00:35 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-authorize-loan  0xba0f0fb986fbc3568398f1f7d12a065180aa134b2de157657331468cca952b55  block 534
+14:00:35 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-fund-loan  proving 0x513a9fcb5cea7b26d427f9397c47302453722d4063ef4f1efe9e1988190fd91d
+14:00:52 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-fund-loan  0x513a9fcb5cea7b26d427f9397c47302453722d4063ef4f1efe9e1988190fd91d  block 540
+14:00:53 0x5870dc57efcd147143c7e10e9f9147-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-issue-credit  proving 0xb161cca70eaa7b0b1af45f18f327857a8061ff3e37b3be519cb4fa9b50a8c542
+14:01:16 0x5870dc57efcd147143c7e10e9f9147-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-issue-credit  0xb161cca70eaa7b0b1af45f18f327857a8061ff3e37b3be519cb4fa9b50a8c542  block 548
+14:01:17 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-take-loan  proving 0xf364aa1fa2682258ff1156cbbecbaf0e32de48ce3f4ae211b89ce600a0c97213
+14:01:26 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-take-loan  0xf364aa1fa2682258ff1156cbbecbaf0e32de48ce3f4ae211b89ce600a0c97213  block 551
+14:01:27 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-claim-bond  proving 0x39ef6280a7c6ab5955ebbe6398f25c51c8a9be8de9094d176682e6fee597bf43
+14:01:34 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-claim-bond  0x39ef6280a7c6ab5955ebbe6398f25c51c8a9be8de9094d176682e6fee597bf43  block 554
+14:01:35 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-repay  proving 0x9af86bf3046f393e28f73839e5d7a663249348c8458dc435ab9c65bba520cf14
+14:01:53 0x5a0eb719f7d2c68158a80a580c966d-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-repay  0x9af86bf3046f393e28f73839e5d7a663249348c8458dc435ab9c65bba520cf14  block 560
+14:01:53 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-pledge-bond  proving 0xda781fdc185e1b5a43c753f828cfe0489e66658c125a8760866ca337c80ff16c
+14:02:04 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-pledge-bond  0xda781fdc185e1b5a43c753f828cfe0489e66658c125a8760866ca337c80ff16c  block 564
+14:02:10 29-redemption-pool-lends  network tx 0xbf4ac3a28ce8c87edac07c5a770d965867d4255eb8aa3f3563cc973ac4a7274c  block 566
+14:02:13 check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 817123041626574336, prefix: 1039141793034169489 }))
+14:02:13 check  the pool lent in block 566 and set the deadline 584
+14:02:13 check  issuer's ledger: scd's balance is the wallet's own: 0
+14:02:13 check  issuer's ledger: fund's balance is the wallet's own: 16
+14:02:13 check  issuer's ledger: provider's balance is the wallet's own: 0
+14:02:13 check  issuer's ledger: borrower's balance is the wallet's own: 0
+14:02:13 check  issuer's ledger: buyer's balance is the wallet's own: 816
+14:02:13 check  issuer's ledger: pool's balance is the wallet's own: 0
+14:02:13 check  issuer's ledger: nobody else holds stablecoins: 832
+14:02:13 check  issuer's ledger: in notes nobody consumed: 1850
+14:02:13 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+14:02:13 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-claim-loan  proving 0x7a4abefd3428e120efdfd3b65e69dd504d2c0b0030cf1c78f0ef8e863d807f38
+14:02:23 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-claim-loan  0x7a4abefd3428e120efdfd3b65e69dd504d2c0b0030cf1c78f0ef8e863d807f38  block 570
+14:02:23 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-pay-pool  proving 0x360d3824d518b06c1194ce8da08735782d8ad4f4dab92814ab3f4df1f866ab7a
+14:02:32 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-pay-pool  0x360d3824d518b06c1194ce8da08735782d8ad4f4dab92814ab3f4df1f866ab7a  block 573
+14:02:38 32-redemption-pool-releases  network tx 0xf5c1b5a5304cbb533ada68c3c2053e271741fd52b30f800fc340b19988dded79  block 575
+14:02:38 check  redemption in block 575, deadline 584
+14:02:39 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-take-bond  proving 0xa182193c242d1731ed171e82b5aa7233eb442c3fc6171f1b2a6d547b65450022
+14:02:47 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-redemption-take-bond  0xa182193c242d1731ed171e82b5aa7233eb442c3fc6171f1b2a6d547b65450022  block 578
+14:02:47 check  the originator's ledger names the payer: Held(V1(AccountIdV1 { suffix: 4487406390003565824, prefix: 5687053840156105985 }))
+14:02:47 check  issuer's ledger: scd's balance is the wallet's own: 0
+14:02:47 check  issuer's ledger: fund's balance is the wallet's own: 0
+14:02:47 check  issuer's ledger: provider's balance is the wallet's own: 0
+14:02:47 check  issuer's ledger: borrower's balance is the wallet's own: 0
+14:02:47 check  issuer's ledger: buyer's balance is the wallet's own: 816
+14:02:47 check  issuer's ledger: pool's balance is the wallet's own: 816
+14:02:47 check  issuer's ledger: nobody else holds stablecoins: 1632
+14:02:47 check  issuer's ledger: in notes nobody consumed: 1050
+14:02:47 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+14:02:47 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-pledge-bond  proving 0xece2b2b6d04fda2ebab62b98a44daf45b8d2f949cfba9869b1f9c3eff1c8b449
+14:02:55 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-pledge-bond  0xece2b2b6d04fda2ebab62b98a44daf45b8d2f949cfba9869b1f9c3eff1c8b449  block 581
+14:03:01 35-purchase-pool-lends  network tx 0x9b661aa3f273ff2c2317b15dd1bfe8680920ebb4f49ea320c0073908a961c737  block 583
+14:03:01 check  the originator's ledger names the pool: Held(V1(AccountIdV1 { suffix: 817123041626574336, prefix: 1039141793034169489 }))
+14:03:01 check  the pool lent in block 583 and set the deadline 601
+14:03:01 check  issuer's ledger: scd's balance is the wallet's own: 0
+14:03:01 check  issuer's ledger: fund's balance is the wallet's own: 0
+14:03:01 check  issuer's ledger: provider's balance is the wallet's own: 0
+14:03:01 check  issuer's ledger: borrower's balance is the wallet's own: 0
+14:03:01 check  issuer's ledger: buyer's balance is the wallet's own: 816
+14:03:01 check  issuer's ledger: pool's balance is the wallet's own: 16
+14:03:01 check  issuer's ledger: nobody else holds stablecoins: 832
+14:03:01 check  issuer's ledger: in notes nobody consumed: 1850
+14:03:01 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+14:03:02 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-claim-loan  proving 0xfca11ad1014d6f12c2f0b2db07cfdb06460edec8f2e2ba398b61cc5b294f732b
+14:03:10 0x4eec795619069d013e4678561efb05-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-claim-loan  0xfca11ad1014d6f12c2f0b2db07cfdb06460edec8f2e2ba398b61cc5b294f732b  block 586
+14:03:10 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-pay-pool  proving 0xce9db76a9a56396f9d2b82c57f04441687582c61558ada02a37b056733057e5f
+14:03:20 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-pay-pool  0xce9db76a9a56396f9d2b82c57f04441687582c61558ada02a37b056733057e5f  block 589
+14:03:20 check  before the deadline the network refused the buyer's payment
+14:04:02 38-purchase-pool-releases  network tx 0x46742bce525f665775b3d7f48a0c0770e95e58430cf20a0be55e5045fcbb7a3a  block 603
+14:04:02 check  purchase in block 603, deadline 601
+14:04:03 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-take-bond  proving 0x93160f573d62c532db36ecbd4ff7446e7e629c609f72554329e4d7d7e5ed2467
+14:04:11 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-purchase-take-bond  0x93160f573d62c532db36ecbd4ff7446e7e629c609f72554329e4d7d7e5ed2467  block 606
+14:04:12 check  the originator's ledger names the payer: Held(V1(AccountIdV1 { suffix: 5550899161914896128, prefix: 9059894473620612673 }))
+14:04:12 check  issuer's ledger: scd's balance is the wallet's own: 0
+14:04:12 check  issuer's ledger: fund's balance is the wallet's own: 800
+14:04:12 check  issuer's ledger: provider's balance is the wallet's own: 0
+14:04:12 check  issuer's ledger: borrower's balance is the wallet's own: 0
+14:04:12 check  issuer's ledger: buyer's balance is the wallet's own: 0
+14:04:12 check  issuer's ledger: pool's balance is the wallet's own: 832
+14:04:12 check  issuer's ledger: nobody else holds stablecoins: 1632
+14:04:12 check  issuer's ledger: in notes nobody consumed: 1050
+14:04:12 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+14:04:12 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-accept-repayment  proving 0xf18d4366b9d2c042d81335070e19d55f16f6f9c1e85c7200dcbda3c694b30b5b
+14:04:23 0x7dbb3605baae66414d08c160b9f36f-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-accept-repayment  0xf18d4366b9d2c042d81335070e19d55f16f6f9c1e85c7200dcbda3c694b30b5b  block 610
+14:04:23 0x5870dc57efcd147143c7e10e9f9147-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-burn-bond  proving 0x2dac05acc45ca3566f586c324bde021edd2d4a7a651a1e0f7284b4220d6c251c
+14:04:34 0x5870dc57efcd147143c7e10e9f9147-0x285a3dccd858047c652d4db296c700ff56bf39d1354fde868bf5a9d160550599-burn-bond  0x2dac05acc45ca3566f586c324bde021edd2d4a7a651a1e0f7284b4220d6c251c  block 614
+14:04:34 check  faucet burned the NFT: "burned"
+14:04:35 check  SCD tracked the bond to burn: Burned
+14:04:35 check  the fund keeps the second loan: AssetAmount(800)
+14:04:35 check  the buyer collects principal and interest: AssetAmount(1050)
+14:04:35 check  issuer's ledger: scd's balance is the wallet's own: 0
+14:04:35 check  issuer's ledger: fund's balance is the wallet's own: 800
+14:04:35 check  issuer's ledger: provider's balance is the wallet's own: 0
+14:04:35 check  issuer's ledger: borrower's balance is the wallet's own: 0
+14:04:35 check  issuer's ledger: buyer's balance is the wallet's own: 1050
+14:04:35 check  issuer's ledger: pool's balance is the wallet's own: 832
+14:04:35 check  issuer's ledger: nobody else holds stablecoins: 2682
+14:04:35 check  issuer's ledger: in notes nobody consumed: 0
+14:04:35 check  issuer's ledger: held plus in transit, less confiscated, is the token supply: 2682
+14:04:35 check  authority's ledger: the pool holds both payments less the second loan: 832
+14:04:35 == pool passed ==

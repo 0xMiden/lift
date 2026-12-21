@@ -1,0 +1,528 @@
+14:32:47  Image lift-credit-v2-ccb-midenscan-indexer Building 
+14:32:47 #1 [internal] load local bake definitions
+14:32:47 #1 reading from stdin 594B done
+14:32:47 #1 DONE 0.0s
+14:32:47 
+14:32:47 #2 [internal] load build definition from Dockerfile
+14:32:47 #2 transferring dockerfile: 1.25kB done
+14:32:47 #2 DONE 0.0s
+14:32:47 
+14:32:47 #3 [internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+14:32:48 #3 DONE 0.8s
+14:32:48 
+14:32:48 #4 [internal] load metadata for docker.io/library/debian:bookworm-slim
+14:32:48 #4 DONE 0.8s
+14:32:48 
+14:32:48 #5 [internal] load .dockerignore
+14:32:48 #5 transferring context: 453B done
+14:32:48 #5 DONE 0.0s
+14:32:48 
+14:32:48 #6 [build 2/7] ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d65c140d48eaa4dbf /src/
+14:32:48 #6 DONE 0.0s
+14:32:48 
+14:32:48 #7 [stage-1 1/4] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+14:32:48 #7 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c 0.0s done
+14:32:48 #7 DONE 0.0s
+14:32:48 
+14:32:48 #8 [build 1/7] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+14:32:48 #8 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c 0.0s done
+14:32:48 #8 DONE 0.0s
+14:32:48 
+14:32:48 #9 [internal] load build context
+14:32:48 #9 transferring context: 332.06kB 0.2s done
+14:32:48 #9 DONE 0.2s
+14:32:48 
+14:32:48 #10 [build 6/7] RUN git apply /tmp/node-next.patch && cp /tmp/Cargo.lock Cargo.lock
+14:32:48 #10 CACHED
+14:32:48 
+14:32:48 #11 [stage-1 2/4] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+14:32:48 #11 CACHED
+14:32:48 
+14:32:48 #12 [stage-1 3/4] COPY --from=build /usr/local/bin/midenscan-indexer /usr/local/bin/
+14:32:48 #12 CACHED
+14:32:48 
+14:32:48 #13 [build 5/7] COPY explorer/node-next.patch explorer/Cargo.lock /tmp/
+14:32:48 #13 CACHED
+14:32:48 
+14:32:48 #14 [build 2/7] ADD https://github.com/gateway-fm/midenscan-indexer.git#1578b0e6c9463ce9106cc05d65c140d48eaa4dbf /src/
+14:32:48 #14 CACHED
+14:32:48 
+14:32:48 #15 [build 3/7] WORKDIR /src
+14:32:48 #15 CACHED
+14:32:48 
+14:32:48 #16 [build 4/7] COPY deps/protocol deps/protocol
+14:32:48 #16 CACHED
+14:32:48 
+14:32:48 #17 [build 7/7] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     cargo build --locked --release && cp target/release/midenscan-indexer /usr/local/bin/
+14:32:48 #17 CACHED
+14:32:48 
+14:32:48 #18 [stage-1 4/4] COPY --from=build /src/LICENSE /usr/share/doc/midenscan-indexer/copyright
+14:32:48 #18 CACHED
+14:32:48 
+14:32:48 #19 exporting to image
+14:32:48 #19 exporting layers done
+14:32:48 #19 exporting manifest sha256:b0bfcea2dbaf422f2e68cf20bcb10200dbd94849e9104554094de1ef95b812aa done
+14:32:48 #19 exporting config sha256:aba4f05e806ec75b7db82234d9073221e40d7b0a531c78ee653deedf2a2d8ae7 done
+14:32:48 #19 exporting attestation manifest sha256:b2e33d2fb7815c2536b62f12dee91078992836b5b41cff0f7e09dc56717ee0f8 0.0s done
+14:32:48 #19 exporting manifest list sha256:8309d435982a2b0e7629d04fe4dd80dae50753ba91e845d99081c89005ee6d7b done
+14:32:48 #19 naming to docker.io/library/lift-credit-v2-ccb-midenscan-indexer:latest
+14:32:48 #19 naming to docker.io/library/lift-credit-v2-ccb-midenscan-indexer:latest done
+14:32:48 #19 unpacking to docker.io/library/lift-credit-v2-ccb-midenscan-indexer:latest done
+14:32:48 #19 DONE 0.0s
+14:32:48 
+14:32:48 #20 resolving provenance for metadata file
+14:32:48 #20 DONE 0.0s
+14:32:48  Image lift-credit-v2-ccb-midenscan-indexer Built 
+14:32:48  Container lift-credit-v2-ccb-validator-2-1 Running 
+14:32:48  Container lift-credit-v2-ccb-ntx-builder-1 Running 
+14:32:48  Container lift-credit-v2-ccb-explorer-database-1 Running 
+14:32:48  Container lift-credit-v2-ccb-tx-prover-1 Running 
+14:32:48  Container lift-credit-v2-ccb-otel-collector-1 Running 
+14:32:48  Container lift-credit-v2-ccb-validator-1-1 Running 
+14:32:48  Container lift-credit-v2-ccb-explorer-backend-1 Running 
+14:32:48  Container lift-credit-v2-ccb-sequencer-1 Running 
+14:32:48  Container lift-credit-v2-ccb-validator-3-1 Running 
+14:32:48  Container lift-credit-v2-ccb-explorer-frontend-1 Running 
+14:32:48  Container lift-credit-v2-ccb-explorer-indexer-1 Recreate 
+14:32:59  Container lift-credit-v2-ccb-explorer-indexer-1 Recreated 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Starting 
+14:32:59  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Started 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+14:32:59  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:32:59  Container lift-credit-v2-ccb-explorer-migration-1 Starting 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-genesis-1 Starting 
+14:32:59  Container lift-credit-v2-ccb-explorer-migration-1 Started 
+14:32:59  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:32:59  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-genesis-1 Started 
+14:32:59  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+14:33:00  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:33:00  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Starting 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Started 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:33:00  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Starting 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Started 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Starting 
+14:33:01  Container lift-credit-v2-ccb-deploy-fee-collector-1 Starting 
+14:33:01  Container lift-credit-v2-ccb-deploy-fee-collector-1 Started 
+14:33:01  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+14:33:01  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Started 
+14:33:02  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+14:33:02  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+14:33:02  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:33:02  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:33:02  Container lift-credit-v2-ccb-explorer-indexer-1 Starting 
+14:33:02  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+14:33:02  Container lift-credit-v2-ccb-explorer-indexer-1 Started 
+14:33:02  Container lift-credit-v2-ccb-explorer-backend-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-validator-3-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-explorer-frontend-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-validator-2-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-validator-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-otel-collector-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-genesis-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-explorer-migration-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-explorer-indexer-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-validator-1-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-sequencer-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-deploy-fee-collector-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-tx-prover-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-ntx-builder-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-explorer-database-1 Waiting 
+14:33:02  Container lift-credit-v2-ccb-bootstrap-node-1 Waiting 
+14:33:03  Container lift-credit-v2-ccb-explorer-indexer-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-deploy-fee-collector-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-bootstrap-node-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-explorer-backend-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-explorer-migration-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-ntx-builder-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-sequencer-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-validator-1-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-explorer-database-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-explorer-frontend-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-validator-2-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-validator-3-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-bootstrap-validator-keys-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-otel-collector-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-bootstrap-genesis-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-tx-prover-1 Healthy 
+14:33:03  Container lift-credit-v2-ccb-bootstrap-ntx-builder-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-bootstrap-validator-1 Exited 
+14:33:03  Container lift-credit-v2-ccb-router-1 Running 
+14:33:03  Container lift-credit-v2-ccb-router-1 Waiting 
+14:33:04  Container lift-credit-v2-ccb-router-1 Healthy 
+14:33:04  Image lift-credit-v2-ccb-credit-role Building 
+14:33:04  Image lift-credit-v2-ccb-credit-desk Building 
+14:33:04 #1 [internal] load local bake definitions
+14:33:04 #1 reading from stdin 1.20kB done
+14:33:04 #1 DONE 0.0s
+14:33:05 
+14:33:05 #2 [credit-originator-web internal] load build definition from Dockerfile
+14:33:05 #2 transferring dockerfile: 1.15kB done
+14:33:05 #2 DONE 0.0s
+14:33:05 
+14:33:05 #3 [credit-originator internal] load build definition from Dockerfile.roles
+14:33:05 #3 transferring dockerfile: 7.20kB done
+14:33:05 #3 DONE 0.0s
+14:33:05 
+14:33:05 #4 [credit-originator internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+14:33:05 #4 ...
+14:33:05 
+14:33:05 #5 [credit-originator internal] load metadata for docker.io/library/debian:bookworm-slim
+14:33:05 #5 DONE 0.2s
+14:33:05 
+14:33:05 #4 [credit-originator internal] load metadata for docker.io/library/rust:1.99.1-bookworm
+14:33:05 #4 DONE 0.2s
+14:33:05 
+14:33:05 #6 [credit-originator internal] load .dockerignore
+14:33:05 #6 transferring context: 453B done
+14:33:05 #6 DONE 0.0s
+14:33:05 
+14:33:05 #7 [credit-originator internal] preparing inline document
+14:33:05 #7 DONE 0.0s
+14:33:05 
+14:33:05 #8 [credit-originator runtime 1/2] FROM docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+14:33:05 #8 resolve docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c done
+14:33:05 #8 DONE 0.0s
+14:33:05 
+14:33:05 #9 [credit-originator build  1/10] FROM docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+14:33:05 #9 resolve docker.io/library/rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c done
+14:33:05 #9 DONE 0.0s
+14:33:05 
+14:33:05 #10 [credit-originator internal] load build context
+14:33:05 #10 transferring context: 1.83MB 0.1s done
+14:33:05 #10 DONE 0.1s
+14:33:05 
+14:33:05 #11 [credit-originator credit-role 1/2] RUN set -e; uid=11011;     for role in originator creditor investor borrower authority holder recovery pool; do       install -d -m 0700 -o "$uid" -g 11010 "/var/lib/lift/credit-roles/$role";       install -d -m 2770 -o "$uid" -g 11010 "/var/lib/lift/credit-enrollment/$role";       install -d -m 0755 -o "$uid" -g "$uid" "/var/lib/lift/credit-token/$role";       uid=$((uid + 1));     done;     install -d -m 0700 -o 10001 -g 11010 /var/lib/lift/credit-provision
+14:33:05 #11 CACHED
+14:33:05 
+14:33:05 #12 [credit-originator build-credit 1/1] RUN --mount=type=cache,id=drex-registry,target=/usr/local/cargo/registry,sharing=locked     --mount=type=cache,id=drex-git,target=/usr/local/cargo/git,sharing=locked     --mount=type=cache,id=drex-target,target=/src/target,sharing=locked     build-bins crates/ccb-runner --bin drex-credit-e2e --bin drex-credit-api --bin drex-credit-role
+14:33:05 #12 CACHED
+14:33:05 
+14:33:05 #13 [credit-originator build  6/10] COPY scripts/prepare-credit-sdk.sh ./scripts/prepare-credit-sdk.sh
+14:33:05 #13 CACHED
+14:33:05 
+14:33:05 #14 [credit-originator build  9/10] COPY verification/atomic-ccb ./verification/atomic-ccb
+14:33:05 #14 CACHED
+14:33:05 
+14:33:05 #15 [credit-originator runtime 2/2] COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+14:33:05 #15 CACHED
+14:33:05 
+14:33:05 #16 [credit-originator build  3/10] COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+14:33:05 #16 CACHED
+14:33:05 
+14:33:05 #17 [credit-originator build  5/10] COPY deps/client-credit.patch ./deps/client-credit.patch
+14:33:05 #17 CACHED
+14:33:05 
+14:33:05 #18 [credit-originator build  4/10] COPY deps/protocol ./deps/protocol
+14:33:05 #18 CACHED
+14:33:05 
+14:33:05 #19 [credit-originator build 10/10] COPY --chmod=0755 <<EOF /usr/local/bin/build-bins
+14:33:05 #19 CACHED
+14:33:05 
+14:33:05 #20 [credit-originator build  8/10] COPY crates ./crates
+14:33:05 #20 CACHED
+14:33:05 
+14:33:05 #21 [credit-originator build  2/10] WORKDIR /src
+14:33:05 #21 CACHED
+14:33:05 
+14:33:05 #22 [credit-originator build  7/10] RUN ./scripts/prepare-credit-sdk.sh
+14:33:05 #22 CACHED
+14:33:05 
+14:33:05 #23 [credit-originator credit-role 2/2] COPY --from=build-credit /out/bin/drex-credit-role /usr/local/bin/drex-credit-role
+14:33:05 #23 CACHED
+14:33:05 
+14:33:05 #24 [credit-originator] exporting to image
+14:33:05 #24 exporting layers done
+14:33:05 #24 exporting manifest sha256:779332bfc3bec0e98e63577cbb70e92558958547b92d472d9610fb20455167cc done
+14:33:05 #24 exporting config sha256:76fe40a7960b63cf8bacf1dbfbc0e2d3b479879920bfbcd46b31b88b7b4e3ec9 done
+14:33:05 #24 exporting attestation manifest sha256:f9568ee92e2414d3f369ee2a06741b005c4457709cac6e12cdfe3060ed675099 done
+14:33:05 #24 exporting manifest list sha256:bfa1c98d3ee9af705fdede62b9cd9dd14effd31961108b3fb8901d651d35221f done
+14:33:05 #24 naming to docker.io/library/lift-credit-v2-ccb-credit-role:latest done
+14:33:05 #24 unpacking to docker.io/library/lift-credit-v2-ccb-credit-role:latest done
+14:33:05 #24 DONE 0.0s
+14:33:05 
+14:33:05 #25 [credit-originator] resolving provenance for metadata file
+14:33:05 #25 DONE 0.0s
+14:33:05 
+14:33:05 #26 [credit-originator-web internal] load metadata for docker.io/library/node:22-bookworm-slim
+14:33:05 #26 DONE 0.7s
+14:33:05 
+14:33:05 #27 [credit-originator-web internal] load .dockerignore
+14:33:05 #27 transferring context: 85B done
+14:33:05 #27 DONE 0.0s
+14:33:05 
+14:33:05 #28 [credit-originator-web build  1/15] FROM docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+14:33:05 #28 resolve docker.io/library/node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e 0.0s done
+14:33:05 #28 DONE 0.0s
+14:33:05 
+14:33:05 #29 [credit-originator-web internal] load build context
+14:33:05 #29 transferring context: 1.94kB done
+14:33:05 #29 DONE 0.0s
+14:33:05 
+14:33:05 #30 [credit-originator-web build 14/15] COPY docker.next.config.mjs ./apps/credit/next.config.mjs
+14:33:05 #30 CACHED
+14:33:05 
+14:33:05 #31 [credit-originator-web stage-1 3/6] COPY --from=build /web/apps/credit/.next/standalone ./
+14:33:05 #31 CACHED
+14:33:05 
+14:33:05 #32 [credit-originator-web build 15/15] RUN npm run build --workspace="@lift/credit"
+14:33:05 #32 CACHED
+14:33:05 
+14:33:05 #33 [credit-originator-web build  8/15] COPY apps/ccb-issuer/package.json ./apps/ccb-issuer/
+14:33:05 #33 CACHED
+14:33:05 
+14:33:05 #34 [credit-originator-web build  9/15] COPY apps/brl-issuer/package.json ./apps/brl-issuer/
+14:33:05 #34 CACHED
+14:33:05 
+14:33:05 #35 [credit-originator-web build 10/15] COPY apps/credit/package.json ./apps/credit/
+14:33:05 #35 CACHED
+14:33:05 
+14:33:05 #36 [credit-originator-web build  6/15] COPY apps/fidc/package.json ./apps/fidc/
+14:33:05 #36 CACHED
+14:33:05 
+14:33:05 #37 [credit-originator-web build  5/15] COPY apps/scd/package.json ./apps/scd/
+14:33:05 #37 CACHED
+14:33:05 
+14:33:05 #38 [credit-originator-web stage-1 4/6] COPY --from=build /web/apps/credit/.next/static ./apps/credit/.next/static
+14:33:05 #38 CACHED
+14:33:05 
+14:33:05 #39 [credit-originator-web build 12/15] COPY ui ./ui
+14:33:05 #39 CACHED
+14:33:05 
+14:33:05 #40 [credit-originator-web stage-1 5/6] WORKDIR /web/apps/credit
+14:33:05 #40 CACHED
+14:33:05 
+14:33:05 #41 [credit-originator-web build 11/15] RUN npm ci --no-audit --no-fund
+14:33:05 #41 CACHED
+14:33:05 
+14:33:05 #42 [credit-originator-web build 13/15] COPY apps/credit ./apps/credit
+14:33:05 #42 CACHED
+14:33:05 
+14:33:05 #43 [credit-originator-web build  4/15] COPY ui/package.json ./ui/
+14:33:05 #43 CACHED
+14:33:05 
+14:33:05 #44 [credit-originator-web build  2/15] WORKDIR /web
+14:33:05 #44 CACHED
+14:33:05 
+14:33:05 #45 [credit-originator-web build  7/15] COPY apps/debtor/package.json ./apps/debtor/
+14:33:05 #45 CACHED
+14:33:05 
+14:33:05 #46 [credit-originator-web build  3/15] COPY package*.json ./
+14:33:05 #46 CACHED
+14:33:05 
+14:33:05 #47 [credit-originator-web stage-1 6/6] RUN install -d -o node -g node -m 0700 /run/credit-seat
+14:33:05 #47 CACHED
+14:33:05 
+14:33:05 #48 [credit-originator-web] exporting to image
+14:33:05 #48 exporting layers done
+14:33:05 #48 exporting manifest sha256:d2f100c55df78badd36cd7905bd14259cb98c94f7620eed279a985f34fd78098 done
+14:33:05 #48 exporting config sha256:9209884fd8ef200522c9980133c989ef56150905c1507f6feb9e8d8a9fb81a13 done
+14:33:05 #48 exporting attestation manifest sha256:90d2c40ff2d9afae19d6ae39d8a30af6938103b45ca90b26f0738808f5f1e50b done
+14:33:05 #48 exporting manifest list sha256:16fba00f4e6ee0b4dca96cf310491c09da8823752856577c9ab2bc110e1fecdd done
+14:33:05 #48 naming to docker.io/library/lift-credit-v2-ccb-credit-desk:latest done
+14:33:05 #48 unpacking to docker.io/library/lift-credit-v2-ccb-credit-desk:latest done
+14:33:05 #48 DONE 0.0s
+14:33:05 
+14:33:05 #49 [credit-originator-web] resolving provenance for metadata file
+14:33:05 #49 DONE 0.0s
+14:33:05  Image lift-credit-v2-ccb-credit-role Built 
+14:33:05  Image lift-credit-v2-ccb-credit-desk Built 
+14:33:06  Volume lift-credit-v2-ccb_credit-holder-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-holder-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-borrower-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-borrower-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-originator-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-originator-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-investor-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-investor-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-recovery-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-recovery-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-borrower-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-borrower-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-authority-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-authority-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-investor-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-investor-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-creditor-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-creditor-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-recovery-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-recovery-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-creditor-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-creditor-enrollment Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-originator-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-originator-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-authority-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-authority-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-holder-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-holder-state Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Created 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Starting 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-recovery-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-originator-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-borrower-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-authority-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-creditor-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-investor-1 Started 
+14:33:06  Container lift-credit-v2-ccb-credit-bootstrap-holder-1 Started 
+14:33:06  Volume lift-credit-v2-ccb_credit-provision-state Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-provision-state Created 
+14:33:06  Volume lift-credit-v2-ccb_credit-pool-enrollment Creating 
+14:33:06  Volume lift-credit-v2-ccb_credit-pool-enrollment Created 
+14:33:06  Container lift-credit-v2-ccb-credit-provision-run-93196c185483 Creating 
+14:33:06  Container lift-credit-v2-ccb-credit-provision-run-93196c185483 Created 
+14:33:19 01-fund-wallets  tx 0x36fb90558bb7d372ba270c253ac3145dcab8d6d0ce30036adcbfa0b4b9bd1c48  block 1189
+14:34:46 funded and enrolled 7 roles
+14:34:46 account  pool  0x44206feba60c8511736283e93609c2
+14:34:46 0x6da0d062dcd698d11f1d416f89b780-0x964982a997977d4cfa3d5258c2bc32341cc4339a7ea7c816338dde380e15b956-fund-pool  proving 0x45d0d9e740c22f239c2d9700e992674d285c12c423b0863b8f250f30d4a4a229
+14:34:56 0x6da0d062dcd698d11f1d416f89b780-0x964982a997977d4cfa3d5258c2bc32341cc4339a7ea7c816338dde380e15b956-fund-pool  0x45d0d9e740c22f239c2d9700e992674d285c12c423b0863b8f250f30d4a4a229  block 1221
+14:34:57 0x44206feba60c8511736283e93609c2-0x964982a997977d4cfa3d5258c2bc32341cc4339a7ea7c816338dde380e15b956-deploy-pool  proving 0x7e5d632ba8f2473d8785cb7d6b4c2e75017d7e859e7f3a65ecd3b8bba209ba4c
+14:35:08 0x44206feba60c8511736283e93609c2-0x964982a997977d4cfa3d5258c2bc32341cc4339a7ea7c816338dde380e15b956-deploy-pool  0x7e5d632ba8f2473d8785cb7d6b4c2e75017d7e859e7f3a65ecd3b8bba209ba4c  block 1225
+14:35:08 the lending pool is 0x44206feba60c8511736283e93609c2
+14:36:28  Volume lift-credit-v2-ccb_credit-recovery-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-recovery-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-pool-state Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-pool-state Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-holder-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-holder-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-investor-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-investor-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-authority-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-authority-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-creditor-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-creditor-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-pool-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-pool-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-originator-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-originator-token Created 
+14:36:28  Volume lift-credit-v2-ccb_credit-borrower-token Creating 
+14:36:28  Volume lift-credit-v2-ccb_credit-borrower-token Created 
+14:36:28  Container lift-credit-v2-ccb-credit-holder-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-investor-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-creditor-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-recovery-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-pool-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-borrower-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-authority-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-originator-1 Creating 
+14:36:28  Container lift-credit-v2-ccb-credit-recovery-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-borrower-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-creditor-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-investor-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-authority-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-pool-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-originator-1 Created 
+14:36:28  Container lift-credit-v2-ccb-credit-holder-1 Created 
+14:36:29  Container lift-credit-v2-ccb-credit-borrower-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-recovery-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-authority-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-holder-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-investor-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-originator-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-creditor-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-pool-1 Starting 
+14:36:29  Container lift-credit-v2-ccb-credit-recovery-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-holder-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-pool-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-originator-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-borrower-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-investor-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-authority-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-creditor-1 Started 
+14:36:29  Container lift-credit-v2-ccb-credit-creditor-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-authority-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-recovery-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-originator-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-pool-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-borrower-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-investor-1 Waiting 
+14:36:29  Container lift-credit-v2-ccb-credit-holder-1 Waiting 
+14:36:34  Container lift-credit-v2-ccb-credit-recovery-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-holder-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-borrower-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-authority-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-creditor-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-pool-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-investor-1 Healthy 
+14:36:34  Container lift-credit-v2-ccb-credit-originator-1 Healthy 
+14:36:35  Container lift-credit-v2-ccb-credit-recovery-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-holder-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-originator-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-creditor-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-investor-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-pool-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-authority-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-borrower-web-1 Creating 
+14:36:35  Container lift-credit-v2-ccb-credit-investor-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-recovery-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-authority-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-creditor-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-borrower-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-originator-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-holder-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-pool-web-1 Created 
+14:36:35  Container lift-credit-v2-ccb-credit-pool-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-creditor-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-authority-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-borrower-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-investor-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-originator-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-recovery-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-holder-web-1 Starting 
+14:36:35  Container lift-credit-v2-ccb-credit-recovery-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-creditor-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-pool-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-investor-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-authority-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-originator-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-holder-web-1 Started 
+14:36:35  Container lift-credit-v2-ccb-credit-borrower-web-1 Started 
+14:36:36 NAME                                     IMAGE                            COMMAND                   SERVICE             CREATED         STATUS                   PORTS
+14:36:36 lift-credit-v2-ccb-credit-authority-1    lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-authority    8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-borrower-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-borrower     8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-creditor-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-creditor     8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-holder-1       lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-holder       8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-investor-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-investor     8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-originator-1   lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-originator   8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-pool-1         lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\nd…"   credit-pool         8 seconds ago   Up 6 seconds (healthy)   
+14:36:36 lift-credit-v2-ccb-credit-recovery-1     lift-credit-v2-ccb-credit-role   "sh -ec 'umask 077\ni…"   credit-recovery     8 seconds ago   Up 6 seconds (healthy)   
